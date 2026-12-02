@@ -101,6 +101,21 @@ order: 55
 
 ---
 
+### Next.js 有哪些渲染方式（CSR / SSR / SSG / ISR）？博客、定价页这类不同类型的页面分别应该怎么选渲染方式？
+
+> “Next.js 主要有四种渲染方式：CSR（客户端渲染）、SSR（服务端渲染，按请求渲染）、SSG（构建期静态生成）、ISR（增量静态生成，可按需或定时重新生成）。选型主要看内容更新频率、是否需要 SEO 和首屏速度。博客这类内容更新不频繁、以阅读和 SEO 为主，用 SSG 最合适，零服务端成本、首屏极快，内容改动时走增量重建；定价页这类数据要实时反映、且不同用户看到的价格可能不同，用 SSR 或 ISR + revalidate 按需刷新，注意不要把用户态数据放进全局缓存造成串号；营销首页可以用 SSG/ISR 配合 stale-while-revalidate 命中 CDN 缓存；纯后台管理系统交互重、几乎不需要 SEO，直接 CSR。常见的折中是‘静态外壳 + 客户端取数’：用 SSG/SSR 负责出骨架和 SEO，数据在客户端 fetch，既拿到首屏收益又不背服务端渲染成本。”
+
+### 为什么选 Next.js（相比纯 React SPA）？
+
+> “相比 Vite + React SPA，选 Next.js 的核心价值在同构能力和路由约定：文件路由配合 Server Components 能在服务端直连数据源，省掉一层自建 BFF，也不用自己维护 loading/错误/缓存这些样板；SSR/SSG 直接吃到 SEO 和首屏 LCP 收益，对内容型、电商、营销业务是刚需；Server Actions 把写操作（下单、表单提交）直接放在服务端，省掉重复的 API 层和鉴权；再加图片字体优化、路由级代码分割与预取、部署一致性。代价也要讲清：客户端边界心智负担、RSC 与传统 SPA 思维不同、Serverless 下不能依赖长驻进程和有状态内存、自建机房要额外部署运维。所以结论是：需要 SEO/首屏/同构能力选 Next.js；纯后台、高交互、无 SEO 需求、追求简单构建部署的团队，Vite SPA + 独立后端反而更省心。”
+
+### 把强依赖浏览器环境 / DOM 的第三方 SDK（如声网等音视频 SDK）迁移进 Next.js SSR 项目时遇到过什么问题，怎么解决（dynamic import + ssr:false 只在客户端渲染）？
+
+> “典型问题是这类 SDK 在模块顶层就访问 window、navigator、document 或 canvas，Node 端 import 直接抛 ReferenceError，服务端渲染崩溃或构建期报 document is not defined。处理思路：一是让依赖浏览器的模块只在客户端加载，用 next/dynamic 并设 ssr:false，再用客户端组件包一层，保证 SSR 阶段不执行 SDK 初始化；二是把实例化收敛到 useEffect 里做幂等初始化与销毁（进房退房、监听器解绑），避免 React 严格模式双执行造成重复入会；三是把浏览器能力抽成可注入的适配层（AudioVideoEngine 接口），服务端跑 mock 实现，既能 SSR 也能写单测；四是 SDK 注入的 DOM 和全局样式统一在客户端挂载后再应用，避免 hydration 不匹配；五是超时与降级，SDK 加载失败或用户拒绝授权时给出兜底 UI（纯音频、文字替代）并上报错误。另外声网这类 SDK 的 token 必须由服务端下发，密钥绝不能放前端。”
+
+
+
+
 ## 包管理 / 工程化 / 架构
 
 ### 包管理器 npm / pnpm / yarn 区别？lock 文件作用？pnpm 如何避免幽灵依赖、npm 是否真的扁平化？
