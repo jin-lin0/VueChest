@@ -89,6 +89,14 @@ order: 54
 
 > “POST 不一定触发预检。跨源请求若方法是 GET、HEAD 或 POST，手动设置的请求头属于 CORS safelist，且 Content-Type 仅为 `application/x-www-form-urlencoded`、`multipart/form-data` 或 `text/plain` 并满足参数限制，就可能是简单请求，浏览器直接发送。`application/json`、Authorization、自定义头或非简单方法通常会先发 OPTIONS。简单请求只是免预检，响应仍必须有正确的 CORS 头，脚本才能读取；Cookie 是否携带还受 credentials、SameSite 和服务端允许凭证共同约束。”
 
+### URL 参数注入 XSS 的问题：URL 里带上类似 alert、iframe 这类内容就能触发攻击，哪些标签有风险，有什么特征，怎么防护？
+
+> “风险标签主要分三类：一是本身承载脚本或文档的，`script`、`iframe`（`srcdoc`/`javascript:` src）、`object`、`embed`、`applet`、`link`（`rel=import`）、`base`（劫持相对路径）、`meta`（`http-equiv=refresh` 跳转）；二是能挂事件处理器的，`img`、`video`、`audio`、`input`、`details`、`svg`、`marquee`、`body` 等任意元素上的 `onerror`、`onload`、`onclick`、`onfocus`、`onmouseover`；三是能触发 URL 或 JS 执行的，`a[href=javascript:...]`、`form[action=javascript:...]`、`svg[href]`、`use[xlink:href]`。可利用的共同特征是：属性值可被外部数据污染、页面把 URL 参数直接写进 DOM 属性或用 `innerHTML`/`dangerouslySetInnerHTML` 拼接、缺少输出编码、允许 `javascript:` 伪协议、上传或预览链接未校验。防护是分层做的：输入侧用白名单校验参数（只允许枚举值，拒绝 `javascript:`/`data:` 等危险 scheme，参数不落地到可执行上下文）；输出侧按上下文编码，HTML 文本用实体转义、URL 用 `encodeURIComponent` 且校验协议、属性值一律加引号并转义；渲染侧禁止 `innerHTML` 注入未净化内容，富文本用 DOMPurify 之类白名单净化并配置允许的标签与属性白名单；策略侧加 CSP（`script-src` 白名单、禁用 `unsafe-inline`、`object-src 'none'`、`frame-src` 受限），配合 Trusted Types 从类型层面禁止不安全赋值，另外对分享出去的链接要校验落地页参数是否可被脚本执行。”
+
+### div 标签本身看起来没问题，它和 on 类事件属性是什么关系，为什么会产生 XSS 风险？
+
+> “`div` 确实不是可执行标签，但它只是承载容器的元素，风险来自 `on*` 事件属性这条通用能力：HTML 解析器把 `onerror`、`onload`、`onclick`、`onfocus`、`onmouseover` 这类属性注册成事件处理器，只要值是合法脚本字符串，就会在事件触发时执行，等价于内联脚本。所以 `<div onclick="alert(1)">` 只是把脚本换了个宿主，`onclick` 与标签语义无关，`div` 能挂、`img` 也能挂，而 `script` 标签本身才是直接执行。真正决定风险大小的三点是：一，属性值是否能被外部数据拼接进 DOM，字符串拼接的 `innerHTML`、`setAttribute('onclick', ...)`、模板字符串插值都会把不可信内容变成可执行代码；二是事件是否无需交互即可触发，`onerror`、`onload`、`onfocus`（配合 autofocus）、`onmouseover` 加上 `autofocus` 就能在用户毫无感知时执行，DOM 型 XSS 还会因为 `location.hash`、`document.referrer`、历史记录等来源注入；三，是否被 `innerHTML` 解析，浏览器解析 innerHTML 时同样会为 `on*` 建立处理器，而 `textContent` 只会当纯文本。防护上：优先用 `addEventListener` 绑定而不是内联属性，配合 CSP 的 `script-src` 去掉 `unsafe-inline` 彻底禁掉内联处理器；必须拼接时用 DOMPurify 白名单净化并显式移除事件属性；渲染层区分文本与 HTML 上下文，`textContent` 与模板插值默认转义，URL 参数只做白名单映射到已知的相对路径；再补上 CSP、HttpOnly Cookie 与依赖治理，让一次注入拿不到凭证。”
+
 ---
 
 ## 实时通信与流式
@@ -112,6 +120,18 @@ order: 54
 ### 用户点击"停止生成"，后端如何立即终止 LLM 推理？多轮对话 + 流式输出如何保证消息不乱序、上下文不丢失？跨服务流式透传（gRPC streaming / HTTP2 SSE）？
 
 > “点击停止时，前端用 AbortController 关闭读取并向后端发送包含 generationId 的取消指令；后端维护请求到任务的映射，传播 cancellation token 到模型 SDK 或推理服务，并尽力取消尚未完成的下游任务，不能只断开前端连接；取消是否被供应商接受、已处理 token 如何收费，要以供应商协议为准，客户端 abort 不保证停止所有计算或不计费。每轮消息使用 conversationId、messageId、parentId、sequence 和 generationId，服务端先持久化状态，再按序推送带事件 ID 的增量，客户端去重且只更新对应消息。跨服务用支持背压和取消传播的 gRPC streaming 或 HTTP 流式转发，并贯穿 trace ID；重试必须有幂等语义。”
+
+### 轮询、长轮询、SSE、WebSocket 的区别？
+
+> “轮询是客户端按固定间隔发普通 HTTP 请求，服务器立刻返回，服务端无状态、实现最简单，但存在请求浪费、延迟等于间隔加上 RTT、并发时请求量随用户数线性放大。轮询的改良是缩短间隔加 `ETag`/`If-None-Match` 做 304，只减少传输不减少请求。长轮询是请求挂起，服务端有数据或超时才返回，客户端收到后立即再挂，服务器不再空转，但每次请求要占用一个连接和线程，经过多层代理容易被超时切断，且需要维护会话与超时重连策略。SSE 走 HTTP，`text/event-stream` 服务端单向持续推送，浏览器 `EventSource` 自带断线重连和 `Last-Event-ID` 断点续传，天然能穿过 CDN、网关和普通鉴权体系，但只能服务端到客户端、不能自定义请求头（`fetch-event-source` 可以）。WebSocket 通过 HTTP Upgrade 握手后建立全双工长连接，帧级传输、开销小、延迟低，适合双向高频交互，代价是要自己实现心跳保活、指数退避重连、消息顺序与丢包补偿，运维上还要处理网关透传、负载均衡和连接数限制。选型上：单向、低频、文本流式选 SSE；双向、高频、实时协同选 WebSocket；只需简单轮询更新且基础设施受限才用轮询。”
+
+### WebSocket 消息乱序、丢失如何处理？
+
+> “先分清 TCP 层和业务层：WebSocket 基于 TCP，同一条连接内 TCP 保证按序可靠交付，浏览器收到的字节流不会自己乱序；所谓乱序通常是业务层造成的——多个并发任务（如并行请求、多个订阅源）把结果写入同一个发送队列，异步回调完成顺序与逻辑顺序不一致；或者客户端有多个连接、多个房间消息交错到达。丢失更多是连接中断未送达，此时需要重连补齐而不是重发。我的做法是协议层自己加序号：每条消息带单调递增的 seq 或唯一 messageId，服务端按业务顺序写帧，客户端按 seq 排序后渲染，遇到空洞则挂起重试而不是直接跳过，必要时用重排缓冲区等待后续消息补位。幂等侧用 messageId 去重，客户端维护已处理的 ID 集合，重复消息直接丢弃。对于连接级丢失，靠心跳（ping/pong 或应用层 ping）检测半开连接，断线后带 lastSeq 重连，服务端保存消息日志或按游标补发差量；同时在客户端保留未确认消息队列，重连后重发并用 ack 机制确认，配合幂等键避免服务端重复执行。传输层之外，还要限制单条消息大小、分批发送大 payload，并对发送队列做背压控制，避免弱网下缓冲区无限膨胀。”
+
+### 为什么使用 SSE？并行推送机制怎么实现？
+
+> “选 SSE 的理由主要是单向够用且运维成本低：AI 对话、通知、任务进度这类场景只需要服务端到客户端持续下发，SSE 直接复用现有 HTTP 基础设施，能穿过 CDN、Nginx 和鉴权中间件，浏览器原生 `EventSource` 自带重连和续传语义，也便于用 HTTP 状态码和日志体系观测。相比 WebSocket，SSE 少一套握手与心跳协议，更容易被网关和代理正确配置；相比轮询，它没有空请求浪费。并行推送有几种做法：一是单连接多路复用，服务端按 `event:` 字段区分事件类型或用 payload 里的 type 字段，前端用一个订阅中心把事件分发到各自的处理器，这依赖 HTTP/2 或同一连接内的顺序保证，是最省资源的方式；二是每路任务一个独立流，用 `fetch` 加 `ReadableStream` 为不同会话或不同模型并行开流，前端各自消费再汇总到对应的消息气泡，适合多会话并行生成；三是队列加背压，服务端内部并行计算，写入有界队列并按序 flush，避免慢消费者撑爆内存。工程上还要注意浏览器对同一域名 HTTP/1.1 连接数有限制，需要真并行就得配合 HTTP/2；token 不能放在自定义头（原生 EventSource 不支持）时可用 Cookie 或 `fetch-event-source` 走 POST；大 payload 要分片并带序号，断线重连按 `Last-Event-ID` 补齐。”
 
 ---
 
@@ -164,6 +184,34 @@ order: 54
 ### WebView 加载慢 / 白屏怎么优化（预加载 / 离线包 / 资源缓存 / 内核复用等）？App 新增蓝牙与硬件连接后，硬件广播的信息前端页面怎么接收与展示？
 
 > “WebView 白屏我会先用分段指标定位是容器创建、DNS/TLS、HTML 首包、资源下载还是 JS 渲染慢。优化手段包括复用或预热 WebView 内核、预连接、骨架屏、本地离线包与增量更新、静态资源缓存、关键资源内联/预加载、减少首屏 JS，并设计离线包签名、版本回滚和缓存失效。蓝牙等硬件能力应由 Native 层申请权限、扫描和解析广播，再通过安全 JSBridge 或事件通道向 H5 推送结构化状态；前端做去重、节流、连接状态机和异常提示，不直接假设浏览器 API 在所有 App 容器可用。”
+
+### 有没有做过响应拦截器和请求拦截器（请求拦截 / 响应拦截分别能做什么：统一鉴权、错误处理、取消重复请求）？
+
+> “做过，通常在 axios 实例上挂 `interceptors.request.use` 和 `interceptors.response.use`。请求拦截器负责发出前的加工：注入 Authorization 与租户、语言等公共头，统一 baseURL 与超时，把 params 做序列化与脱敏日志，附加请求 id 或幂等键，并在 `pending` 队列里做并发去重——同一 key 的重复请求直接复用已有 Promise 或用 AbortController 取消前一个，避免搜索联想、tab 切换这类场景的竞态与资源浪费。响应拦截器负责拿到结果后的统一处理：把业务 code 归一化成成功或异常，401/403 触发刷新 token 或跳登录，token 刷新期间要挂起后续请求并保证只发一次刷新请求，5xx 与网络异常统一转成可识别的错误对象方便上报，必要时对幂等的 GET 做有限重试并带上退避。另外用 `AbortController` 在路由切换、组件卸载、重复提交时取消在途请求，实现真正的请求取消。拦截器里不要吞异常，也不要在里面写业务渲染逻辑，否则调试会很难；跨域时注意预检请求不携带业务头。”
+
+### MQTT 讲一下？
+
+> “MQTT 是面向低带宽、不稳定网络和海量设备的发布/订阅消息协议，模型是 broker 中转：客户端连接 broker，用 topic 发布或订阅，broker 按 topic 把消息扇出给订阅者。它工作在 TCP 之上，特点包括极小的报文头、二进制报文、QoS 三档（0 至多一次、1 至少一次、2 恰好一次）、keepAlive 心跳与遗嘱消息（客户端异常离线时由 broker 代发）、会话保持与 QoS 2 的消息队列，还有共享订阅和主题通配符（`+`、`#`）。Web 端通常用 MQTT over WebSocket（`mqtt.js`，走 `ws://`/`wss://`），浏览器无法直接用原生 TCP，所以 WebSocket 承载是标准做法，鉴权用 CONNECT 包里的 username/password 或 token，注意不要把凭据放在 URL 里并强制 wss。前端落地上我会关注：连接状态机与指数退避重连、订阅在重连后重新订阅、消息去重与 QoS 1 的重复投递、只关心 payload 时用二进制解码减少体积、用 `retain` 做状态同步。选型上，如果场景需要 Broker 中转、海量设备、离线消息和 QoS 保证，MQTT 合适；如果只是单向文本推送，SSE 更轻；如果需要全双工低延迟，WebSocket 更直接。”
+
+### 了解视频流技术吗？
+
+> “了解。视频流的完整链路是采集、编码、封装、传输、分发和播放。协议上直播常用 RTMP/HTTP-FLV（推流到流媒体服务器，再由 CDN 分发），点播常用 HLS（`.m3u8` + 分片）和 DASH（MPD 分片），低延迟直播会用 WebRTC 或 SRT，低延迟 HLS 通过切片时长和 part 传输来压缩延迟。前端播放侧：HLS 在 Safari 上原生支持 `<video>`，Chrome 需要 `hls.js`（用 MSE 喂给 video）或直接用 flv.js 播 flv；WebRTC 用 `RTCPeerConnection` 收流，延迟最低但需要信令服务、STUN/TURN 和 WebRTC 服务端。工程难点在于自适应码率与清晰度切换、首帧与首包时间、弱网下的缓冲策略、卡顿时回退到低码率、多码率切换点的对齐、鉴权（带 token 的 m3u8 或 Referer 校验）、CORS 头配置，以及错误监控与埋点。流媒体指标上我会关注首帧时间、卡顿率、播放失败率、平均码率切换次数。另外要清楚编解码与 DRM 的边界：加密（如 Widevine/ FairPlay）需要授权服务器，前端只负责播放器和许可证获取，服务器转码与切片不属于前端职责。”
+
+### 发起请求后，如何实现请求取消？除了 AbortController，还有哪些取消请求的方案？
+
+> “首选 `AbortController`：`fetch` 传 `signal`，配合 `AbortSignal.timeout()` 做超时、`AbortSignal.any()` 合并多个取消源；axios 新版也支持 `signal`（老版本用 CancelToken），XHR 用 `xhr.abort()`。axios 里还可以在拦截器里为每个请求生成 key，用 `abort` 取消同 key 的前一个请求，或直接复用同一 Promise 实现去重。除信号之外还有几类方案：一是逻辑取消，请求照发但用请求序号或 `latest` 标记丢弃过期响应，这在搜索联想场景很常见，因为服务端已经收到了，节省不了服务端资源；二是忽略型取消，组件卸载后不再 setState，用 `isMounted` 标记或 hook 的 cleanup；三是节流防抖与合并，把高频请求合并成一次，从源头减少并发；四是服务端取消，前端断开后由服务端感知并中止下游任务（如把取消信号透传给推理服务），能真正释放算力；五是超时兜底，`Promise.race` 加定时器强制 reject。实际工程里通常组合使用：能真取消的就 abort，只在渲染层避免竞态的用序号标记，同时统一在路由切换和组件卸载时批量取消在途请求。”
+
+### 项目同时包含 Web 端与 App 内嵌 H5，哪些功能可以复用，哪些无法复用？
+
+> “能复用的主要是纯前端、与宿主无关的部分：业务逻辑层与工具函数、请求层与接口约定、状态管理方案、组件库与设计 token（同一套 UI 规范）、路由与页面结构、埋点与错误监控上报、构建产物与 CDN 静态资源策略、国际化文案与主题体系。难以直接复用的是强依赖宿主能力的部分：登录态与鉴权（App 内嵌 H5 常用 JSBridge 拿原生 token 或走原生 OAuth，Web 用 Cookie/localStorage）、支付（原生支付、鉴权、回调）、推送与后台能力、分享、扫码、定位、相机与相册、剪贴板与文件读写、下载与安装包能力、Biometric 登录、设备信息与权限弹窗，还有 App 的返回键行为、多任务与生命周期、WebView 的 UA 与内核版本差异。工程做法是抽象一层平台适配层：把差异能力定义成接口（如 `platform.pay()`、`platform.auth()`），Web 实现走标准 API 并降级，App 实现走 JSBridge，运行时用 `isNative` 或 UA 能力探测选择分支，并对未支持的平台给出明确降级提示而不是静默失败。另外要注意安全：JSBridge 暴露的方法要白名单校验、参数校验、来源校验，不接受任意 eval 式调用。”
+
+### 如果先完成 Web 端功能，后续需要在 App 内嵌 H5 中接入该能力，部分能力依赖 App 原生接口，如何实现多平台高效迭代、协同上线？
+
+> “核心是先把能力抽象成平台无关的接口，再分别落地实现，而不是把原生调用散落在业务代码里。第一步定义契约：把原生能力抽象为 `PlatformAdapter` 或统一的能力检测层（如 `can('payment')`），定义输入输出、错误码和回调语义，Web 端先用浏览器实现或 mock 跑通流程，让 Web 版可以独立上线。第二步服务端配合：把与端能力相关的配置（灰度开关、最低 App 版本、路由规则）下发到服务端或配置中心，H5 启动时拉取，避免为端差异发多个前端版本。第三步能力探测与降级：运行时检测宿主是否支持某能力，不支持时走 Web 降级路径或提示升级 App，页面不能让用户在无能力的环境里卡死。第四步协同上线：Web 与 App 用同一套埋点和错误上报口径，H5 资源按版本号发布到 CDN，App 通过内置 WebView 加载线上版本或内置离线包，配合最低版本门槛做灰度；发版节奏上让 Web 先上验证业务逻辑，App 侧只需接入适配层代码，Native 能力未就绪时用开关关闭入口。第五步质量保障：为 JSBridge 建立 mock 服务和契约测试，Native 与 H5 联调用统一用例覆盖；关键是要有版本矩阵表，明确哪些 App 版本支持哪些能力，避免出现线上才发现能力缺失。”
+
+### API 从发送到响应分别有哪些时间（耗时环节）？
+
+> “一次 API 调用可以拆成若干可测量的阶段：排队与调度（浏览器连接池排队、代理或服务端负载均衡排队）、DNS 解析、TCP 连接建立、TLS 握手（证书校验、密钥协商，TLS 1.3 更快且支持会话恢复）、请求发出、服务端处理（网关、业务逻辑、缓存、DB、第三方依赖）、首字节到达、响应体下载、以及浏览器解析与渲染。工具上用 DevTools Network 面板看 Timing 瀑布，对应 `PerformanceResourceTiming` 的 `domainLookupStart/End`、`connectStart/End`、`secureConnectionStart`、`requestStart`、`responseStart/End`，以及 TTFB 和 Content Download；页面级还要看 FCP、LCP、INP、CLS 和 DOMContentLoaded。优化上，前端侧能做的是减少请求数（合并接口、预取）、DNS 预解析或 `preconnect`、HTTP/2 多路复用、启用压缩、缓存策略与 CDN 边缘命中、合理设置超时与并发上限；服务端侧是缓存、DB 索引、拆分慢依赖、异步化非关键逻辑；渲染侧要拆分长任务避免阻塞交互。定位顺序是先看瀑布确定瓶颈在连接阶段还是服务端阶段，再对应到具体优化手段，跨域资源默认拿不到完整 Timing，需要服务端返回 `Timing-Allow-Origin`。”
 
 ---
 

@@ -67,6 +67,14 @@ order: 51
 
 > “JavaScript 单线程场景的单例可用模块顶层实例或闭包缓存；双检查锁主要是多线程语言优化同步开销，JS 主线程照搬没有意义，Worker 间还需共享内存和原子机制。柯里化把多参数函数转换为逐个接收参数的函数；`add(1)(2)` 可让第一次调用返回闭包保存累计值。面试手写时我会先确认终止协议，是固定参数个数、空调用还是 `valueOf/toString` 隐式取值。”
 
+### Symbol 相关 API 以及内置 well-known 符号的用法？
+
+> “`Symbol(desc)` 每次调用都会生成一个唯一值，`Symbol.for(key)` 在全局注册表登记可复用标识，`Symbol.keyFor` 能把注册过的 symbol 反查回键。well-known symbol 是语言内建的协议钩子：`Symbol.iterator` 让对象可被 `for...of`、解构和展开消费，`Symbol.asyncIterator` 支持 `for await`，`Symbol.toPrimitive` 接管类型转换，`Symbol.hasInstance` 决定 `instanceof` 的结果，`Symbol.toStringTag` 影响 `Object.prototype.toString` 的输出，`Symbol.species` 让子类指定派生构造器，正则相关还有 `Symbol.match/matchAll/replace/search/split`，这样自定义对象能接管字符串方法与正则行为。symbol 键不参与 `Object.keys` 和 `JSON.stringify`，要枚举得用 `Object.getOwnPropertySymbols` 或 `Reflect.ownKeys`；`Symbol` 不能隐式转字符串，会抛 TypeError，只能显式 `String(sym)`。它也不等于私有，能被反射拿到，敏感状态我用 `#field` 私有字段或闭包实现。”
+
+### 类型隐式转换的规则是什么？字符串和数字用 == 比较时是怎么转换的？
+
+> “隐式转换的底层是 `ToPrimitive`（优先 `Symbol.toPrimitive`，否则 `valueOf`/`toString`，Date 是例外）和 `ToNumber`/`ToString`/`ToBoolean` 三个抽象操作。`==` 走抽象相等算法：先特判 `null == undefined` 为 true，类型相同直接比较，不同则把一侧转成另一侧；数字与字符串比较时把字符串按 `ToNumber` 转成数字，所以 `'1' == 1` 为 true、`'' == 0` 为 true、`'0x10' == 16` 为 true、`'1e3' == 1000` 为 true，而 `'abc'` 转成 NaN 恒不相等；两个字符串则按字符码逐位比较，`'1' == '01'` 为 true；布尔参与比较先转 0/1。运算符还有各自规则：`+` 有一方是字符串就做拼接，`> <` 走数值转换，`===` 完全不转换。我默认只用 `===`，NaN 用 `Number.isNaN` 判断，`0` 与 `-0` 用 `Object.is` 区分，需要显式转换的地方用 `Number()`/`String()` 而不是靠隐式。”
+
 ---
 
 ### 数组的 pop、push、shift、unshift、split、join 各自的作用是什么（含数组与字符串之间的转换：join 把数组拼成字符串、split 把字符串拆成数组）？
@@ -114,6 +122,10 @@ const parts = text.split('|') // ['b', 'c']
 ### 如何自己设计一个"类似 Babel 的语法机制"（语法解析、执行机制、底层实现）？
 
 > “我会把类似 Babel 的机制拆成 tokenize、parse、transform、generate 四步：词法分析把字符变 token，语法分析构造 AST，遍历器按插件规则变换节点，生成器输出目标代码和 source map。若要执行，可解释 AST 或生成 JS 后交给引擎。生产实现还要处理作用域、错误位置、注释、语义保持和插件顺序，不能只用正则替换语法。”
+
+### GC 中提到闭包，追问：已知一个闭包没有可执行的余地，怎么通过代码把闭包 GC？
+
+> “闭包能被回收的前提是它自己不可达，所以关键是把引用它的强引用断掉，而不是销毁闭包内部结构。常见做法有几种：一是把持有闭包的变量或容器属性置空，例如 `obj.fn = null` 后闭包连同它捕获的整个词法环境一起变成不可达；二是把闭包从数组、Map、事件监听、定时器、Promise 链等引用源里移除，`clearInterval`、`removeEventListener`、`AbortController.abort` 都属于这一类；三是重构代码让闭包不再捕获大对象，把大对象作为参数显式传入而不是被闭包引用，这样即使闭包还在，其保留的堆内存也很小。要注意 const 声明的绑定不能重新赋值，需要用可变容器或 `let`。如果确实要保留闭包本身又要避免它拖住内存，可以用 `WeakRef` 弱引用加 `FinalizationRegistry` 做回收后的清理。V8 还有个细节是优化器可能把捕获的变量提升或做上下文分配共享，所以判断是否真的释放要看 Heap Snapshot 的 Retainers 链，而不是凭感觉判断。”
 
 ---
 
@@ -235,6 +247,10 @@ const parts = text.split('|') // ['b', 'c']
 
 > “事件委托利用 DOM 事件冒泡，把多个子节点监听合并到稳定祖先；回调通过 `event.target.closest(selector)` 找目标，并确认仍在容器内。优点是监听器少、动态子节点自动生效；缺点是依赖冒泡，focus 等事件和 stopPropagation 要特殊处理，复杂匹配也可能增加耦合。不是任何场景都委托，独立低频节点直接监听更清晰。”
 
+### 栈和队列的定义和区别？
+
+> “栈是后进先出，只在同一端做插入和删除，`push`/`pop` 均为 O(1)；队列是先进先出，队尾入队、队头出队，`enqueue`/`dequeue` 均为 O(1)，双端队列则两端都能操作。JS 里用数组 `push/pop` 天然是栈，而 `shift` 会搬移元素是 O(n)，所以做队列要用双指针加长度计数、或用链表、或用环形数组来保持摊还 O(1)。工程上，调用栈和作用域链体现栈结构，递归、深度优先搜索、括号匹配、浏览器前进后退栈都用它；任务队列、微任务队列、生产者消费者、消息中间件则是队列。栈解决的是回溯与嵌套问题，队列解决的是公平调度与缓冲问题，选错结构会直接把 O(n) 的操作放进高频路径，所以我在代码评审时会专门看队列是否用了 `shift`。”
+
 ---
 
 ## 函数式与 TS
@@ -270,6 +286,10 @@ const parts = text.split('|') // ['b', 'c']
 ### TS 与 Vue3 的结合（用 Vue3 为什么可以不用 TS）？
 
 > “Vue 3 对 TypeScript 支持良好，`<script setup lang='ts'>` 可给 props、emits、template refs 和 composable 建模，vue-tsc 还能检查模板。Vue 仍可不用 TS，因为框架运行时不依赖类型，JavaScript 项目更轻、适合原型验证；但团队和复杂项目会失去重构与契约保护。我会按规模和维护周期选择，而不是说 Vue 3 必须使用 TS。”
+
+### 项目中如何实现 Schema 校验？
+
+> “我倾向用 schema 作为运行时唯一事实来源，配合 TS 类型做静态提示。实践上是选 zod 这类支持从 schema 反推类型的库，把字段类型、必填、默认值、枚举、范围、正则都写在 schema 里，再导出 `z.infer` 得到类型，避免手写 interface 和校验规则两处维护而漂移。校验放在系统边界：接口响应、URL 参数、表单输入、localStorage 读取的旧数据，这些都不可信，必须在入口处 parse 一次，失败就返回结构化错误并给出字段路径，页面再映射到表单提示。数据流方向上，边界处做严格校验（可选择是否剥离多余字段、是否对未知字段报错），内部模块之间用类型保证契约，不重复校验。性能上避免在渲染循环里反复校验，用缓存或只在数据变化时校验一次；错误处理区分可恢复的业务校验错误和不可恢复的程序错误，同时要注意 schema 校验不能替代权限校验和 SQL 注入防护。”
 
 ---
 

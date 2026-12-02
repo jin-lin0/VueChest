@@ -159,6 +159,28 @@ HTML 表达内容与语义结构，例如标题、表单、按钮；CSS 控制�
 
 协作顺序是状态驱动内容和样式，而不是以 DOM 颜色反推业务状态。浏览器分别解释这些层，随后完成样式计算、布局与绘制；JavaScript 的同步长任务会影响交互响应。
 
+---
+
+## CSS 选择器与渲染细节
+
+### 弹窗右上角关闭叉号，hover 的时候旋转 90 度怎么实现？
+
+> “我会把叉号做成一个独立的按钮元素，图形本身用 SVG 或两条伪元素线拼出，旋转挂在按钮或图形的 `transform` 上：`transition: transform .3s ease; &:hover { transform: rotate(90deg); }`。关键是叉号本身通常已经用 `transform: rotate(45deg)` 把两条线交叉成 X，所以旋转要分层：给 X 图形外再包一层元素做 90 度旋转，或者用伪元素 `::before/::after` 承担 45 度交叉、外层承担 90 度，避免同一条规则里 transform 被覆盖（transform 不会叠加，只会替换）。工程上还要注意：动画优先用 transform/opacity 这类不触发重排的属性；无障碍上按钮要有 `aria-label`，键盘可达，`:focus-visible` 要有可见描边；触屏设备没有 hover，需要用点击或 active 态表达；还要尊重 `prefers-reduced-motion`，必要时关闭过渡动画。”
+
+### 端渲染与自渲染各自优缺点，团队为什么选择端渲染路线？
+
+> “我理解的对比是：端渲染指把页面放到端上容器里渲染（原生 WebView、Hybrid、小程序等宿主提供的引擎），自渲染指自己实现渲染层，比如自绘控件、Canvas/WebGL 或自研渲染引擎去接管绘制。端渲染的优势是复用 Web 技术栈，一套代码多端覆盖，迭代快、招聘和协作成本低，宿主顺带提供网络、存储、生命周期等能力；代价是渲染结果受宿主引擎版本和设备差异影响，CSS 与 JS 特性支持参差，首屏白屏、内存上限、滚动与输入体验也由宿主决定。自渲染可控性强，能保证跨端像素级一致、动画与交互完全可控，代价是要自己实现布局、事件、手势、无障碍与生命周期适配，工作量按月计算。团队选端渲染通常是业务节奏快、多端要同时上线、视觉差异可接受、宿主覆盖度足够，只有在核心体验指标（启动耗时、动画流畅度）明显不达标时才自研渲染；折中方案是端渲染为主、关键模块（列表、图表、播放器）用自渲染补齐。”
+
+### 端渲染会遇到大量 CSS 兼容性缺失，如何划定工作边界，怎么做需求优先级划分？
+
+> “边界靠三件事确定：一是目标机型与系统版本矩阵，用 browserslist 声明基线，`postcss-preset-env` 和 autoprefixer 统一降级；二是用 `@supports` 做特性探测，不支持就走降级样式而不是整块失效，例如用 `gap` 不行就退回 margin，用 `:is()` 不行就写多个选择器，用 `aspect-ratio` 不行就用 padding-top 百分比技巧；三是明确写下不做的清单，比如 `backdrop-filter`、容器查询、`:has()`、view transition 这类新特性只做渐进增强，不要让它们成为布局唯一依赖。优先级我会按业务价值切分：P0 是核心链路的可用性（登录、下单、支付相关），必须兼容到最低版本，只用久经验证的属性；P1 是高频但可降级的交互（动效、hover、粘性定位），用 CSS 变量和 `@supports` 包裹，旧端退化为静态但不影响功能；P2 是纯视觉增强（阴影、圆角、滤镜），可以只在现代端开启。同时把降级结果视觉上做到可接受，并留出兜底截图或纯色背景，避免出现元素重叠这类严重问题。测试上按矩阵抽样真机回归，配合构建时的 stylelint 与 browserslist 告警把不兼容写法拦在 CI。”
+
+### CSS 选择器优先级、属性选择器语法、CSS 继承规则？
+
+> “优先级按来源与重要性、层叠层、specificity、源码顺序来判。specificity 是四段计数：ID 一个 A、类/属性/伪类一个 B、元素/伪元素一个 C，比较时从左到右逐段比，值是十进制不是 A=100 那种粗略记法；`:is()`、`:not()`、`:has()` 取参数中最高的 specificity，`:where()` 恒为 0，`:nth-child()` 算伪类。`!important` 会跳到重要声明层，仍受来源和层叠层影响，不是无脑最高。属性选择器常用形式：`[attr]` 存在、`[attr=value]` 精确匹配、`[attr~=value]` 空格分隔命中其中一个、`[attr|=value]` 连字符分隔匹配、`[attr^=value]` 前缀、`[attr$=value]` 后缀、`[attr*=value]` 包含，可加引号和大小写标志 `i`；还有 `[attr="v" i]`、`:enabled`、`:checked` 等状态伪类。继承规则上，color、font、font-family、font-size、line-height、text-align、text-indent、letter-spacing、visibility、white-space、cursor、list-style、direction、border-collapse 这些是继承属性；display、position、float、margin、padding、border、background、width、height、overflow、opacity、transform、box-shadow 不是继承属性。注意 opacity 虽不继承但会作用于整个子树形成层叠上下文，transform 同理形成包含块；`<form>` 的字体默认值由 UA 样式表设定，可用 `font: inherit` 修正，还要留意简写属性会重置子属性。”
+
+---
+
 ## 参考来源
 
 - [牛客网面试经验](https://www.nowcoder.com/discuss)

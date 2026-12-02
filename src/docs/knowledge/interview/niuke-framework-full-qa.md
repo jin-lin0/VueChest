@@ -81,6 +81,10 @@ order: 52
 
 > “跨框架组件可把 Vue 组件封装成 Custom Element，React 侧把它当 DOM 标签，用属性和 CustomEvent 通信；复杂对象、事件命名、Shadow DOM 样式和卸载需适配，也可用独立 mount/unmount 包装。接 AI 时密钥放服务端，前端用 fetch stream/SSE 增量消费，按帧更新并支持 abort；上下文要有 token 预算、摘要和隐私过滤，模型输出按不可信 Markdown 清洗。”
 
+### 给定 React useEffect + 定时器计数代码，输出 count 结果是什么？如果想要实现 1 秒 count+1，代码如何修改？
+
+> “关键在闭包快照和依赖数组。常见写法是 `useEffect(() => { setTimeout(() => setCount(count + 1), 1000) }, [])`，effect 只在挂载后执行一次，闭包里的 `count` 恒为初始的 0，所以 1 秒后 count 变成 1 就停住，不会持续累加；没有 cleanup 时组件卸载后定时器仍会执行 setState 并告警。要实现每秒 +1，我会写成 `useEffect(() => { const id = setInterval(() => setCount(c => c + 1), 1000); return () => clearInterval(id) }, [])`，用函数式更新避免把 count 放进依赖；把 `[count]` 写进依赖等于每次更新都重建定时器，仍然不是自增。递归 setTimeout 也可以，更适合对齐业务节拍。React 18 起自动批处理，多次 setState 合并为一次渲染，StrictMode 开发环境会双调用 effect 做校验，只要 cleanup 正确就不会泄漏。”
+
 ---
 
 ## Vue
@@ -163,6 +167,22 @@ order: 52
 
 > “reactive 返回稳定 Proxy，模板和 effect 依赖这个代理；把局部变量重新指向 initialData 不会修改旧 Proxy，甚至 const 不能重赋。应保留代理身份，用 `Object.assign(formData, cloneInitial())` 更新字段，必要时先删除初始对象不存在的动态键。或者用 `ref` 包整个表单并替换 `.value`。初始快照要深度策略明确，避免被表单共享修改。”
 
+### Vue 里 watch 监听数组、对象失效的问题：数组长度不变、只是数组内部对象新增 key，watch 拿不到更新后的值，原因和解决方案是什么？
+
+> “根因是 watch 默认是浅层监听：源为 getter 时只在返回值引用变化（`Object.is`）时才触发，回调拿到的 newValue 就是同一个引用，读不到内部新增的 key；传 `reactive` 对象或数组时虽然默认深层，但如果你用 `watch(() => state.list, cb)` 这样的 getter，依赖只落在 list 本身，数组内部的 `obj.newKey = 1` 属于深层属性新增，getter 返回引用没变，回调不会触发。要拿最新值有几种做法：一是改成路径式侦听 `watch(() => state.list[0].newKey, cb)`，依赖精确到那个属性；二是用 `watch(() => state.list, cb, { deep: true })`，代价是深度遍历大数组开销明显，回调里 deep 的 oldValue 与 newValue 是同一引用，无法直接 diff；三是把高频变化收敛到 store 或用 `reactive` 包裹后直接 `watch(state.list, cb)` 让它深层代理拦截；三是数据量大时改用 `computed` 派生或按 key 精确订阅。另外要注意同步时序：watch 默认在 pre 队列执行，需要在 DOM 更新后读值要配 `flush: 'post'` 或用 `nextTick`。”
+
+### 类似切换时天气面板变化、购物车新增物品后商品总额变化等场景，用 Vue3 的 computed / watch？各自的优缺点？
+
+> “购物车总额属于‘可由源状态推导出来的派生值’，用 computed：惰性求值、按依赖缓存、只在依赖变化时重算，模板直接读，不需要手动同步，也不会出现两份状态不一致；缺点是必须保持纯粹无副作用，不能在里面发请求或改别的状态，依赖过深时排查困难，computed 没有回调也不能拿到 oldValue。天气面板这类‘需要副作用’的场景用 watch：切换城市后请求接口、写缓存、打埋点、联动动画，watch 能监听新旧值并在依赖变化时触发，必要时可立即执行一次；缺点是要自己管理依赖来源、手动清理副作用，且默认异步 flush 时机、多次快速变化会合并。要不要立即触发、要不要 deep、要不要在 DOM 更新后执行都要显式配置。我的取舍原则是：能用 computed 表达的纯派生就用 computed，只有需要副作用才用 watch；购物车总额用 computed，切换城市后的请求用 watch 加 `immediate` 与竞态取消。”
+
+### Vue 监听数据变化的方法有哪些？watch 和 watchEffect 的区别？
+
+> “Vue 里监听数据变化主要靠 watch 系列和生命周期钩子：`watch`（以及 Options API 的 `watch` 选项）、`watchEffect`、`watchPostEffect`、`watchSyncEffect`，另外 `computed` 也能间接反映依赖变化，组件内还可以用 `$nextTick` 与 updated 钩子观察更新后的状态。watch 需要显式指定侦听源，源可以是一个 getter、ref、reactive 对象或数组；默认惰性执行，依赖变化才触发，回调收到 newValue/oldValue，可配 `immediate`、`deep`、`flush`。watchEffect 立即执行一次，函数体内访问到的响应式属性被自动收集为依赖，依赖变化就重跑，无需手动声明依赖，也不直接提供新旧值，回调里访问的属性就是它的依赖列表。实践取舍：源明确、需要新旧值比较或精确控制触发时机用 watch；依赖多而杂、只关心‘用到什么就盯什么’用 watchEffect，但 watchEffect 容易写出隐式副作用，需要在副作用里显式清理副作用。”
+
+### Vue 中虚拟 DOM 的原理和流程？
+
+> “流程分三段：编译期把 template 解析成 render 函数（运行时编译或 SFC 预编译），生成 vnode 描述结构；渲染期组件 render 产生 vnode 树，patch 到真实 DOM，属性、事件、class 都按 diff 结果增量更新；更新期状态变更触发组件重新渲染，生成新 vnode 树，与旧树对比后只打补丁。diff 靠同层比较和 key 匹配：同类型复用、类型不同销毁重建，key 保证列表节点身份稳定，Vue3 用最长递增子序列把节点移动降到最少。Vue3 的优化点在于编译期就带上 PatchFlag，运行时按 flag 精确比较对应字段，静态子树被提升缓存，动态部分做 block 收集，组件级更新还能只重跑子组件。虚拟 DOM 的价值是让声明式写法换来实现层的可控批处理，代价是额外的对象创建与比较开销，所以在性能敏感路径上要配合 key 稳定、避免内联对象与不必要的深度响应式。”
+
 ---
 
 ## 通用
@@ -186,6 +206,10 @@ order: 52
 ### 框架和 jQuery 的区别？vue 可以用 jsx 吗？如果给多个项的列表通过操作 DOM 插入 body 不能包 div 怎么做？
 
 > “jQuery 以命令式 DOM 查询和修改为中心，开发者维护 DOM 状态；Vue/React 用状态驱动声明式 UI、组件和调度器，适合复杂持续变化界面，但简单页面不必强上框架。Vue 支持 JSX，通过插件把 JSX 编译为 VNode。多个并列节点不能包 div 时可用 DocumentFragment 原生插入；在 Vue/React 模板中用 Fragment/多根节点，避免增加无意义 DOM。”
+
+### 封装组件时会从哪些维度考虑，整体思路是什么？
+
+> “我会按这几层来设计：职责边界，组件解决一类问题而不是包揽一切，props 尽量少而明确；API 设计，区分受控与非受控、事件命名与回调契约，状态由谁持有要写清楚，避免出现双向数据流；可复用性，用 slot/作用域插槽留出内容定制点，而不是堆一堆 boolean 开关；样式隔离与主题，用 CSS Modules 或 scoped 加 design token 保证暗色模式和第三方样式可覆盖；性能，避免不必要的重渲染、memo 与虚拟列表处理长列表、大对象做浅层响应式；类型与文档，TypeScript 类型、默认值与校验、示例与边界说明；兼容与降级，考虑浏览器与 App WebView 差异并提供 fallback；测试与发布，单元测试加视觉回归、遵循 semver 和 changelog、废弃能力给迁移期。整体思路是先定对外契约和边界，再实现内部细节，最后用类型、测试和文档把契约固定下来，避免过早抽象。”
 
 ---
 
