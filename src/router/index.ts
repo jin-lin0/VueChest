@@ -62,7 +62,7 @@ const router = createRouter({
       path: '/interview',
       name: 'interview',
       component: () => import('../apps/interview/App.vue'),
-      meta: { title: '面试问答' },
+      meta: { title: '面试题库' },
     },
     {
       path: '/stock/knowledge',

@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { STORAGE_KEYS } from '@/config'
+import { readInterviewFavoriteIds } from '@/apps/interview/utils'
 import { api } from '@/lib/request'
 import { getStorage, setStorage, applyStoragePatch } from '@/lib/storage'
 import { useWorkspaceStore, type WorkspaceCloudConfig, type WorkspaceConfig } from './workspace'
@@ -51,8 +52,8 @@ export const CLOUD_SYNC_CATEGORIES: CloudSyncCategoryDefinition[] = [
   },
   {
     id: 'interview',
-    title: '面试学习进度',
-    description: '掌握度、收藏题目和上次练习位置',
+    title: '面试题库收藏',
+    description: '收藏的面试题目',
     icon: '📚',
   },
   {
@@ -84,7 +85,7 @@ const STORAGE_CATEGORY_KEYS: Record<
   Exclude<CloudSyncCategoryId, 'workspace' | 'toolbox'>,
   string[]
 > = {
-  interview: [STORAGE_KEYS.INTERVIEW_PRACTICED, STORAGE_KEYS.INTERVIEW_LEARNING],
+  interview: [STORAGE_KEYS.INTERVIEW_FAVORITES],
   'api-manager': [
     STORAGE_KEYS.API_MANAGER_USER_APIS,
     STORAGE_KEYS.API_MANAGER_PINNED_IDS,
@@ -124,6 +125,13 @@ function normalizeSelection(value: unknown): CloudSyncCategoryId[] {
   return [...new Set(value.filter(isCategoryId))]
 }
 
+function normalizeSyncedValue(key: string, value: unknown) {
+  if (key === STORAGE_KEYS.INTERVIEW_FAVORITES && value !== null) {
+    return readInterviewFavoriteIds(value) ?? undefined
+  }
+  return value
+}
+
 function collectCategoryData(id: Exclude<CloudSyncCategoryId, 'workspace'>): CloudCategoryPayload {
   if (id === 'toolbox') {
     return {
@@ -140,7 +148,10 @@ function collectCategoryData(id: Exclude<CloudSyncCategoryId, 'workspace'>): Clo
     updatedAt: Date.now(),
     data: {
       storage: Object.fromEntries(
-        STORAGE_CATEGORY_KEYS[id].map((key) => [key, getStorage<unknown>(key, null)]),
+        STORAGE_CATEGORY_KEYS[id].map((key) => [
+          key,
+          normalizeSyncedValue(key, getStorage(key)) ?? null,
+        ]),
       ),
     },
   }
@@ -181,7 +192,12 @@ async function applyCategoryData(
     throw new Error('云端数据格式无效')
   const allowed = new Set(STORAGE_CATEGORY_KEYS[id])
   await applyStoragePatch(
-    Object.fromEntries(Object.entries(values).filter(([key]) => allowed.has(key))),
+    Object.fromEntries(
+      Object.entries(values)
+        .filter(([key]) => allowed.has(key))
+        .map(([key, value]) => [key, normalizeSyncedValue(key, value)])
+        .filter(([, value]) => value !== undefined),
+    ),
   )
 }
 
@@ -209,10 +225,31 @@ export interface CloudSyncDownloadPreview {
 }
 
 const cloneSnapshot = <T>(value: T): T => JSON.parse(JSON.stringify(value))
-const categoryCount = (payload?: CloudCategoryPayload) =>
-  Object.values(payload?.data?.storage || payload?.data?.localStorage || {}).filter(
+function hasCategoryData(
+  id: Exclude<CloudSyncCategoryId, 'workspace'>,
+  payload?: CloudCategoryPayload,
+) {
+  if (id === 'interview') {
+    const key = STORAGE_KEYS.INTERVIEW_FAVORITES
+    return normalizeSyncedValue(key, payload?.data?.storage?.[key]) !== undefined
+  }
+  return Boolean(payload)
+}
+
+function categoryCount(
+  id: Exclude<CloudSyncCategoryId, 'workspace'>,
+  payload?: CloudCategoryPayload,
+) {
+  if (id === 'interview') {
+    return (
+      readInterviewFavoriteIds(payload?.data?.storage?.[STORAGE_KEYS.INTERVIEW_FAVORITES])
+        ?.length ?? 0
+    )
+  }
+  return Object.values(payload?.data?.storage || payload?.data?.localStorage || {}).filter(
     (value) => value !== null,
   ).length
+}
 
 export const useCloudSyncStore = defineStore('cloud-sync', () => {
   const workspace = useWorkspaceStore()
@@ -266,7 +303,7 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
   const hasRemoteData = (id: CloudSyncCategoryId) =>
     id === 'workspace'
       ? workspace.lastSyncedAt !== null
-      : Boolean(remote.value?.categories[id as Exclude<CloudSyncCategoryId, 'workspace'>])
+      : hasCategoryData(id, remote.value?.categories[id])
 
   function persistSelection() {
     setStorage(SELECTION_KEY, [...selection.value])
@@ -366,15 +403,17 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
           id,
           title: CLOUD_SYNC_CATEGORIES.find((category) => category.id === id)!.title,
           available:
-            id === 'workspace' ? Boolean(remoteWorkspace) : Boolean(latest?.categories[id]),
+            id === 'workspace'
+              ? Boolean(remoteWorkspace)
+              : hasCategoryData(id, latest?.categories[id]),
           localCount:
             id === 'workspace'
               ? workspace.config.workspaces.length
-              : categoryCount(collectCategoryData(id)),
+              : categoryCount(id, collectCategoryData(id)),
           remoteCount:
             id === 'workspace'
               ? remoteWorkspace?.workspaces.length || 0
-              : categoryCount(latest?.categories[id]),
+              : categoryCount(id, latest?.categories[id]),
         })),
       })
       activePreview = preview

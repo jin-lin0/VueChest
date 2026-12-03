@@ -191,6 +191,17 @@ export interface MarketPermissionConsent {
   addedCapabilities: SandboxPermission[]
 }
 
+interface PermissionRequest {
+  details: MarketPermissionConsent
+  ownerToken: string | null
+  resolve: (approved: boolean) => void
+}
+
+interface InstalledAppsChange {
+  add?: number[]
+  remove?: number[]
+}
+
 /** 用户取消权限确认；调用方应与安装失败区分，不显示错误提示。 */
 export class PermissionCancelledError extends Error {
   constructor(action: 'install' | 'update') {
@@ -221,36 +232,38 @@ export const useMarketStore = defineStore('market', () => {
 
   /** 权限确认由 store 统一控制，所有安装入口共用同一流程。 */
   const pendingPermissionConsent = ref<MarketPermissionConsent | null>(null)
-  let consentResolver: ((approved: boolean) => void) | null = null
-  const consentQueue: { details: MarketPermissionConsent; resolve: (ok: boolean) => void }[] = []
+  let activeConsent: PermissionRequest | null = null
+  const consentQueue: PermissionRequest[] = []
 
   /** 权限请求排队展示，避免并发安装覆盖已有 resolver。 */
-  function requestPermissionConsent(details: MarketPermissionConsent): Promise<boolean> {
+  function requestPermissionConsent(
+    details: MarketPermissionConsent,
+    ownerToken: string | null,
+  ): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
-      if (consentResolver) {
-        consentQueue.push({ details, resolve })
+      const request = { details, ownerToken, resolve }
+      if (activeConsent) {
+        consentQueue.push(request)
         return
       }
-      consentResolver = resolve
+      activeConsent = request
       pendingPermissionConsent.value = details
     })
   }
 
   /** 由弹窗组件调用：用户点了确认或取消。 */
   function resolvePermissionConsent(approved: boolean) {
-    const resolve = consentResolver
-    // 没有在等答复的请求就什么都不做：否则会把队列里下一个请求提前弹出来，
-    // 而它的 Promise 仍然挂着 —— 变成永远等不到确认的安装。
-    if (!resolve) return
-    consentResolver = null
-    resolve(approved)
-    const next = consentQueue.shift()
-    if (next) {
-      consentResolver = next.resolve
-      pendingPermissionConsent.value = next.details
-    } else {
-      pendingPermissionConsent.value = null
-    }
+    if (!activeConsent) return
+    activeConsent.resolve(approved)
+    activeConsent = consentQueue.shift() ?? null
+    pendingPermissionConsent.value = activeConsent?.details ?? null
+  }
+
+  async function declinePermissionInstall() {
+    const request = activeConsent
+    if (request?.details.action !== 'install') return
+    await queueInstalledAppsChange({ remove: [request.details.appId] }, request.ownerToken)
+    if (activeConsent === request) resolvePermissionConsent(false)
   }
 
   /** 安装确认全部权限，更新仅确认新增权限；返回 null 表示无需确认。 */
@@ -291,13 +304,14 @@ export const useMarketStore = defineStore('market', () => {
     action: 'install' | 'update',
     previous: InstalledApp | null,
     consent: 'ask' | 'skip',
+    ownerToken: string | null,
   ): Promise<void> {
     const request = buildPermissionConsent({ appId, meta, action, previous })
     if (!request) return
     if (consent === 'skip') {
       throw new Error('新版本新增权限，需手动确认后再更新')
     }
-    const approved = await requestPermissionConsent(request)
+    const approved = await requestPermissionConsent(request, ownerToken)
     if (!approved) throw new PermissionCancelledError(action)
   }
 
@@ -542,12 +556,12 @@ export const useMarketStore = defineStore('market', () => {
     try {
       // 权限确认通过后再下载应用包。
       const meta = await fetchInstallMeta(appId)
-      await ensureConsent(appId, meta, 'install', null, 'ask')
+      await ensureConsent(appId, meta, 'install', null, 'ask', ownerToken)
       const download = await fetchBundleAndEntry(appId, meta)
       await commitDownload(download, null)
       if (auth.token === ownerToken) {
         syncAuthInstalled()
-        void syncToServer()
+        void syncToServer({ add: [appId] })
       }
     } finally {
       updatingIds.value = updatingIds.value.filter((id) => id !== appId)
@@ -575,7 +589,7 @@ export const useMarketStore = defineStore('market', () => {
       latestApps.value = nextLatest
       if (auth.token === ownerToken) {
         syncAuthInstalled()
-        void syncToServer()
+        void syncToServer({ remove: [appId] })
       }
     } finally {
       updatingIds.value = updatingIds.value.filter((id) => id !== appId)
@@ -694,22 +708,25 @@ export const useMarketStore = defineStore('market', () => {
 
   let serverSyncQueue = Promise.resolve()
 
-  // 按提交顺序上传，防止较早的安装列表最后到达服务端。
-  function syncToServer(ids = installedApps.value.map((app) => app.id)): Promise<void> {
+  // 逐项同步应用变更，避免覆盖其他设备或尚未恢复的应用。
+  function queueInstalledAppsChange(change: InstalledAppsChange, ownerToken: string | null) {
+    const auth = useAuthStore()
+    if (!ownerToken || !auth.user) return Promise.resolve()
+    const pending = serverSyncQueue.then(async () => {
+      if (auth.token !== ownerToken) return
+      await api.patch('/api/auth/installed-apps', change, { timeoutMs: 10_000 })
+    })
+    serverSyncQueue = pending.catch(() => {})
+    return pending
+  }
+
+  function syncToServer(change: InstalledAppsChange) {
     const auth = useAuthStore()
     const ownerToken = auth.token
-    if (!ownerToken || !auth.user) return Promise.resolve()
-    const snapshot = [...ids]
-    serverSyncQueue = serverSyncQueue.then(async () => {
-      if (auth.token !== ownerToken) return
-      try {
-        await api.put('/api/auth/installed-apps', { installedApps: snapshot })
-      } catch {
-        if (auth.token === ownerToken)
-          updateCheckError.value = '本机改动已保存，安装列表暂未同步到云端'
-      }
+    return queueInstalledAppsChange(change, ownerToken).catch(() => {
+      if (auth.token === ownerToken)
+        updateCheckError.value = '本机改动已保存，安装列表暂未同步到云端'
     })
-    return serverSyncQueue
   }
 
   async function refreshInstalledMeta() {
@@ -795,6 +812,7 @@ export const useMarketStore = defineStore('market', () => {
         oldEntry ? 'update' : 'install',
         oldEntry,
         options?.consent ?? 'ask',
+        ownerToken,
       )
       if (!versionId && oldEntry && compareVersions(meta.version, oldEntry.version) <= 0)
         return oldEntry
@@ -802,7 +820,7 @@ export const useMarketStore = defineStore('market', () => {
       const entry = await commitDownload(download, oldEntry)
       if (!oldEntry && auth.token === ownerToken) {
         syncAuthInstalled()
-        void syncToServer()
+        void syncToServer({ add: [appId] })
       }
       return entry
     } catch (error) {
@@ -952,12 +970,14 @@ export const useMarketStore = defineStore('market', () => {
     const missing = [...new Set(serverAppIds)].filter(
       (id) => !installedApps.value.some((item) => item.id === id) && !isUpdating(id),
     )
+    if (!missing.length) return
     const results = await Promise.allSettled(
       missing.map(async (id) => {
         updatingIds.value = [...updatingIds.value, id]
         try {
           const meta = await fetchInstallMeta(id)
-          await ensureConsent(id, meta, 'install', null, 'ask')
+          if (auth.token !== ownerToken) return
+          await ensureConsent(id, meta, 'install', null, 'ask', ownerToken)
           if (auth.token !== ownerToken) return
           const download = await fetchBundleAndEntry(id, meta)
           if (auth.token !== ownerToken) return
@@ -967,7 +987,9 @@ export const useMarketStore = defineStore('market', () => {
         }
       }),
     )
-    const failed = results.filter((item) => item.status === 'rejected').length
+    const failed = results.filter(
+      (item) => item.status === 'rejected' && !(item.reason instanceof PermissionCancelledError),
+    ).length
     if (failed) updateCheckError.value = `有 ${failed} 个应用未能恢复到本机，请稍后重试同步`
     if (auth.token === ownerToken) syncAuthInstalled()
   }
@@ -980,14 +1002,14 @@ export const useMarketStore = defineStore('market', () => {
       const ownerToken = auth.token
       const { data: serverIds } = await api.get<{ data: number[] }>('/api/auth/installed-apps')
       if (auth.token !== ownerToken) return
-      const localIds = installedApps.value.map((a) => a.id)
-      const hasMissingOnLocal = serverIds.some((id) => !localIds.includes(id))
-      const hasMissingOnServer = localIds.some((id) => !serverIds.includes(id))
-      if (hasMissingOnLocal) await syncFromServer(serverIds)
-      if (hasMissingOnServer && auth.token === ownerToken) {
-        const merged = [...new Set([...serverIds, ...installedApps.value.map((item) => item.id)])]
-        await syncToServer(merged)
-      }
+      const serverIdSet = new Set(serverIds)
+      const localOnlyIds = installedApps.value
+        .map((app) => app.id)
+        .filter((id) => !serverIdSet.has(id))
+      await syncFromServer(serverIds)
+      if (auth.token !== ownerToken) return
+      const add = localOnlyIds.filter(isInstalled)
+      if (add.length) await syncToServer({ add })
     } catch {
       // 拉取失败则跳过跨设备同步
     }
@@ -1022,6 +1044,7 @@ export const useMarketStore = defineStore('market', () => {
     lastUpdateCheckAt,
     pendingPermissionConsent,
     resolvePermissionConsent,
+    declinePermissionInstall,
     checkForUpdates,
     updateApp,
     updateAll,

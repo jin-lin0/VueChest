@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 const mocks = vi.hoisted(() => ({
   storage: new Map<string, unknown>(),
   apiGet: vi.fn(),
-  apiPut: vi.fn(),
+  apiPatch: vi.fn(),
   applyPatch: vi.fn(),
   auth: {
     token: null as string | null,
@@ -25,7 +25,8 @@ vi.mock('@/lib/request', () => ({
   api: {
     get: mocks.apiGet,
     post: vi.fn(),
-    put: mocks.apiPut,
+    patch: mocks.apiPatch,
+    put: vi.fn(),
     delete: vi.fn(),
   },
 }))
@@ -109,7 +110,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   mocks.storage.clear()
   mocks.apiGet.mockReset()
-  mocks.apiPut.mockReset().mockResolvedValue({})
+  mocks.apiPatch.mockReset().mockResolvedValue({})
   mocks.auth.token = null
   mocks.auth.user = null
   mocks.applyPatch.mockReset().mockImplementation(async (patch: Record<string, unknown>) => {
@@ -247,28 +248,71 @@ describe('market app updates', () => {
     expect(mocks.storage.has('market-bundle-1')).toBe(false)
   })
 
-  it('uploads installation snapshots in order and ignores queued work after switching accounts', async () => {
+  it('uploads installation changes in order and ignores queued work after switching accounts', async () => {
     mocks.auth.token = 'account-one'
     mocks.auth.user = { id: 1 }
     const store = useMarketStore()
     let finish!: () => void
-    mocks.apiPut.mockImplementationOnce(
+    mocks.apiPatch.mockImplementationOnce(
       () =>
         new Promise<void>((resolve) => {
           finish = resolve
         }),
     )
-    const first = store.syncToServer([1])
-    await vi.waitFor(() => expect(mocks.apiPut).toHaveBeenCalledTimes(1))
-    const second = store.syncToServer([1, 2])
-    expect(mocks.apiPut).toHaveBeenCalledTimes(1)
+    const first = store.syncToServer({ add: [1] })
+    await vi.waitFor(() => expect(mocks.apiPatch).toHaveBeenCalledTimes(1))
+    const second = store.syncToServer({ remove: [1] })
+    expect(mocks.apiPatch).toHaveBeenCalledTimes(1)
     finish()
     await Promise.all([first, second])
-    expect(mocks.apiPut.mock.calls[1][1]).toEqual({ installedApps: [1, 2] })
-    const obsolete = store.syncToServer([1, 2, 3])
+    expect(mocks.apiPatch.mock.calls[1][1]).toEqual({ remove: [1] })
+    const obsolete = store.syncToServer({ add: [3] })
     mocks.auth.token = 'account-two'
     await obsolete
-    expect(mocks.apiPut).toHaveBeenCalledTimes(2)
+    expect(mocks.apiPatch).toHaveBeenCalledTimes(2)
+  })
+
+  it('persists a declined restore without overwriting other cloud apps or restoring it after reload', async () => {
+    mocks.auth.token = 'account-one'
+    mocks.auth.user = { id: 1 }
+    declarePermissions({ permissions: ['cloud'] })
+    const marketApi = mocks.apiGet.getMockImplementation()!
+    let serverIds = [2, 3]
+    mocks.apiGet.mockImplementation((path: string) =>
+      path === '/api/auth/installed-apps' ? Promise.resolve({ data: serverIds }) : marketApi(path),
+    )
+    mocks.apiPatch.mockImplementation(async (_path, { add = [], remove = [] }) => {
+      serverIds = [...new Set([...serverIds, ...add])].filter((id) => !remove.includes(id))
+    })
+    const fetchBundle = vi.fn(() => Promise.resolve(new Response('bundle')))
+    vi.stubGlobal('fetch', fetchBundle)
+
+    const store = useMarketStore()
+    store.initInstalledApps()
+    const sync = store.syncWithServer()
+    await vi.waitFor(() => expect(store.pendingPermissionConsent?.appId).toBe(2))
+
+    mocks.apiPatch.mockRejectedValueOnce(new Error('暂时无法同步'))
+    await expect(store.declinePermissionInstall()).rejects.toThrow('暂时无法同步')
+    expect(store.pendingPermissionConsent?.appId).toBe(2)
+    expect(serverIds).toEqual([2, 3])
+    expect(fetchBundle).not.toHaveBeenCalled()
+
+    await store.declinePermissionInstall()
+    expect(serverIds).toEqual([3])
+    expect(store.pendingPermissionConsent?.appId).toBe(3)
+    store.resolvePermissionConsent(true)
+    await sync
+    expect(serverIds).toEqual([3, 1])
+    expect(store.updateCheckError).toBe('')
+    expect(fetchBundle).toHaveBeenCalledTimes(1)
+
+    const reloaded = useMarketStore(createPinia())
+    reloaded.initInstalledApps()
+    await reloaded.syncWithServer()
+    expect(reloaded.pendingPermissionConsent).toBeNull()
+    expect(reloaded.isInstalled(2)).toBe(false)
+    expect(reloaded.isInstalled(3)).toBe(true)
   })
 
   it('replaces the bundle only after a successful download', async () => {

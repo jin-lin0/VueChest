@@ -24,8 +24,9 @@ export const STORAGE_KEYS = {
   BILI_ANALYSIS_CACHE: 'bili-analysis-cache',
   BILI_SUBTITLE_SETTINGS: 'bili-subtitle-settings',
   // interview
-  INTERVIEW_PRACTICED: 'interview_practiced',
-  INTERVIEW_LEARNING: 'interview_learning',
+  INTERVIEW_FAVORITES: 'interview_favorites',
+  INTERVIEW_SHOW_ANSWER: 'interview_show_answer',
+  INTERVIEW_CONTENT_WIDTH: 'interview_content_width',
   // api manager
   API_MANAGER_USER_APIS: 'api-manager:user-apis',
   API_MANAGER_PINNED_IDS: 'api-manager:pinned-ids',

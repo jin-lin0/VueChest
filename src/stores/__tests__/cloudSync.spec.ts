@@ -22,8 +22,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/config', () => ({
   STORAGE_KEYS: {
-    INTERVIEW_PRACTICED: 'interview-practiced',
-    INTERVIEW_LEARNING: 'interview-learning',
+    INTERVIEW_FAVORITES: 'interview_favorites',
     API_MANAGER_USER_APIS: 'api-user',
     API_MANAGER_PINNED_IDS: 'api-pinned',
     API_MANAGER_ENVIRONMENTS: 'api-envs',
@@ -100,7 +99,7 @@ describe('selective cloud sync', () => {
 
   it('uploads only selected category snapshots while preserving existing cloud categories', async () => {
     mocks.storage.set('cloud-sync:selection', ['toolbox', 'interview'])
-    mocks.storage.set('interview-learning', { version: 1, records: { 1: { status: 'mastered' } } })
+    mocks.storage.set('interview_favorites', [1, 3, 3, 0, '4'])
     mocks.local.set('dev-toolbox:pipeline:presets', '[{"name":"clean"}]')
     const store = useCloudSyncStore()
     store.remote = {
@@ -126,7 +125,9 @@ describe('selective cloud sync', () => {
     expect(body.config.categories.toolbox.data.localStorage['dev-toolbox:pipeline:presets']).toBe(
       '[{"name":"clean"}]',
     )
-    expect(body.config.categories.interview.data.storage['interview-learning']).toBeTruthy()
+    expect(body.config.categories.interview.data.storage).toEqual({
+      interview_favorites: [1, 3],
+    })
     expect(mocks.workspace.pushToServer).not.toHaveBeenCalled()
   })
 
@@ -138,7 +139,9 @@ describe('selective cloud sync', () => {
       categories: {
         interview: {
           updatedAt: 2,
-          data: { storage: { 'interview-learning': { version: 1, records: {} } } },
+          data: {
+            storage: { interview_favorites: [4] },
+          },
         },
       },
       updatedAt: 2,
@@ -152,14 +155,42 @@ describe('selective cloud sync', () => {
 
     expect(result.applied).toEqual(['interview'])
     expect(result.missing).toEqual(['music'])
-    expect(mocks.storage.get('interview-learning')).toEqual({ version: 1, records: {} })
+    expect(mocks.storage.get('interview_favorites')).toEqual([4])
+  })
+
+  it('keeps local favorites when the cloud copy is missing the favorites key', async () => {
+    mocks.storage.set('cloud-sync:selection', ['interview'])
+    mocks.storage.set('interview_favorites', [5])
+    mocks.api.get.mockResolvedValue({
+      data: {
+        config: {
+          version: 1,
+          selection: ['interview'],
+          categories: {
+            interview: {
+              updatedAt: 2,
+              data: { storage: {} },
+            },
+          },
+          updatedAt: 2,
+        },
+        updatedAt: '2026-09-07',
+      },
+    })
+    const store = useCloudSyncStore()
+
+    const result = await store.downloadSelected()
+
+    expect(result.missing).toEqual(['interview'])
+    expect(mocks.storage.get('interview_favorites')).toEqual([5])
+    expect(mocks.patch).not.toHaveBeenCalled()
   })
 })
 
 describe('cloud backup and recovery', () => {
   function prepareRemote(ids: string[] = ['interview']) {
     mocks.storage.set('cloud-sync:selection', ids)
-    mocks.storage.set('interview-learning', { records: { local: true } })
+    mocks.storage.set('interview_favorites', [11])
     mocks.api.get.mockResolvedValue({
       data: {
         config: {
@@ -169,7 +200,7 @@ describe('cloud backup and recovery', () => {
           categories: {
             interview: {
               updatedAt: 2,
-              data: { storage: { 'interview-learning': { records: { cloud: true } } } },
+              data: { storage: { interview_favorites: [22, 23] } },
             },
           },
         },
@@ -182,15 +213,20 @@ describe('cloud backup and recovery', () => {
   it('previews without changing local data, saves a durable backup first, and can undo a restore', async () => {
     const store = prepareRemote()
     const preview = await store.prepareDownload()
-    expect(mocks.storage.get('interview-learning')).toEqual({ records: { local: true } })
-    expect(preview.entries[0]).toMatchObject({ id: 'interview', available: true })
+    expect(mocks.storage.get('interview_favorites')).toEqual([11])
+    expect(preview.entries[0]).toMatchObject({
+      id: 'interview',
+      available: true,
+      localCount: 1,
+      remoteCount: 2,
+    })
     await store.downloadSelected(preview)
     expect(mocks.patch.mock.calls[0][0]).toHaveProperty('cloud-sync:backup:1')
-    expect(mocks.storage.get('interview-learning')).toEqual({ records: { cloud: true } })
+    expect(mocks.storage.get('interview_favorites')).toEqual([22, 23])
     await store.restoreBackup()
-    expect(mocks.storage.get('interview-learning')).toEqual({ records: { local: true } })
+    expect(mocks.storage.get('interview_favorites')).toEqual([11])
     await store.restoreBackup()
-    expect(mocks.storage.get('interview-learning')).toEqual({ records: { cloud: true } })
+    expect(mocks.storage.get('interview_favorites')).toEqual([22, 23])
   })
 
   it('never overwrites local data if the backup cannot be persisted', async () => {
@@ -198,7 +234,7 @@ describe('cloud backup and recovery', () => {
     const preview = await store.prepareDownload()
     mocks.patch.mockRejectedValueOnce(new Error('磁盘空间不足'))
     await expect(store.downloadSelected(preview)).rejects.toThrow('磁盘空间不足')
-    expect(mocks.storage.get('interview-learning')).toEqual({ records: { local: true } })
+    expect(mocks.storage.get('interview_favorites')).toEqual([11])
     expect(store.isSyncing).toBe(false)
   })
 
@@ -207,12 +243,10 @@ describe('cloud backup and recovery', () => {
     const preview = await store.prepareDownload()
     store.setCategoryEnabled('interview', false)
     store.setCategoryEnabled('stock', true)
-    store.remote!.categories.interview!.data.storage!['interview-learning'] = {
-      records: { newer: true },
-    }
+    store.remote!.categories.interview!.data.storage!['interview_favorites'] = [33]
     const result = await store.downloadSelected(preview)
     expect(result.applied).toEqual(['interview'])
-    expect(mocks.storage.get('interview-learning')).toEqual({ records: { cloud: true } })
+    expect(mocks.storage.get('interview_favorites')).toEqual([22, 23])
     await expect(store.downloadSelected(preview)).rejects.toThrow('重新预览')
   })
 
@@ -220,16 +254,16 @@ describe('cloud backup and recovery', () => {
     const store = prepareRemote(['interview', 'music'])
     const realPatch = mocks.patch.getMockImplementation()!
     mocks.patch.mockImplementation(async (data: Record<string, unknown>) => {
-      if ('interview-learning' in data) throw new Error('本地写入失败')
+      if ('interview_favorites' in data) throw new Error('本地写入失败')
       await realPatch(data)
     })
     const result = await store.downloadSelected()
     expect(result.applied).toEqual([])
     expect(result.missing).toEqual(['music'])
     expect(result.failed).toEqual([{ id: 'interview', message: '本地写入失败' }])
-    expect(store.localBackup?.categories.interview?.data.storage?.['interview-learning']).toEqual({
-      records: { local: true },
-    })
+    expect(store.localBackup?.categories.interview?.data.storage?.['interview_favorites']).toEqual([
+      11,
+    ])
   })
 
   it('rejects a snapshot from an account that has since signed out', async () => {
@@ -268,7 +302,7 @@ describe('cloud backup and recovery', () => {
     await store.downloadSelected()
     const original = mocks.patch.getMockImplementation()!
     mocks.patch.mockImplementation(async (patch: Record<string, unknown>) => {
-      if ('interview-learning' in patch) {
+      if ('interview_favorites' in patch) {
         mocks.workspace.ownerId = 2
         throw new Error('Write failed')
       }

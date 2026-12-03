@@ -125,6 +125,9 @@ const api = {
   put<T = unknown>(path: string, body?: unknown, config?: RequestConfig) {
     return request<T>(path, { ...config, method: 'PUT', body })
   },
+  patch<T = unknown>(path: string, body?: unknown, config?: RequestConfig) {
+    return request<T>(path, { ...config, method: 'PATCH', body })
+  },
   delete<T = unknown>(path: string, config?: RequestConfig) {
     return request<T>(path, { ...config, method: 'DELETE' })
   },

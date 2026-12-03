@@ -205,10 +205,11 @@ export default {
 | DELETE | `/api/market/apps/:id`                                                                       | 删除应用（同时删 R2 文件）                                       | 管理员 |
 | GET    | `/api/auth/installed-apps` → `[id]`                                                          | 读取当前用户已安装应用 ID 列表                                   | 是     |
 | PUT    | `/api/auth/installed-apps` `{installedApps:[id]}`                                            | 全量更新已安装应用 ID 列表（跨设备同步）                         | 是     |
+| PATCH  | `/api/auth/installed-apps` `{add?:[id],remove?:[id]}`                                          | 增减指定应用 ID                                                     | 是     |
 
 > 鉴权列的"可选"表示接口对匿名开放，但携带管理员令牌时可见到更多内容（如未通过审核的应用）。"管理员"表示需要 `admin` / `super_admin` 角色。
 
-API 基础地址默认 `http://localhost:3000`，生产为 `https://server.020201.xyz`（由 `VITE_API_BASE_URL` 决定）。请求封装 `api.get / post / put / delete` 统一返回 `{ success, data }`；需登录接口自动带 `Authorization: Bearer <token>`。
+API 基础地址默认 `http://localhost:3000`，生产为 `https://server.020201.xyz`（由 `VITE_API_BASE_URL` 决定）。请求封装 `api.get / post / put / patch / delete` 统一返回 `{ success, data }`。需登录接口自动带 `Authorization: Bearer <token>`。
 
 ## 相关文档
 

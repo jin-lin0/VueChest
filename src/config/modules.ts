@@ -17,7 +17,7 @@ export const APP_MODULES: AppModule[] = [
   { id: 14, name: 'B站字幕', icon: '📝', route: '/bilibili-subtitle', description: '粘贴 B站视频链接，一键提取字幕文本用于分析' },
   { id: 13, name: 'PK贪吃蛇', icon: '🐍', route: '/snake', description: '贪吃蛇双人对战 & 人机对战，在方块中一决高下', defaultHidden: true },
   { id: 15, name: '开发工具箱', icon: '🧰', route: '/dev-toolbox', description: 'Base64 编解码、时间戳转换、文本/JSON 转换等常用开发小工具集合' },
-  { id: 12, name: '面试题库', icon: '📚', route: '/interview', description: '专项训练、掌握度追踪与随机模拟，建立可复盘的面试学习路径' },
+  { id: 12, name: '面试题库', icon: '📚', route: '/interview', description: '按分类和难度浏览面试题，查阅参考答案与收藏' },
   { id: 11, name: '3D赛车', icon: '🏎️', route: '/racing', description: '3D赛车竞速：AI对手、漂移氮气、道具技能，支持本地双人分屏', defaultHidden: true },
   { id: 9, name: '股票查询', icon: '📈', route: '/stock', description: '查询A股历史行情，分析开盘收盘价' },
   { id: 10, name: '音乐播放', icon: '🎵', route: '/music', description: '搜索歌曲，在线播放，歌词同步显示' },

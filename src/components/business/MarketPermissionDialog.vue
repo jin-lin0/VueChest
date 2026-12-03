@@ -6,16 +6,17 @@
  * （见 ensureConsent），所以**任何入口**（市场列表、详情页、工作区模板恢复、
  * 跨设备同步）触发安装 / 更新都会走到这里，不存在漏掉弹窗的入口。
  *
- * 本组件刻意保持「无状态」：不自己判断该不该弹、也不自己发起安装，
- * 只负责把 store 给的请求渲染出来，并把用户的选择回传给 store 的 Promise。
- * 这样弹窗与业务逻辑不会各自演化出第二套判断标准。
+ * 本组件渲染请求并把用户的选择交给 store。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useMarketStore } from '@/stores/market'
 import { permissionDetails } from '@/lib/sandbox-permissions'
 import Modal from '@/components/common/Modal.vue'
+import { useToast } from '@/composables/useToast'
 
 const market = useMarketStore()
+const { addToast } = useToast()
+const savingDecision = ref(false)
 
 const consent = computed(() => market.pendingPermissionConsent)
 const open = computed(() => consent.value !== null)
@@ -23,20 +24,37 @@ const isUpdate = computed(() => consent.value?.action === 'update')
 const capabilityDetails = computed(() => permissionDetails(consent.value?.capabilities ?? []))
 
 function approve() {
-  market.resolvePermissionConsent(true)
+  if (!savingDecision.value) market.resolvePermissionConsent(true)
 }
 
 function reject() {
-  market.resolvePermissionConsent(false)
+  if (!savingDecision.value) market.resolvePermissionConsent(false)
+}
+
+async function decline() {
+  if (savingDecision.value) return
+  if (isUpdate.value) {
+    reject()
+    return
+  }
+  savingDecision.value = true
+  try {
+    await market.declinePermissionInstall()
+  } catch {
+    addToast('error', '暂时无法同步不安装的选择，请重试')
+  } finally {
+    savingDecision.value = false
+  }
 }
 </script>
 
 <template>
   <Modal
     :open="open"
-    title="确认安装权限"
+    :title="isUpdate ? '确认更新权限' : '确认安装权限'"
     width="min(520px, 94vw)"
-    close-label="取消"
+    :show-close="!savingDecision"
+    :close-on-overlay="!savingDecision"
     @close="reject"
   >
     <div v-if="consent" class="permission-dialog">
@@ -70,8 +88,12 @@ function reject() {
       </p>
 
       <div class="dialog-actions">
-        <button type="button" @click="reject">取消</button>
-        <button type="button" class="confirm-btn" @click="approve">确认并继续</button>
+        <button type="button" class="decline-btn" :disabled="savingDecision" @click="decline">
+          {{ savingDecision ? '保存中…' : isUpdate ? '取消更新' : '不安装' }}
+        </button>
+        <button type="button" class="confirm-btn" :disabled="savingDecision" @click="approve">
+          确认并继续
+        </button>
       </div>
     </div>
   </Modal>
@@ -136,7 +158,7 @@ function reject() {
   cursor: pointer;
 }
 
-.dialog-actions > button:hover {
+.decline-btn:not(:disabled):hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -144,12 +166,16 @@ function reject() {
 .dialog-actions .confirm-btn {
   border-color: transparent;
   background: var(--gradient-primary);
-  color: #fff;
+  color: var(--accent-contrast);
   font-weight: 600;
 }
 
-.dialog-actions .confirm-btn:hover {
-  opacity: 0.9;
-  color: #fff;
+.dialog-actions .confirm-btn:not(:disabled):hover {
+  background: var(--accent-strong);
+}
+
+.dialog-actions > button:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 </style>

@@ -11,7 +11,6 @@ vi.mock('@/lib/storage', () => ({
 import { STORAGE_KEYS } from '@/config'
 import { useStockCommandProvider } from '../stock/commands'
 import { resolveInstrument } from '../stock/model'
-import { useInterviewCommandProvider } from '../interview/commands'
 import { useApiManagerCommandProvider } from '../api-manager/commands'
 
 const createContext = () => {
@@ -39,21 +38,6 @@ describe('app command providers', () => {
     )
   })
 
-  it('describes interview actions from persisted learning state', () => {
-    storage.set(STORAGE_KEYS.INTERVIEW_LEARNING, {
-      version: 1,
-      records: {},
-      favorites: [],
-      lastQuestionId: 42,
-    })
-    const commands = useInterviewCommandProvider().commands()
-    expect(
-      commands.find((command) => command.id === 'interview-continue')?.disabledReason?.(),
-    ).toBeNull()
-    expect(commands.map((command) => command.id)).toEqual(
-      expect.arrayContaining(['interview-random', 'interview-unpracticed', 'interview-review']),
-    )
-  })
   it('does not create research commands from incomplete stock identities', () => {
     storage.set(STORAGE_KEYS.STOCK_RECENT, [{ code: '600519', name: 'Old record' }])
     expect(

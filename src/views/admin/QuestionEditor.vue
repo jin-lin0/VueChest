@@ -4,130 +4,227 @@
       <button class="btn-back" @click="goBack">← 返回</button>
       <h1>{{ isEdit ? '✏️ 编辑题目' : '📝 新建题目' }}</h1>
       <div class="header-actions">
-        <button class="btn-cancel" @click="goBack">取消</button>
-        <button class="btn-save" :disabled="saving" @click="saveQuestion">
+        <button
+          class="btn-cancel sidebar-toggle"
+          type="button"
+          :aria-expanded="sidebarOpen"
+          :aria-controls="sidebarId"
+          @click="sidebarOpen = !sidebarOpen"
+        >
+          <PanelLeftClose v-if="sidebarOpen" :size="16" aria-hidden="true" />
+          <PanelLeftOpen v-else :size="16" aria-hidden="true" />
+          {{ sidebarOpen ? '收起左栏' : '展开左栏' }}
+        </button>
+        <template v-if="isEdit">
+          <button
+            class="btn-cancel"
+            :disabled="!previousQuestionId || saving || switching"
+            @click="switchQuestion(previousQuestionId)"
+          >
+            ← 上一道
+          </button>
+          <button
+            class="btn-cancel"
+            :disabled="!nextQuestionId || saving || switching"
+            @click="switchQuestion(nextQuestionId)"
+          >
+            下一道 →
+          </button>
+        </template>
+        <button class="btn-cancel" :disabled="saving" @click="goBack">取消</button>
+        <button
+          class="btn-save"
+          :disabled="saving || loading || switching || !!loadError"
+          @click="saveQuestion"
+        >
           <span v-if="saving" class="spinner-sm"></span>
           {{ saving ? '保存中...' : '💾 保存' }}
         </button>
       </div>
     </div>
 
+    <p v-if="saveError" role="alert" class="save-error">{{ saveError }}</p>
     <div class="editor-body">
-      <div class="editor-sidebar">
-        <div class="form-group">
-          <label>题目标题 <span class="required">*</span></label>
-          <input
-            v-model="formData.title"
-            :class="{ 'input-error': errors.title }"
-            placeholder="输入题目标题"
-          />
-          <span v-if="errors.title" class="error-text">{{ errors.title }}</span>
-        </div>
-
-        <div class="form-group">
-          <label>题目类型 <span class="required">*</span></label>
-          <div class="type-toggle">
-            <button
-              class="type-btn"
-              :class="{ active: questionType === 'text' }"
-              @click="questionType = 'text'"
-            >
-              📝 问答题
-            </button>
-            <button
-              class="type-btn"
-              :class="{ active: questionType === 'choice' }"
-              @click="questionType = 'choice'"
-            >
-              🔘 选择题
-            </button>
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label>分类 <span class="required">*</span></label>
-            <CustomSelect
-              v-model="formData.categoryId"
-              :options="categoryOptions"
-              placeholder="请选择分类"
-              default-first
-            />
-            <span v-if="errors.categoryId" class="error-text">{{ errors.categoryId }}</span>
-          </div>
-          <div class="form-group">
-            <label>难度 <span class="required">*</span></label>
-            <CustomSelect v-model="formData.difficulty" :options="formDifficultyOptions" />
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label>标签</label>
-          <input v-model="tagsInput" placeholder="逗号分隔，如：JavaScript, Vue" />
-        </div>
-
-        <div v-if="questionType === 'choice'" class="form-group">
-          <label
-            >选择题选项 <span class="required">*</span> <span class="hint">每行一个</span></label
+      <aside v-show="sidebarOpen" :id="sidebarId" class="editor-sidebar" aria-label="题目编辑左栏">
+        <div v-if="isEdit" class="sidebar-views" role="group" aria-label="左栏内容">
+          <button
+            type="button"
+            :aria-pressed="sidebarView === 'config'"
+            @click="sidebarView = 'config'"
           >
-          <textarea
-            v-model="formData.options"
-            :class="{ 'input-error': errors.options }"
-            rows="6"
-            placeholder="A选项&#10;B选项&#10;C选项&#10;D选项"
-          ></textarea>
-          <span v-if="errors.options" class="error-text">{{ errors.options }}</span>
+            编辑配置
+          </button>
+          <button
+            type="button"
+            :aria-pressed="sidebarView === 'questions'"
+            @click="showQuestionList"
+          >
+            题目列表
+          </button>
         </div>
+        <QuestionPicker
+          v-if="isEdit && questionListOpened"
+          v-show="sidebarView === 'questions'"
+          :current-question-id="questionId"
+          :disabled="saving || switching || loading"
+          @select="switchQuestion"
+        />
+        <div
+          v-if="!loading && !loadError"
+          v-show="!isEdit || sidebarView === 'config'"
+          class="sidebar-config"
+        >
+          <div class="form-group">
+            <label>题目标题 <span class="required">*</span></label>
+            <input
+              v-model="formData.title"
+              :class="{ 'input-error': errors.title }"
+              placeholder="输入题目标题"
+            />
+            <span v-if="errors.title" class="error-text">{{ errors.title }}</span>
+          </div>
 
-        <div class="form-group">
-          <label>解析</label>
-          <textarea v-model="formData.analysis" rows="4" placeholder="题目解析（可选）"></textarea>
+          <div class="form-group">
+            <label>题目类型 <span class="required">*</span></label>
+            <div class="type-toggle">
+              <button
+                class="type-btn"
+                :class="{ active: questionType === 'text' }"
+                @click="questionType = 'text'"
+              >
+                📝 问答题
+              </button>
+              <button
+                class="type-btn"
+                :class="{ active: questionType === 'choice' }"
+                @click="questionType = 'choice'"
+              >
+                🔘 选择题
+              </button>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>分类 <span class="required">*</span></label>
+              <CustomSelect
+                v-model="formData.categoryId"
+                :options="categoryOptions"
+                placeholder="请选择分类"
+                default-first
+              />
+              <span v-if="errors.categoryId" class="error-text">{{ errors.categoryId }}</span>
+            </div>
+            <div class="form-group">
+              <label>难度 <span class="required">*</span></label>
+              <CustomSelect v-model="formData.difficulty" :options="formDifficultyOptions" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>标签</label>
+            <input v-model="tagsInput" placeholder="逗号分隔，如：JavaScript, Vue" />
+          </div>
+
+          <div v-if="questionType === 'choice'" class="form-group">
+            <label
+              >选择题选项 <span class="required">*</span> <span class="hint">每行一个</span></label
+            >
+            <textarea
+              v-model="formData.options"
+              :class="{ 'input-error': errors.options }"
+              rows="6"
+              placeholder="A选项&#10;B选项&#10;C选项&#10;D选项"
+            ></textarea>
+            <span v-if="errors.options" class="error-text">{{ errors.options }}</span>
+          </div>
+
+          <div class="form-group">
+            <label>解析</label>
+            <textarea
+              v-model="formData.analysis"
+              rows="4"
+              placeholder="题目解析（可选）"
+            ></textarea>
+          </div>
         </div>
-      </div>
+      </aside>
 
       <div class="editor-main">
-        <div class="editor-label">
-          <span>答案 (Markdown) <span class="required">*</span></span>
-          <span v-if="errors.answer" class="error-text">{{ errors.answer }}</span>
-        </div>
-        <QuestionMarkdownEditor v-model="formData.answer" :toolbars="toolbars" />
+        <p v-if="loading" role="status">正在加载题目…</p>
+        <p v-else-if="loadError" role="alert" class="error-text">{{ loadError }}</p>
+        <template v-else>
+          <div class="editor-label">
+            <span>答案 (Markdown) <span class="required">*</span></span>
+            <span v-if="errors.answer" class="error-text">{{ errors.answer }}</span>
+          </div>
+          <QuestionMarkdownEditor v-model="formData.answer" :toolbars="toolbars" />
+        </template>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { PanelLeftClose, PanelLeftOpen } from '@lucide/vue'
+import { computed, defineAsyncComponent, onMounted, ref, useId, watch } from 'vue'
+import { onBeforeRouteUpdate, useRouter, useRoute } from 'vue-router'
 import type { ToolbarNames } from 'md-editor-v3'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import { useConfirm } from '@/composables/useConfirm'
 import type { Question, Category, Difficulty } from '@/types/interview'
 import { api } from '@/lib/request'
+import QuestionPicker from './QuestionPicker.vue'
 
 const router = useRouter()
 const route = useRoute()
+const { confirm } = useConfirm()
 const QuestionMarkdownEditor = defineAsyncComponent(() => import('./QuestionMarkdownEditor.vue'))
 
 const questionId = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => !!questionId.value)
+const sidebarId = useId()
+const sidebarOpen = ref(true)
+const sidebarView = ref<'config' | 'questions'>('config')
+const questionListOpened = ref(false)
+
+function showQuestionList() {
+  questionListOpened.value = true
+  sidebarView.value = 'questions'
+}
 
 const categories = ref<Category[]>([])
 const saving = ref(false)
+const loading = ref(false)
+const switching = ref(false)
+const loadError = ref('')
+const saveError = ref('')
+const previousQuestionId = ref<number | null>(null)
+const nextQuestionId = ref<number | null>(null)
 const questionType = ref<'text' | 'choice'>('text')
 
-const formData = ref({
+const emptyForm = {
   title: '',
   answer: '',
   analysis: '',
   options: '',
   difficulty: 'medium' as Difficulty,
   categoryId: null as number | null,
-  tags: [] as string[],
-})
+}
+const formData = ref({ ...emptyForm })
 
 const tagsInput = ref('')
 const errors = ref<Record<string, string>>({})
+const formSnapshot = computed(() =>
+  JSON.stringify([formData.value, questionType.value, tagsInput.value]),
+)
+let savedSnapshot = ''
+
+type EditableQuestion = Question & {
+  previousQuestionId?: number | null
+  nextQuestionId?: number | null
+}
 
 const categoryOptions = computed<SelectOption[]>(() =>
   categories.value.map((c) => ({ value: c.id, label: c.name })),
@@ -158,12 +255,7 @@ const toolbars: ToolbarNames[] = [
   'fullscreen',
 ]
 
-onMounted(async () => {
-  await fetchCategories()
-  if (isEdit.value) {
-    await fetchQuestion()
-  }
-})
+onMounted(fetchCategories)
 
 async function fetchCategories() {
   try {
@@ -173,22 +265,69 @@ async function fetchCategories() {
   }
 }
 
-async function fetchQuestion() {
-  try {
-    const q = await api.get<Question>(`/api/questions/${questionId.value}`)
-    formData.value = {
-      title: q.title,
-      answer: q.answer,
-      analysis: q.analysis || '',
-      options: (q.options || []).join('\n'),
-      difficulty: q.difficulty,
-      categoryId: q.categoryId,
-      tags: q.tags || [],
+watch(
+  questionId,
+  async (id, _previous, onCleanup) => {
+    loading.value = !!id
+    loadError.value = ''
+    saveError.value = ''
+    errors.value = {}
+    previousQuestionId.value = null
+    nextQuestionId.value = null
+    if (!id) {
+      formData.value = { ...emptyForm }
+      questionType.value = 'text'
+      tagsInput.value = ''
+      return
     }
-    questionType.value = q.options?.length ? 'choice' : 'text'
-    tagsInput.value = (q.tags || []).join(', ')
-  } catch {
-    router.push('/admin/questions')
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+      const q = await api.get<EditableQuestion>(`/api/questions/${id}?includeNeighbors=1`, {
+        auth: false,
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      formData.value = {
+        title: q.title,
+        answer: q.answer,
+        analysis: q.analysis || '',
+        options: (q.options || []).join('\n'),
+        difficulty: q.difficulty,
+        categoryId: q.categoryId,
+      }
+      questionType.value = q.options?.length ? 'choice' : 'text'
+      tagsInput.value = (q.tags || []).join(', ')
+      previousQuestionId.value = q.previousQuestionId ?? null
+      nextQuestionId.value = q.nextQuestionId ?? null
+      savedSnapshot = formSnapshot.value
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        loadError.value = error instanceof Error ? error.message : '题目加载失败'
+      }
+    } finally {
+      if (!controller.signal.aborted) loading.value = false
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeRouteUpdate((to) => {
+  if (to.params.id === questionId.value) return
+  if (saving.value) return false
+  if (!loading.value && !loadError.value && savedSnapshot !== formSnapshot.value) {
+    return confirm('当前题目有未保存的修改，确定放弃修改并切换吗？')
+  }
+})
+
+async function switchQuestion(id: number | null) {
+  if (!id || String(id) === questionId.value || saving.value || switching.value || loading.value)
+    return
+  switching.value = true
+  try {
+    await router.push({ name: 'admin-question-edit', params: { id } })
+  } finally {
+    switching.value = false
   }
 }
 
@@ -201,10 +340,16 @@ function validate(): boolean {
     errs.options = '请填写选择题选项'
   }
   errors.value = errs
+  if (errs.title || errs.categoryId || errs.options) {
+    sidebarOpen.value = true
+    sidebarView.value = 'config'
+  }
   return Object.keys(errs).length === 0
 }
 
 async function saveQuestion() {
+  if (saving.value || loading.value || switching.value || loadError.value) return
+  saveError.value = ''
   if (!validate()) return
   saving.value = true
   const data: Record<string, unknown> = {
@@ -238,7 +383,7 @@ async function saveQuestion() {
     }
     router.push('/admin/questions')
   } catch (e) {
-    errors.value = { title: e instanceof Error ? e.message : '保存失败' }
+    saveError.value = e instanceof Error ? e.message : '保存失败'
   } finally {
     saving.value = false
   }
@@ -258,6 +403,7 @@ function goBack() {
 
 .editor-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   padding-bottom: 20px;
@@ -290,7 +436,21 @@ function goBack() {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
+  margin-left: auto;
   gap: 8px;
+}
+
+.sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.save-error {
+  margin: 0 0 12px;
+  color: var(--danger-text);
+  font-size: var(--font-size-control);
 }
 
 .btn-cancel {
@@ -304,8 +464,14 @@ function goBack() {
   transition: all 0.15s;
 }
 
-.btn-cancel:hover {
+.btn-cancel:hover:not(:disabled) {
   background: var(--bg-hover);
+}
+
+.sidebar-toggle:hover:not(:disabled) {
+  border-color: var(--accent-light);
+  background: var(--accent-bg);
+  color: var(--accent-text);
 }
 
 .btn-save {
@@ -328,7 +494,8 @@ function goBack() {
   box-shadow: 0 4px 14px rgba(102, 126, 234, 0.4);
 }
 
-.btn-save:disabled {
+.btn-save:disabled,
+.btn-cancel:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -341,10 +508,57 @@ function goBack() {
 }
 
 .editor-sidebar {
-  width: 340px;
+  display: flex;
+  width: min(340px, 42%);
+  flex-direction: column;
   flex-shrink: 0;
-  overflow-y: auto;
+  min-height: 0;
   padding-right: 8px;
+}
+
+.sidebar-config {
+  overflow-y: auto;
+  padding: 4px 4px 0;
+}
+
+.sidebar-views {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+
+.sidebar-views button {
+  flex: 1;
+  min-height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: var(--font-size-control);
+}
+
+.sidebar-views button[aria-pressed='true'] {
+  background: var(--bg-card);
+  color: var(--accent-text);
+  font-weight: 650;
+  box-shadow: var(--shadow-xs);
+}
+
+@media (hover: hover) {
+  .sidebar-views button:hover {
+    background: var(--accent-bg);
+    color: var(--accent-text);
+  }
+}
+
+.sidebar-views button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .editor-main {
@@ -473,5 +687,22 @@ function goBack() {
   border-top-color: white;
   border-radius: 50%;
   animation: vc-spin 0.8s linear infinite;
+}
+
+@media (max-width: 820px) {
+  .question-editor {
+    height: auto;
+  }
+
+  .editor-body {
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .editor-sidebar {
+    width: 100%;
+    max-height: min(50dvh, 420px);
+    padding: 0;
+  }
 }
 </style>

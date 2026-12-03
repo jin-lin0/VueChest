@@ -135,7 +135,7 @@ if (permissions.includes('cloud')) {
 - `cloud` 与 `ai` 均按登录用户计量，未登录调用会直接失败。
 
 > ⚠️ **权限变更需重新授权**：新版本若新增了权限，更新时会提示「本次新增权限」并要求用户确认，未确认不会写入本地。
-> 授权确认由 `market` store 统一把关（`ensureConsent`），不依赖具体页面，因此从市场列表、应用详情、工作区模板恢复、跨设备同步等任何入口安装 / 更新都会弹窗；用户点「取消」时抛出 `PermissionCancelledError`，不会留下错误状态。
+> `market` store 的 `ensureConsent` 统一处理各入口的权限确认。安装时选择「不安装」会从账号的已安装列表移除该应用。更新时选择「取消更新」会保留当前安装版本。两种选择都以 `PermissionCancelledError` 结束当前操作。
 > **后台自动更新（`updateAll`）不会弹窗**：它走 `consent: 'skip'`，遇到新增权限直接跳过该应用并写入 `updateErrors`，等用户手动更新 —— 绝不会静默授权。
 
 ## 6. 主题能力
