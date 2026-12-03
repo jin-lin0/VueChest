@@ -112,28 +112,40 @@
               我的收藏
             </button>
           </div>
-          <span v-if="!loading && !fetchError" class="catalog-count">{{ filteredTotal }} 道题</span>
+          <span v-if="loading && catalogResults" class="catalog-count" role="status"
+            >正在更新…</span
+          >
+          <span v-else-if="catalogResults" class="catalog-count">{{ filteredTotal }} 道题</span>
         </div>
 
-        <div v-if="loading" class="loading-list" role="status" aria-label="题目加载中">
+        <div v-if="loadError" class="catalog-state error-state" role="alert">
+          <strong>题目加载失败</strong>
+          <p>{{ loadError }}</p>
+          <button class="reset-button" type="button" @click="fetchQuestions(requestedPage)">
+            重新加载
+          </button>
+        </div>
+
+        <div
+          v-if="loading && !catalogResults"
+          class="loading-list"
+          role="status"
+          aria-label="题目加载中"
+        >
           <div v-for="item in 4" :key="item" class="skeleton-row">
             <Skeleton :width="340" :height="16" text />
             <Skeleton :width="120" :height="13" text />
           </div>
         </div>
 
-        <div v-else-if="fetchError" class="catalog-state error-state" role="alert">
-          <strong>题目加载失败</strong>
-          <p>{{ fetchError }}</p>
-          <button class="reset-button" type="button" @click="fetchQuestions">重新加载</button>
-        </div>
-
         <EmptyState
-          v-else-if="questions.length === 0"
+          v-else-if="catalogResults && !questions.length && !loadError"
           icon=""
-          :title="showFavorites && !favoriteIds.size ? '暂无收藏题目' : '没有符合条件的题目'"
+          :title="
+            catalogResults.favorites && !favoriteIds.size ? '暂无收藏题目' : '没有符合条件的题目'
+          "
           :description="
-            showFavorites && !favoriteIds.size
+            catalogResults.favorites && !favoriteIds.size
               ? '点击题目旁的星标即可收藏'
               : '换一个关键词或清除筛选后再试试'
           "
@@ -144,7 +156,7 @@
           </button>
         </EmptyState>
 
-        <ul v-else class="question-list">
+        <ul v-else-if="questions.length" class="question-list" :inert="loading">
           <li v-for="(question, index) in questions" :key="question.id" class="question-row">
             <button
               class="question-link"
@@ -205,7 +217,11 @@
     </main>
 
     <main v-else class="detail-shell">
-      <article class="detail-card" :style="{ '--quiz-content-width': `${contentWidth}px` }">
+      <article
+        :key="currentVisit.question.id"
+        class="detail-card"
+        :style="{ '--quiz-content-width': `${contentWidth}px` }"
+      >
         <div class="detail-meta">
           <span>{{ getCategoryName(currentVisit.question.categoryId) }}</span>
           <span class="difficulty-pill" :class="currentVisit.question.difficulty">{{
@@ -314,6 +330,13 @@ type QuestionFilters = {
 
 type QuestionListResponse = { questions: Question[]; total: number; totalPages: number }
 
+type CatalogResults = {
+  favorites: boolean
+  filters: QuestionFilters
+  questions: Question[]
+  total: number
+}
+
 type QuestionVisit = {
   question: Question
   showAnswer: boolean
@@ -352,8 +375,7 @@ const categoryOptions = computed<SelectOption[]>(() => [
 ])
 
 const catalogRef = ref<HTMLElement | null>(null)
-const catalogPage = ref<QuestionListResponse | null>(null)
-const favoriteResults = ref<Question[]>([])
+const catalogResults = ref<CatalogResults | null>(null)
 const favoriteIds = ref(loadFavoriteIds())
 const showFavorites = ref(false)
 const searchKeyword = ref('')
@@ -369,20 +391,23 @@ const hasFilters = computed(() =>
   Boolean(selectedCategory.value || selectedDifficulty.value || searchKeyword.value.trim()),
 )
 const currentPage = ref(1)
-const loading = ref(false)
-const fetchError = ref('')
+const requestedPage = ref(1)
+const loading = ref(true)
+const loadError = ref('')
 const matchingFavorites = computed(() =>
-  favoriteResults.value.filter((question) => favoriteIds.value.has(question.id)),
+  (catalogResults.value?.questions ?? []).filter((question) => favoriteIds.value.has(question.id)),
 )
 const filteredTotal = computed(() =>
-  showFavorites.value ? matchingFavorites.value.length : (catalogPage.value?.total ?? 0),
+  catalogResults.value?.favorites
+    ? matchingFavorites.value.length
+    : (catalogResults.value?.total ?? 0),
 )
 const totalPages = computed(() => Math.max(1, Math.ceil(filteredTotal.value / pageSize)))
 const questions = computed(() => {
   const offset = (currentPage.value - 1) * pageSize
-  return showFavorites.value
+  return catalogResults.value?.favorites
     ? matchingFavorites.value.slice(offset, offset + pageSize)
-    : (catalogPage.value?.questions ?? [])
+    : (catalogResults.value?.questions ?? [])
 })
 
 const questionHeading = ref<HTMLElement | null>(null)
@@ -418,7 +443,8 @@ function toggleQuestionFavorite(questionId: number) {
   if (!next.delete(questionId)) next.add(questionId)
   favoriteIds.value = next
   setStorage(STORAGE_KEYS.INTERVIEW_FAVORITES, [...next])
-  if (showFavorites.value) currentPage.value = Math.min(currentPage.value, totalPages.value)
+  if (catalogResults.value?.favorites)
+    currentPage.value = Math.min(currentPage.value, totalPages.value)
   addToast('info', next.has(questionId) ? '已收藏' : '已取消收藏')
 }
 
@@ -455,30 +481,36 @@ async function fetchFavoriteQuestions(scope: QuestionFilters) {
 }
 
 let listRequestId = 0
-async function fetchQuestions() {
+async function fetchQuestions(page = 1) {
   const requestId = ++listRequestId
+  const favorites = showFavorites.value
+  const scope = filters.value
+  requestedPage.value = page
   loading.value = true
-  fetchError.value = ''
+  loadError.value = ''
   try {
-    if (showFavorites.value) {
-      const results = await fetchFavoriteQuestions(filters.value)
+    if (favorites) {
+      const questions = await fetchFavoriteQuestions(scope)
       if (requestId !== listRequestId) return
-      favoriteResults.value = results
-      currentPage.value = Math.min(currentPage.value, totalPages.value)
+      catalogResults.value = {
+        favorites,
+        filters: scope,
+        questions,
+        total: questions.length,
+      }
+      currentPage.value = Math.min(page, totalPages.value)
       return
     }
-    const data = await fetchQuestionPage(currentPage.value, filters.value)
+    const data = await fetchQuestionPage(page, scope)
     if (requestId !== listRequestId) return
     const lastPage = Math.max(1, data.totalPages)
-    if (currentPage.value > lastPage) {
-      currentPage.value = lastPage
-      return fetchQuestions()
-    }
-    catalogPage.value = data
+    if (page > lastPage) return fetchQuestions(lastPage)
+    catalogResults.value = { ...data, favorites, filters: scope }
+    currentPage.value = page
   } catch (error) {
     if (requestId !== listRequestId) return
     console.error('获取题目失败:', error)
-    fetchError.value = '请检查网络连接后重试。'
+    loadError.value = '请检查网络连接后重试。'
   } finally {
     if (requestId === listRequestId) loading.value = false
   }
@@ -495,10 +527,14 @@ function resetFilters() {
   applySearch()
 }
 
-function changePage(page: number) {
+async function changePage(page: number) {
   if (loading.value || page < 1 || page > totalPages.value) return
-  currentPage.value = page
-  if (!showFavorites.value) void fetchQuestions()
+  if (catalogResults.value?.favorites && showFavorites.value && !loadError.value) {
+    currentPage.value = page
+  } else {
+    await fetchQuestions(page)
+    if (loading.value || loadError.value || currentPage.value !== page) return
+  }
   catalogRef.value?.scrollIntoView({ behavior: 'instant', block: 'start' })
 }
 
@@ -514,10 +550,12 @@ function focusQuestion() {
 }
 
 function openQuestion(question: Question, listIndex: number) {
+  const results = catalogResults.value
+  if (loading.value || !results) return
   catalogScrollTop = document.querySelector('.app-main')?.scrollTop ?? 0
   openedQuestionId = question.id
   const index = (currentPage.value - 1) * pageSize + listIndex
-  const pages = showFavorites.value
+  const pages = results.favorites
     ? Object.fromEntries(
         Array.from({ length: totalPages.value }, (_, page) => [
           page + 1,
@@ -528,7 +566,7 @@ function openQuestion(question: Question, listIndex: number) {
   session.value = {
     index,
     total: filteredTotal.value,
-    filters: filters.value,
+    filters: results.filters,
     pages,
     visits: { [index]: createVisit(question) },
   }
@@ -587,10 +625,7 @@ const getCategoryName = (categoryId: number) =>
   categories.value.find((category) => category.id === categoryId)?.name ?? '未分类'
 const goDocs = () => router.push({ path: '/docs', query: { doc: 'niuke' } })
 
-watch([filters, showFavorites], () => {
-  currentPage.value = 1
-  void fetchQuestions()
-})
+watch([filters, showFavorites], () => void fetchQuestions())
 watch(showAnswerByDefault, (value) => setStorage(STORAGE_KEYS.INTERVIEW_SHOW_ANSWER, value))
 
 onMounted(() => {

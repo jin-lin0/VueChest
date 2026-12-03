@@ -24,6 +24,19 @@
   margin-inline: auto;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .detail-card {
+    animation: question-view-in 180ms ease-out both;
+  }
+}
+
+@keyframes question-view-in {
+  from {
+    opacity: 0.78;
+    transform: translateY(4px);
+  }
+}
+
 .catalog-brand {
   display: flex;
   align-items: center;

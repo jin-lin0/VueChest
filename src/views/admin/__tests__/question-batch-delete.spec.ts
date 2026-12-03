@@ -144,3 +144,41 @@ describe('后台批量删除题目', () => {
     expect(mocks.apiDelete).not.toHaveBeenCalled()
   })
 })
+
+describe('后台题目分页', () => {
+  it('保留当前列表和页码直到下一页加载完成', async () => {
+    const firstPage = { questions, total: 4, totalPages: 2 }
+    const secondPage = { ...firstPage, questions: [{ ...questions[0]!, id: 10, title: '新一页' }] }
+    let resolveNextPage!: (page: typeof secondPage) => void
+    const nextPage = new Promise<typeof secondPage>((resolve) => {
+      resolveNextPage = resolve
+    })
+    mocks.apiGet.mockImplementation((path: string) => {
+      if (path === '/api/questions/categories') return Promise.resolve(categories)
+      return new URLSearchParams(path.split('?')[1]).get('page') === '2'
+        ? nextPage
+        : Promise.resolve(firstPage)
+    })
+
+    await mount()
+    const firstList = root.querySelector('.question-list')
+    const activePage = () => root.querySelector('[aria-current="page"]')?.textContent?.trim()
+    root.querySelectorAll<HTMLButtonElement>('.page-num')[1]!.click()
+    await flush()
+
+    expect(root.querySelector('.question-list')).toBe(firstList)
+    expect(firstList?.textContent).toContain('两数之和')
+    expect(firstList?.hasAttribute('inert')).toBe(true)
+    expect(root.querySelector('.loading-state')).toBeNull()
+    expect(activePage()).toBe('1')
+
+    resolveNextPage(secondPage)
+    await flush()
+
+    expect(root.querySelector('.question-list')).toBe(firstList)
+    expect(firstList?.textContent).toContain('新一页')
+    expect(firstList?.textContent).not.toContain('两数之和')
+    expect(firstList?.hasAttribute('inert')).toBe(false)
+    expect(activePage()).toBe('2')
+  })
+})

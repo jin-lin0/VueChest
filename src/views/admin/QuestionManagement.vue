@@ -13,13 +13,10 @@
     <div class="search-bar">
       <div class="search-input-wrapper">
         <span class="search-icon">🔍</span>
-        <input
-          v-model="searchKeyword"
-          placeholder="搜索题目..."
-          class="search-input"
-          @input="triggerSearch"
-        />
-        <button v-if="searchKeyword" class="search-clear" @click="clearSearch">&times;</button>
+        <input v-model="searchKeyword" placeholder="搜索题目..." class="search-input" />
+        <button v-if="searchKeyword" class="search-clear" @click="searchKeyword = ''">
+          &times;
+        </button>
       </div>
       <CustomSelect
         v-model="selectedCategory"
@@ -34,14 +31,14 @@
     </div>
 
     <!-- 批量操作 -->
-    <div v-if="selectedIds.length > 0" class="batch-bar">
+    <div v-if="selectedIds.length > 0" class="batch-bar" :inert="isLoading">
       <span class="batch-info">已选 {{ selectedIds.length }} 项</span>
       <button class="btn-danger btn-sm" @click="batchDelete">🗑️ 批量删除</button>
       <button class="btn-secondary btn-sm" @click="selectedIds = []">取消选择</button>
     </div>
 
     <!-- 加载态 -->
-    <div v-if="isLoading" class="loading-state">
+    <div v-if="isLoading && !hasLoadedPage" class="loading-state" role="status">
       <div class="loading-spinner"></div>
       <span>加载中...</span>
     </div>
@@ -52,73 +49,83 @@
     </EmptyState>
 
     <!-- 题目列表（紧凑） -->
-    <div v-else class="question-list">
-      <transition-group name="list">
-        <div
-          v-for="question in questions"
-          :key="question.id"
-          class="question-row"
-          @click="toggleExpand(question.id)"
-        >
-          <div class="row-check" @click.stop>
-            <input
-              type="checkbox"
-              :checked="selectedIds.includes(question.id)"
-              @change="toggleSelect(question.id)"
-            />
-          </div>
-          <div class="row-body">
-            <div class="row-title-row">
-              <span class="row-title">{{ question.title }}</span>
-              <div class="row-meta">
-                <span class="diff-badge" :class="question.difficulty">{{
-                  difficultyText(question.difficulty)
+    <div v-else class="question-list" :aria-busy="isLoading" :inert="isLoading">
+      <div
+        v-for="question in questions"
+        :key="question.id"
+        class="question-row"
+        @click="toggleExpand(question.id)"
+      >
+        <div class="row-check" @click.stop>
+          <input
+            type="checkbox"
+            :checked="selectedIds.includes(question.id)"
+            @change="toggleSelect(question.id)"
+          />
+        </div>
+        <div class="row-body">
+          <div class="row-title-row">
+            <span class="row-title">{{ question.title }}</span>
+            <div class="row-meta">
+              <span class="diff-badge" :class="question.difficulty">{{
+                difficultyText(question.difficulty)
+              }}</span>
+              <span class="cat-tag">{{ getCategoryName(question.categoryId) }}</span>
+              <span v-if="question.tags?.length" class="row-tags">
+                <span v-for="tag in question.tags.slice(0, 2)" :key="tag" class="row-tag">{{
+                  tag
                 }}</span>
-                <span class="cat-tag">{{ getCategoryName(question.categoryId) }}</span>
-                <span v-if="question.tags?.length" class="row-tags">
-                  <span v-for="tag in question.tags.slice(0, 2)" :key="tag" class="row-tag">{{
-                    tag
-                  }}</span>
-                  <span v-if="question.tags.length > 2" class="row-tag-more"
-                    >+{{ question.tags.length - 2 }}</span
-                  >
-                </span>
-              </div>
-            </div>
-            <div v-if="expandedIds.includes(question.id)" class="row-detail" @click.stop>
-              <div v-if="question.analysis" class="detail-section">
-                <strong>解析：</strong>
-                <p>{{ question.analysis }}</p>
-              </div>
-              <div class="detail-section detail-answer">
-                <strong>📝 答案：</strong>
-                <div class="answer-body" v-html="renderMarkdown(question.answer)"></div>
-              </div>
+                <span v-if="question.tags.length > 2" class="row-tag-more"
+                  >+{{ question.tags.length - 2 }}</span
+                >
+              </span>
             </div>
           </div>
-          <div class="row-actions" @click.stop>
-            <button class="btn-text" @click="goEdit(question)">✏️</button>
-            <button class="btn-text-danger" @click="confirmDelete(question)">🗑️</button>
+          <div v-if="expandedIds.includes(question.id)" class="row-detail" @click.stop>
+            <div v-if="question.analysis" class="detail-section">
+              <strong>解析：</strong>
+              <p>{{ question.analysis }}</p>
+            </div>
+            <div class="detail-section detail-answer">
+              <strong>📝 答案：</strong>
+              <div class="answer-body" v-html="renderMarkdown(question.answer)"></div>
+            </div>
           </div>
         </div>
-      </transition-group>
+        <div class="row-actions" @click.stop>
+          <button class="btn-text" @click="goEdit(question)">✏️</button>
+          <button class="btn-text-danger" @click="confirmDelete(question)">🗑️</button>
+        </div>
+      </div>
     </div>
 
     <!-- 分页 -->
     <div v-if="totalPages > 1" class="pagination">
-      <button class="page-btn" :disabled="currentPage <= 1" @click="currentPage--">← 上一页</button>
+      <button
+        class="page-btn"
+        :disabled="isLoading || currentPage <= 1"
+        @click="changePage(currentPage - 1)"
+      >
+        ← 上一页
+      </button>
       <div class="page-numbers">
         <button
           v-for="p in visiblePages"
           :key="p"
           class="page-num"
           :class="{ active: p === currentPage }"
-          @click="currentPage = p"
+          :aria-current="p === currentPage ? 'page' : undefined"
+          :disabled="isLoading"
+          @click="changePage(p)"
         >
           {{ p }}
         </button>
       </div>
-      <button class="page-btn" :disabled="currentPage >= totalPages" @click="currentPage++">
+      <button
+        class="page-btn"
+        :disabled="isLoading || currentPage >= totalPages"
+        @click="changePage(currentPage + 1)"
+      >
         下一页 →
       </button>
       <span class="page-info">{{ totalPages }} 页 / {{ total }} 题</span>
@@ -139,6 +146,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import type { Question, Category } from '@/types/interview'
 import { api } from '@/lib/request'
 import { useConfirm } from '@/composables/useConfirm'
+import { buildQuery } from '@/apps/interview/utils'
 
 const { confirm } = useConfirm()
 
@@ -157,7 +165,8 @@ const categories = ref<Category[]>([])
 const currentPage = ref(1)
 const total = ref(0)
 const totalPages = ref(1)
-const isLoading = ref(false)
+const isLoading = ref(true)
+const hasLoadedPage = ref(false)
 
 const expandedIds = ref<number[]>([])
 const selectedIds = ref<number[]>([])
@@ -182,28 +191,27 @@ const visiblePages = computed(() => {
   return pages
 })
 
-let searchTimer: ReturnType<typeof setTimeout>
-
-function triggerSearch() {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    currentPage.value = 1
-    fetchQuestions()
-  }, 400)
-}
-
-function clearSearch() {
-  searchKeyword.value = ''
-  triggerSearch()
-}
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let listRequest: AbortController | undefined
 
 watch([searchKeyword, selectedCategory, selectedDifficulty], () => {
-  triggerSearch()
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined
+    void fetchQuestions(1)
+  }, 400)
 })
 
-watch(currentPage, () => {
-  fetchQuestions()
-})
+function changePage(page: number) {
+  if (isLoading.value || page === currentPage.value || page < 1 || page > totalPages.value) return
+  if (searchTimer !== undefined) {
+    clearTimeout(searchTimer)
+    searchTimer = undefined
+    void fetchQuestions(1)
+    return
+  }
+  void fetchQuestions(page)
+}
 
 onMounted(async () => {
   await Promise.all([fetchCategories(), fetchQuestions()])
@@ -211,6 +219,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearTimeout(searchTimer)
+  listRequest?.abort()
 })
 
 async function fetchCategories() {
@@ -221,27 +230,36 @@ async function fetchCategories() {
   }
 }
 
-async function fetchQuestions() {
+async function fetchQuestions(page = currentPage.value) {
+  listRequest?.abort()
+  const request = new AbortController()
+  listRequest = request
   isLoading.value = true
-  const params = new URLSearchParams()
-  params.append('page', currentPage.value.toString())
-  params.append('limit', '10')
-  if (selectedCategory.value) params.append('categoryId', selectedCategory.value.toString())
-  if (selectedDifficulty.value) params.append('difficulty', selectedDifficulty.value)
-  if (searchKeyword.value) params.append('keyword', searchKeyword.value)
+  const query = buildQuery({
+    page,
+    limit: 10,
+    categoryId: selectedCategory.value,
+    difficulty: selectedDifficulty.value,
+    keyword: searchKeyword.value.trim(),
+  })
   try {
     const data = await api.get<{ questions: Question[]; total: number; totalPages: number }>(
-      `/api/questions?${params}`,
-      { auth: false },
+      `/api/questions?${query}`,
+      { auth: false, signal: request.signal },
     )
+    if (request.signal.aborted) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (page > lastPage) return fetchQuestions(lastPage)
     questions.value = data.questions
     total.value = data.total
-    totalPages.value = data.totalPages
+    totalPages.value = lastPage
+    currentPage.value = page
+    hasLoadedPage.value = true
     selectedIds.value = []
   } catch {
-    showToast('error', '获取题目失败')
+    if (!request.signal.aborted) showToast('error', '获取题目失败')
   } finally {
-    isLoading.value = false
+    if (!request.signal.aborted) isLoading.value = false
   }
 }
 
@@ -708,27 +726,18 @@ async function batchDelete() {
   color: var(--text-primary);
 }
 
-.page-num:hover {
+.page-num:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent-text);
+}
+
+.page-num:disabled {
+  cursor: default;
 }
 
 .page-num.active {
   background: linear-gradient(135deg, #667eea, #764ba2);
   color: white;
   border-color: transparent;
-}
-
-.list-enter-active,
-.list-leave-active {
-  transition: all 0.2s ease;
-}
-.list-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-.list-leave-to {
-  opacity: 0;
-  transform: translateX(-6px);
 }
 </style>

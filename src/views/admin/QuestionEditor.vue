@@ -70,9 +70,10 @@
           @select="switchQuestion"
         />
         <div
-          v-if="!loading && !loadError"
+          v-if="formReady && !loadError"
           v-show="!isEdit || sidebarView === 'config'"
-          class="sidebar-config"
+          :inert="loading"
+          class="sidebar-config sidebar-pane"
         >
           <div class="form-group">
             <label>题目标题 <span class="required">*</span></label>
@@ -150,16 +151,21 @@
         </div>
       </aside>
 
-      <div class="editor-main">
-        <p v-if="loading" role="status">正在加载题目…</p>
-        <p v-else-if="loadError" role="alert" class="error-text">{{ loadError }}</p>
-        <template v-else>
+      <div class="editor-main" :aria-busy="loading">
+        <p v-if="loading" class="editor-loading" role="status">正在加载题目…</p>
+        <p v-if="loadError" role="alert" class="error-text">{{ loadError }}</p>
+        <div
+          v-else-if="formReady"
+          :key="loadedQuestionId ?? 'new'"
+          class="editor-content"
+          :inert="loading"
+        >
           <div class="editor-label">
             <span>答案 (Markdown) <span class="required">*</span></span>
             <span v-if="errors.answer" class="error-text">{{ errors.answer }}</span>
           </div>
           <QuestionMarkdownEditor v-model="formData.answer" :toolbars="toolbars" />
-        </template>
+        </div>
       </div>
     </div>
   </div>
@@ -200,6 +206,8 @@ const loading = ref(false)
 const switching = ref(false)
 const loadError = ref('')
 const saveError = ref('')
+const loadedQuestionId = ref<string | null>(null)
+const formReady = computed(() => !isEdit.value || loadedQuestionId.value !== null)
 const previousQuestionId = ref<number | null>(null)
 const nextQuestionId = ref<number | null>(null)
 const questionType = ref<'text' | 'choice'>('text')
@@ -275,6 +283,7 @@ watch(
     previousQuestionId.value = null
     nextQuestionId.value = null
     if (!id) {
+      loadedQuestionId.value = null
       formData.value = { ...emptyForm }
       questionType.value = 'text'
       tagsInput.value = ''
@@ -301,6 +310,7 @@ watch(
       previousQuestionId.value = q.previousQuestionId ?? null
       nextQuestionId.value = q.nextQuestionId ?? null
       savedSnapshot = formSnapshot.value
+      loadedQuestionId.value = id
     } catch (error) {
       if (!controller.signal.aborted) {
         loadError.value = error instanceof Error ? error.message : '题目加载失败'
@@ -562,10 +572,43 @@ function goBack() {
 }
 
 .editor-main {
-  flex: 1;
+  position: relative;
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
+}
+
+.editor-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.editor-loading {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-pane,
+  .editor-content {
+    animation: editor-pane-in 160ms ease-out both;
+  }
+}
+
+@keyframes editor-pane-in {
+  from {
+    opacity: 0.78;
+    transform: translateY(3px);
+  }
 }
 
 .editor-label {

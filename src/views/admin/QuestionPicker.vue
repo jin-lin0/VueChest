@@ -4,13 +4,15 @@
       <input v-model="searchInput" type="search" aria-label="搜索题目" placeholder="搜索题目" />
     </form>
 
-    <p v-if="loading" class="picker-message" role="status">正在加载题目…</p>
-    <div v-else-if="loadError" class="picker-message" role="alert">
+    <p v-if="loading && !hasResults" class="picker-message" role="status">正在加载题目…</p>
+    <div v-if="loadError" class="picker-message" role="alert">
       <p>{{ loadError }}</p>
       <button class="picker-control" type="button" @click="retryCount++">重试</button>
     </div>
-    <p v-else-if="!questions.length" class="picker-message">没有符合条件的题目</p>
-    <ul v-else class="picker-items">
+    <p v-if="hasResults && !questions.length && !loadError" class="picker-message">
+      没有符合条件的题目
+    </p>
+    <ul v-else-if="questions.length" ref="itemsRef" class="picker-items" :inert="loading">
       <li v-for="question in questions" :key="question.id">
         <button
           type="button"
@@ -33,7 +35,7 @@
       >
         <ChevronLeft :size="16" aria-hidden="true" />
       </button>
-      <span>{{ page }} / {{ totalPages }} 页</span>
+      <span>{{ displayedPage }} / {{ totalPages }} 页</span>
       <button
         class="picker-control"
         type="button"
@@ -69,6 +71,9 @@ const keyword = ref('')
 const page = ref(1)
 const totalPages = ref(1)
 const questions = ref<QuestionSummary[]>([])
+const itemsRef = ref<HTMLUListElement | null>(null)
+const hasResults = ref(false)
+const displayedPage = ref(1)
 const loading = ref(false)
 const loadError = ref('')
 const retryCount = ref(0)
@@ -97,12 +102,16 @@ watch(
         { auth: false, signal: controller.signal },
       )
       if (controller.signal.aborted) return
-      totalPages.value = Math.max(1, result.totalPages)
-      if (currentPage > totalPages.value) {
-        page.value = totalPages.value
+      const lastPage = Math.max(1, result.totalPages)
+      if (currentPage > lastPage) {
+        page.value = lastPage
         return
       }
+      totalPages.value = lastPage
       questions.value = result.questions
+      displayedPage.value = currentPage
+      hasResults.value = true
+      if (itemsRef.value) itemsRef.value.scrollTop = 0
     } catch (error) {
       if (!controller.signal.aborted) {
         loadError.value = error instanceof Error ? error.message : '题目列表加载失败'
