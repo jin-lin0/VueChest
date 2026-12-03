@@ -176,7 +176,6 @@
                   }}</span>
                 </span>
               </span>
-              <ChevronRight class="question-arrow" aria-hidden="true" />
             </button>
             <button
               class="favorite-button"

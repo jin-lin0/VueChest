@@ -203,7 +203,7 @@ const router = createRouter({
           path: 'questions',
           name: 'admin-questions',
           component: () => import('../views/admin/QuestionManagement.vue'),
-          meta: { title: '问题管理' },
+          meta: { title: '题目管理' },
         },
         {
           path: 'questions/create',

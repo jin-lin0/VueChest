@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 
 
 const mocks = vi.hoisted(() => ({
@@ -8,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   apiPost: vi.fn(),
   apiDelete: vi.fn(),
   confirm: vi.fn(),
-  push: vi.fn(),
 }))
 
 vi.mock('@/lib/request', () => ({
@@ -22,10 +22,6 @@ vi.mock('@/composables/useConfirm', () => ({
   useConfirmController: () => ({ confirm: mocks.confirm }),
 }))
 
-vi.mock('@/lib/markdown', () => ({ renderMarkdown: (text: string) => text }))
-
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
-
 import QuestionManagement from '../QuestionManagement.vue'
 
 const questions = [
@@ -36,15 +32,25 @@ const questions = [
 
 let app: App
 let root: HTMLElement
+let router: Router
 
 async function flush() {
   for (let i = 0; i < 8; i++) await nextTick()
 }
 
 async function mount() {
+  const placeholder = { render: () => null }
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/admin/questions', component: placeholder },
+      { path: '/admin/questions/:id/edit', name: 'admin-question-edit', component: placeholder },
+    ],
+  })
+  await router.push('/admin/questions')
   root = document.createElement('div')
   document.body.append(root)
-  app = createApp(QuestionManagement)
+  app = createApp(QuestionManagement).use(router)
   app.mount(root)
   await flush()
 }
@@ -79,12 +85,28 @@ beforeEach(() => {
   mocks.apiPost.mockReset().mockResolvedValue({ data: { requested: 3, deleted: 3 } })
   mocks.apiDelete.mockReset().mockResolvedValue({})
   mocks.confirm.mockReset().mockResolvedValue(true)
-  mocks.push.mockReset()
 })
 
 afterEach(() => {
   app?.unmount()
   root?.remove()
+})
+
+it('点击题目直接进入编辑页，勾选和删除保留独立操作', async () => {
+  await mount()
+  await checkRow(0)
+  expect(router.currentRoute.value.path).toBe('/admin/questions')
+
+  mocks.confirm.mockResolvedValueOnce(false)
+  root.querySelector<HTMLButtonElement>('.btn-text-danger')!.click()
+  await flush()
+  expect(mocks.confirm).toHaveBeenCalledWith('确定删除「两数之和」？')
+  expect(router.currentRoute.value.path).toBe('/admin/questions')
+
+  const question = root.querySelector<HTMLAnchorElement>('a.row-body')!
+  expect(question.getAttribute('href')).toBe('/admin/questions/7/edit')
+  question.click()
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/admin/questions/7/edit'))
 })
 
 describe('后台批量删除题目', () => {

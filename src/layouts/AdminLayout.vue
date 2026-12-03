@@ -116,7 +116,7 @@ async function uploadAvatar(event: Event) {
 const menuItems = computed(() => {
   const items = [
     { path: '/admin', name: '仪表盘', icon: '📊' },
-    { path: '/admin/questions', name: '问题管理', icon: '📚' },
+    { path: '/admin/questions', name: '题目管理', icon: '📚' },
     { path: '/admin/categories', name: '分类管理', icon: '📂' },
     { path: '/admin/apps', name: '应用管理', icon: '📱' },
   ]

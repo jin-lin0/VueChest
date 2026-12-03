@@ -57,9 +57,10 @@ import { buildQuery } from '@/apps/interview/utils'
 import { api } from '@/lib/request'
 import type { Question } from '@/types/interview'
 
-defineProps<{
+const props = defineProps<{
   currentQuestionId?: string
   disabled: boolean
+  refreshKey: number
 }>()
 
 const emit = defineEmits<{ select: [id: number] }>()
@@ -89,7 +90,7 @@ watch(searchInput, (_input, _previous, onCleanup) => {
 })
 
 watch(
-  [page, keyword, retryCount],
+  [page, keyword, retryCount, () => props.refreshKey],
   async ([currentPage, search], _previous, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())

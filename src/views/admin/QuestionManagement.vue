@@ -50,23 +50,22 @@
 
     <!-- 题目列表（紧凑） -->
     <div v-else class="question-list" :aria-busy="isLoading" :inert="isLoading">
-      <div
-        v-for="question in questions"
-        :key="question.id"
-        class="question-row"
-        @click="toggleExpand(question.id)"
-      >
-        <div class="row-check" @click.stop>
+      <div v-for="question in questions" :key="question.id" class="question-row">
+        <div class="row-check">
           <input
             type="checkbox"
+            :aria-label="`选中题目 ${question.title}`"
             :checked="selectedIds.includes(question.id)"
             @change="toggleSelect(question.id)"
           />
         </div>
-        <div class="row-body">
-          <div class="row-title-row">
+        <RouterLink
+          class="row-body"
+          :to="{ name: 'admin-question-edit', params: { id: question.id } }"
+        >
+          <span class="row-title-row">
             <span class="row-title">{{ question.title }}</span>
-            <div class="row-meta">
+            <span class="row-meta">
               <span class="diff-badge" :class="question.difficulty">{{
                 difficultyText(question.difficulty)
               }}</span>
@@ -79,23 +78,18 @@
                   >+{{ question.tags.length - 2 }}</span
                 >
               </span>
-            </div>
-          </div>
-          <div v-if="expandedIds.includes(question.id)" class="row-detail" @click.stop>
-            <div v-if="question.analysis" class="detail-section">
-              <strong>解析：</strong>
-              <p>{{ question.analysis }}</p>
-            </div>
-            <div class="detail-section detail-answer">
-              <strong>📝 答案：</strong>
-              <div class="answer-body" v-html="renderMarkdown(question.answer)"></div>
-            </div>
-          </div>
-        </div>
-        <div class="row-actions" @click.stop>
-          <button class="btn-text" @click="goEdit(question)">✏️</button>
-          <button class="btn-text-danger" @click="confirmDelete(question)">🗑️</button>
-        </div>
+            </span>
+          </span>
+        </RouterLink>
+        <button
+          class="btn-text-danger"
+          type="button"
+          :aria-label="`删除题目 ${question.title}`"
+          title="删除题目"
+          @click="confirmDelete(question)"
+        >
+          🗑️
+        </button>
       </div>
     </div>
 
@@ -137,8 +131,7 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
-import { renderMarkdown } from '@/lib/markdown'
+import { RouterLink, useRouter } from 'vue-router'
 import Toast from '@/components/common/Toast.vue'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
@@ -168,7 +161,6 @@ const totalPages = ref(1)
 const isLoading = ref(true)
 const hasLoadedPage = ref(false)
 
-const expandedIds = ref<number[]>([])
 const selectedIds = ref<number[]>([])
 
 const categoryFilterOptions = computed<SelectOption[]>(() => [
@@ -263,12 +255,6 @@ async function fetchQuestions(page = currentPage.value) {
   }
 }
 
-function toggleExpand(id: number) {
-  const idx = expandedIds.value.indexOf(id)
-  if (idx > -1) expandedIds.value.splice(idx, 1)
-  else expandedIds.value.push(id)
-}
-
 function toggleSelect(id: number) {
   const idx = selectedIds.value.indexOf(id)
   if (idx > -1) selectedIds.value.splice(idx, 1)
@@ -287,10 +273,6 @@ function difficultyText(difficulty: string) {
 
 function goCreate() {
   router.push('/admin/questions/create')
-}
-
-function goEdit(question: Question) {
-  router.push(`/admin/questions/${question.id}/edit`)
 }
 
 async function confirmDelete(question: Question) {
@@ -510,7 +492,6 @@ async function batchDelete() {
   box-shadow: var(--shadow-sm);
   border: 1px solid transparent;
   transition: all 0.15s;
-  cursor: pointer;
 }
 
 .question-row:hover {
@@ -529,6 +510,8 @@ async function batchDelete() {
 .row-body {
   flex: 1;
   min-width: 0;
+  padding-block: 4px;
+  text-decoration: none;
 }
 
 .row-title-row {
@@ -544,6 +527,11 @@ async function batchDelete() {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.row-body:hover .row-title,
+.row-body:focus-visible .row-title {
+  color: var(--accent-text);
 }
 
 .row-meta {
@@ -596,28 +584,6 @@ async function batchDelete() {
   color: var(--text-muted);
 }
 
-.row-actions {
-  display: flex;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.btn-text {
-  background: none;
-  border: none;
-  font-size: var(--font-size-body-lg);
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 4px;
-  opacity: 0.5;
-  transition: all 0.15s;
-}
-
-.btn-text:hover {
-  opacity: 1;
-  background: var(--bg-hover);
-}
-
 .btn-text-danger {
   background: none;
   border: none;
@@ -632,52 +598,6 @@ async function batchDelete() {
 .btn-text-danger:hover {
   opacity: 1;
   background: var(--danger-bg);
-}
-
-.row-detail {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-light);
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-}
-
-.detail-section {
-  margin-bottom: 10px;
-}
-.detail-section strong {
-  font-size: var(--font-size-small);
-  color: var(--text-muted);
-}
-.detail-section p {
-  margin: 4px 0 0;
-  line-height: 1.6;
-}
-
-.detail-answer {
-  background: var(--bg-hover);
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-light);
-}
-
-.answer-body {
-  line-height: 1.7;
-  font-size: var(--font-size-control);
-}
-.answer-body :deep(pre) {
-  background: #1f2937;
-  padding: 10px;
-  border-radius: 6px;
-  overflow-x: auto;
-  margin: 6px 0;
-}
-.answer-body :deep(code) {
-  font-family: Monaco, Consolas, monospace;
-  font-size: var(--font-size-small);
-}
-.answer-body :deep(p) {
-  margin: 6px 0;
 }
 
 .pagination {

@@ -1,11 +1,25 @@
 <template>
   <div class="question-editor">
     <div class="editor-header">
-      <button class="btn-back" @click="goBack">← 返回</button>
-      <h1>{{ isEdit ? '✏️ 编辑题目' : '📝 新建题目' }}</h1>
+      <button class="btn-back" :disabled="saving" @click="goBack">← 返回</button>
+      <div class="editor-title-field">
+        <input
+          ref="titleInput"
+          v-model="formData.title"
+          type="text"
+          class="editor-title-input"
+          aria-label="题目标题"
+          :aria-invalid="!!errors.title"
+          :aria-describedby="errors.title ? titleErrorId : undefined"
+          :disabled="saving || loading || switching || !!loadError"
+          placeholder="输入题目标题"
+          required
+        />
+        <span v-if="errors.title" :id="titleErrorId" class="error-text">{{ errors.title }}</span>
+      </div>
       <div class="header-actions">
         <button
-          class="btn-cancel sidebar-toggle"
+          class="btn-secondary sidebar-toggle"
           type="button"
           :aria-expanded="sidebarOpen"
           :aria-controls="sidebarId"
@@ -17,21 +31,20 @@
         </button>
         <template v-if="isEdit">
           <button
-            class="btn-cancel"
+            class="btn-secondary"
             :disabled="!previousQuestionId || saving || switching"
             @click="switchQuestion(previousQuestionId)"
           >
             ← 上一道
           </button>
           <button
-            class="btn-cancel"
+            class="btn-secondary"
             :disabled="!nextQuestionId || saving || switching"
             @click="switchQuestion(nextQuestionId)"
           >
             下一道 →
           </button>
         </template>
-        <button class="btn-cancel" :disabled="saving" @click="goBack">取消</button>
         <button
           class="btn-save"
           :disabled="saving || loading || switching || !!loadError"
@@ -67,24 +80,15 @@
           v-show="sidebarView === 'questions'"
           :current-question-id="questionId"
           :disabled="saving || switching || loading"
+          :refresh-key="questionListRevision"
           @select="switchQuestion"
         />
         <div
           v-if="formReady && !loadError"
           v-show="!isEdit || sidebarView === 'config'"
-          :inert="loading"
+          :inert="loading || saving"
           class="sidebar-config sidebar-pane"
         >
-          <div class="form-group">
-            <label>题目标题 <span class="required">*</span></label>
-            <input
-              v-model="formData.title"
-              :class="{ 'input-error': errors.title }"
-              placeholder="输入题目标题"
-            />
-            <span v-if="errors.title" class="error-text">{{ errors.title }}</span>
-          </div>
-
           <div class="form-group">
             <label>题目类型 <span class="required">*</span></label>
             <div class="type-toggle">
@@ -158,7 +162,7 @@
           v-else-if="formReady"
           :key="loadedQuestionId ?? 'new'"
           class="editor-content"
-          :inert="loading"
+          :inert="loading || saving"
         >
           <div class="editor-label">
             <span>答案 (Markdown) <span class="required">*</span></span>
@@ -179,6 +183,7 @@ import type { ToolbarNames } from 'md-editor-v3'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
 import type { Question, Category, Difficulty } from '@/types/interview'
 import { api } from '@/lib/request'
 import QuestionPicker from './QuestionPicker.vue'
@@ -186,14 +191,18 @@ import QuestionPicker from './QuestionPicker.vue'
 const router = useRouter()
 const route = useRoute()
 const { confirm } = useConfirm()
+const { addToast } = useToast()
 const QuestionMarkdownEditor = defineAsyncComponent(() => import('./QuestionMarkdownEditor.vue'))
 
 const questionId = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => !!questionId.value)
+const titleInput = ref<HTMLInputElement | null>(null)
+const titleErrorId = useId()
 const sidebarId = useId()
 const sidebarOpen = ref(true)
 const sidebarView = ref<'config' | 'questions'>('config')
 const questionListOpened = ref(false)
+const questionListRevision = ref(0)
 
 function showQuestionList() {
   questionListOpened.value = true
@@ -228,6 +237,7 @@ const formSnapshot = computed(() =>
   JSON.stringify([formData.value, questionType.value, tagsInput.value]),
 )
 let savedSnapshot = ''
+let createdQuestionId: number | null = null
 
 type EditableQuestion = Question & {
   previousQuestionId?: number | null
@@ -283,6 +293,7 @@ watch(
     previousQuestionId.value = null
     nextQuestionId.value = null
     if (!id) {
+      createdQuestionId = null
       loadedQuestionId.value = null
       formData.value = { ...emptyForm }
       questionType.value = 'text'
@@ -350,10 +361,11 @@ function validate(): boolean {
     errs.options = '请填写选择题选项'
   }
   errors.value = errs
-  if (errs.title || errs.categoryId || errs.options) {
+  if (errs.categoryId || errs.options) {
     sidebarOpen.value = true
     sidebarView.value = 'config'
   }
+  if (errs.title) titleInput.value?.focus()
   return Object.keys(errs).length === 0
 }
 
@@ -361,6 +373,10 @@ async function saveQuestion() {
   if (saving.value || loading.value || switching.value || loadError.value) return
   saveError.value = ''
   if (!validate()) return
+  const sourcePath = route.fullPath
+  const editingId = questionId.value
+  const recordId = editingId ?? createdQuestionId
+  const snapshot = formSnapshot.value
   saving.value = true
   const data: Record<string, unknown> = {
     title: formData.value.title,
@@ -386,12 +402,21 @@ async function saveQuestion() {
     data.tags = []
   }
   try {
-    if (isEdit.value) {
-      await api.put(`/api/questions/${questionId.value}`, data)
+    if (recordId) {
+      await api.put(`/api/questions/${recordId}`, data)
     } else {
-      await api.post('/api/questions', data)
+      const created = await api.post<Pick<Question, 'id'>>('/api/questions', data)
+      createdQuestionId = created.id
     }
-    router.push('/admin/questions')
+    savedSnapshot = snapshot
+    questionListRevision.value++
+    addToast('success', '保存成功')
+    if (!editingId && createdQuestionId && router.currentRoute.value.fullPath === sourcePath) {
+      const failure = await router
+        .replace({ name: 'admin-question-edit', params: { id: createdQuestionId } })
+        .catch(() => true)
+      if (failure) saveError.value = '题目已保存，打开编辑页失败'
+    }
   } catch (e) {
     saveError.value = e instanceof Error ? e.message : '保存失败'
   } finally {
@@ -421,11 +446,42 @@ function goBack() {
   margin-bottom: 20px;
 }
 
-.editor-header h1 {
-  font-size: var(--font-size-heading);
+.editor-title-field {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.editor-title-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-primary);
-  flex: 1;
-  margin: 0;
+  font-family: inherit;
+  font-size: var(--font-size-heading);
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.editor-title-input:not(:focus) {
+  text-overflow: ellipsis;
+}
+
+.editor-title-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-input);
+  outline: 2px solid var(--accent-light);
+  outline-offset: 1px;
+}
+
+.editor-title-input[aria-invalid='true']:focus {
+  border-color: var(--danger);
+}
+
+.editor-title-input:disabled {
+  cursor: not-allowed;
 }
 
 .btn-back {
@@ -439,7 +495,7 @@ function goBack() {
   transition: all 0.15s;
 }
 
-.btn-back:hover {
+.btn-back:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -463,7 +519,7 @@ function goBack() {
   font-size: var(--font-size-control);
 }
 
-.btn-cancel {
+.btn-secondary {
   padding: 8px 20px;
   border: 1px solid var(--border-color);
   background: var(--bg-card);
@@ -474,7 +530,7 @@ function goBack() {
   transition: all 0.15s;
 }
 
-.btn-cancel:hover:not(:disabled) {
+.btn-secondary:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 
@@ -505,7 +561,8 @@ function goBack() {
 }
 
 .btn-save:disabled,
-.btn-cancel:disabled {
+.btn-secondary:disabled,
+.btn-back:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
