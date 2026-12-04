@@ -67,11 +67,7 @@ describe('markdown 渲染栈的首屏归属', () => {
     'src/apps/bilibili-subtitle/components/AnalysisFollowUp.vue',
     'src/apps/stock/knowledge/App.vue',
   ]
-  const 首帧渲染 = [
-    'src/views/Docs.vue',
-    'src/apps/ai-chat/App.vue',
-    'src/views/admin/QuestionManagement.vue',
-  ]
+  const 首帧渲染 = ['src/views/Docs.vue', 'src/apps/ai-chat/App.vue']
 
   it.each(按需渲染)('%s 用 MarkdownViewLazy，不静态引入 markdown 栈', (path) => {
     const source = read(path)
@@ -87,5 +83,13 @@ describe('markdown 渲染栈的首屏归属', () => {
       source.includes("from '@/lib/markdown'")
     expect(静态引入).toBe(true)
     expect(source).not.toContain("from '@/components/common/MarkdownViewLazy'")
+  })
+
+  it('题目管理列表页不引入 Markdown 渲染栈', () => {
+    const source = read('src/views/admin/QuestionManagement.vue')
+    expect(source).not.toContain('MarkdownView')
+    expect(source).not.toContain("from '@/lib/markdown'")
+    expect(source).not.toContain('QuestionMarkdownEditor')
+    expect(source).not.toContain('md-editor-v3')
   })
 })
