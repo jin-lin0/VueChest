@@ -2,7 +2,15 @@
 // 音游主界面：选曲/分析 → 校验节拍 → 生成谱面 → 游玩。
 // 分析与校验区保留下来是有意的：自动谱面质量依赖 BPM/offset 正确，
 // 出问题时需要能当场听出来并手动纠正。
-import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import {
+  ref,
+  shallowRef,
+  computed,
+  onMounted,
+  onUnmounted,
+  onErrorCaptured,
+  type Component,
+} from 'vue'
 import { useRouter } from 'vue-router'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { analyze, gridAlignment, type AnalyzeResult } from './core/analyze'
@@ -11,7 +19,6 @@ import { Metronome } from './core/metronome'
 import { OnsetClicker } from './core/onset-clicker'
 import { generateBeatmap, beatmapDensity, difficultyLabel, type Beatmap } from './core/beatmap'
 import { DIFFICULTY_PRESETS, useRhythmSettings } from './composables/useRhythmSettings'
-const PlayView = defineAsyncComponent(() => import('./components/PlayView.vue'))
 import { musicApi } from '@/lib/musicApi'
 import { recordGameResult } from '@/apps/game-center/profile'
 import { getStorage, removeStorage } from '@/lib/storage'
@@ -107,9 +114,10 @@ const decodedBuffer = ref<AudioBuffer | null>(null)
 const songTitle = ref('')
 const beatmap = ref<Beatmap | null>(null)
 const importedBeatmap = ref<Beatmap | null>(null)
-const playing = ref(false)
-const playBuffer = ref<AudioBuffer | null>(null)
-const playBeatmap = ref<Beatmap | null>(null)
+const loadingPlay = ref(false)
+const playSession = shallowRef<{ view: Component; buffer: AudioBuffer; beatmap: Beatmap } | null>(
+  null,
+)
 const rhythmScores = ref(loadRhythmScores())
 const beatmapFileRef = ref<HTMLInputElement | null>(null)
 const practiceStart = ref(0)
@@ -195,21 +203,53 @@ function buildBeatmap() {
 }
 
 function startPlay() {
-  stopPlayback()
   if (!importedBeatmap.value) buildBeatmap()
   const map = importedBeatmap.value || beatmap.value
   if (map?.notes.length && decodedBuffer.value) {
-    playBeatmap.value = map
-    playBuffer.value = decodedBuffer.value
-    playing.value = true
-  } else log('❌ 谱面为空，无法开始')
+    void openPlay(map, decodedBuffer.value)
+  } else {
+    errorMsg.value = '谱面为空，无法开始'
+  }
+}
+
+async function openPlay(beatmap: Beatmap, buffer: AudioBuffer) {
+  if (loadingPlay.value) return
+  const source = decodedBuffer.value
+  const analysis = result.value
+  const imported = importedBeatmap.value
+  const isCurrent = () =>
+    !disposed &&
+    decodedBuffer.value === source &&
+    result.value === analysis &&
+    importedBeatmap.value === imported
+
+  loadingPlay.value = true
+  errorMsg.value = ''
+  try {
+    const { default: view } = await import('./components/PlayView.vue')
+    if (!isCurrent()) return
+    stopPlayback()
+    playSession.value = { view, buffer, beatmap }
+  } catch (error) {
+    if (!isCurrent()) return
+    errorMsg.value = '游玩界面加载失败，请重试，若仍失败请刷新页面。'
+    log(`❌ 游玩界面加载失败：${String(error)}`)
+  } finally {
+    loadingPlay.value = false
+  }
 }
 
 function exitPlay() {
-  playing.value = false
-  playBeatmap.value = null
-  playBuffer.value = null
+  playSession.value = null
 }
+
+onErrorCaptured((error) => {
+  if (!playSession.value) return
+  exitPlay()
+  errorMsg.value = '游玩界面运行出错，已返回选曲页。'
+  log(`❌ 游玩界面运行出错：${String(error)}`)
+  return false
+})
 
 function recordRhythmResult(result: {
   score: number
@@ -346,9 +386,7 @@ function startSegmentPractice() {
     errorMsg.value = '所选片段没有音符，请调整范围'
     return
   }
-  playBeatmap.value = segment
-  playBuffer.value = sliceAudioBuffer(decodedBuffer.value, start, end)
-  playing.value = true
+  void openPlay(segment, sliceAudioBuffer(decodedBuffer.value, start, end))
 }
 
 function getCtx(): AudioContext {
@@ -647,28 +685,20 @@ onUnmounted(() => {
   ctx = null
   analysisCache.clear()
   decodedBuffer.value = null
-  playBuffer.value = null
+  playSession.value = null
   fontLinks.forEach((link) => link.remove())
 })
 </script>
 
 <template>
-  <!-- 游玩时独占全屏，避免页面滚动干扰操作 -->
-  <PlayView
-    v-if="playing && playBuffer && playBeatmap"
-    :audio-ctx="getCtx()"
-    :audio-buffer="playBuffer"
-    :beatmap="playBeatmap"
-    :user-offset="userOffset"
-    :approach-time="noteSpeed"
-    class="fullscreen-play"
-    @exit="exitPlay"
-    @result="recordRhythmResult"
-    @calibrate="applySuggestedCalibration"
-  />
-
-  <div v-else class="lab">
-    <button class="game-center-back" type="button" @click="router.push('/games')">
+  <!-- 保持路由根元素稳定，页面内切换不触发路由的淡入淡出。 -->
+  <div class="lab">
+    <button
+      v-if="!playSession"
+      class="game-center-back"
+      type="button"
+      @click="router.push('/games')"
+    >
       ← 返回游戏中心
     </button>
     <!-- 背景层：柔光球 + 细网格，给纯色背景一点空间纵深 -->
@@ -676,7 +706,7 @@ onUnmounted(() => {
     <div class="bg-orb orb-a" />
     <div class="bg-orb orb-b" />
 
-    <div class="lab-inner">
+    <div v-if="!playSession" class="lab-inner">
       <!-- ===== 左栏：品牌 + 入口 ===== -->
       <aside class="hero">
         <h1 class="wordmark">
@@ -690,11 +720,17 @@ onUnmounted(() => {
         </p>
 
         <div class="entries">
-          <button class="entry primary" :disabled="!result || !decodedBuffer" @click="startPlay">
+          <button
+            class="entry primary"
+            :disabled="!result || !decodedBuffer || loadingPlay"
+            @click="startPlay"
+          >
             <span class="entry-icon">▶</span>
             <span class="entry-text">
               <b>开始演奏</b>
-              <small>{{ result ? 'GENERATE & PLAY' : '先选一首歌' }}</small>
+              <small>{{
+                loadingPlay ? '正在载入游玩界面…' : result ? 'GENERATE & PLAY' : '先选一首歌'
+              }}</small>
             </span>
             <span v-if="beatmapInfo" class="entry-badge">{{ beatmapInfo.difficulty }}</span>
           </button>
@@ -748,7 +784,7 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <p v-if="errorMsg" class="err">{{ errorMsg }}</p>
+        <p v-if="errorMsg" class="err" role="alert">{{ errorMsg }}</p>
 
         <template v-if="searchResults.length">
           <p class="deck-label">搜索结果 / SEARCH RESULTS</p>
@@ -803,15 +839,15 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <button class="go" :disabled="!decodedBuffer" @click="startPlay">
+          <button class="go" :disabled="!decodedBuffer || loadingPlay" @click="startPlay">
             <span class="go-icon">▼</span>
-            一键制谱并开始 / INSTANT GEN &amp; PLAY
+            {{ loadingPlay ? '正在载入游玩界面…' : '一键制谱并开始 / INSTANT GEN & PLAY' }}
           </button>
 
           <div class="actions export-actions">
             <button :disabled="!decodedBuffer" @click="exportBeatmap">导出当前谱面</button>
             <button :disabled="!decodedBuffer" @click="exportDifficultyPack">导出四难度包</button>
-            <button v-if="lastWeakSegment" @click="practiceLastWeakSegment">
+            <button v-if="lastWeakSegment" :disabled="loadingPlay" @click="practiceLastWeakSegment">
               复练上局失误段（{{ lastWeakSegment.misses }} miss）
             </button>
           </div>
@@ -838,7 +874,7 @@ onUnmounted(() => {
     </div>
 
     <!-- ===== 高级调试面板（默认收起） ===== -->
-    <div v-if="showAdvanced" class="advanced">
+    <div v-if="!playSession && showAdvanced" class="advanced">
       <section class="panel">
         <h3>节拍校验</h3>
         <p class="hint">
@@ -1004,7 +1040,10 @@ onUnmounted(() => {
           <span>至</span>
           <input v-model.number="practiceEnd" type="number" min="5" :max="result?.duration || 0" />
           <span>秒</span>
-          <button :disabled="!result || !decodedBuffer" @click="startSegmentPractice">
+          <button
+            :disabled="!result || !decodedBuffer || loadingPlay"
+            @click="startSegmentPractice"
+          >
             开始复练
           </button>
         </div>
@@ -1042,6 +1081,20 @@ onUnmounted(() => {
         <h3>日志</h3>
         <pre class="logs">{{ logs.join('\n') }}</pre>
       </section>
+    </div>
+
+    <div v-if="playSession" class="fullscreen-play">
+      <component
+        :is="playSession.view"
+        :audio-ctx="getCtx()"
+        :audio-buffer="playSession.buffer"
+        :beatmap="playSession.beatmap"
+        :user-offset="userOffset"
+        :approach-time="noteSpeed"
+        @exit="exitPlay"
+        @result="recordRhythmResult"
+        @calibrate="applySuggestedCalibration"
+      />
     </div>
   </div>
 </template>

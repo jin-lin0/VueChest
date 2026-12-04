@@ -4,7 +4,9 @@ import { createApp, nextTick, type App } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import RhythmApp from '../App.vue'
+import { analyze } from '../core/analyze'
 const getStorage = vi.hoisted(() => vi.fn((_key: string, fallback?: unknown) => fallback))
+const loadPlayView = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/lib/storage', () => ({
   getStorage,
@@ -12,7 +14,8 @@ vi.mock('@/lib/storage', () => ({
   removeStorage: vi.fn(),
 }))
 vi.mock('@/apps/game-center/profile', () => ({ recordGameResult: vi.fn() }))
-vi.mock('../core/analyze', () => ({ analyze: vi.fn(), gridAlignment: vi.fn() }))
+vi.mock('../core/analyze', () => ({ analyze: vi.fn(), gridAlignment: () => 100 }))
+vi.mock('../components/PlayView.vue', () => loadPlayView())
 let app: App | undefined
 afterEach(() => {
   app?.unmount()
@@ -105,5 +108,58 @@ describe('rhythm analysis lifecycle', () => {
     await nextTick()
     expect(createContext).not.toHaveBeenCalled()
     expect(document.querySelectorAll('link[data-rhythm-font]')).toHaveLength(0)
+  })
+
+  it('游玩界面加载失败时保留选曲和谱面，并恢复开始按钮', async () => {
+    const duration = 8
+    vi.stubGlobal('AudioContext', function AudioContext() {
+      return {
+        decodeAudioData: async () => ({ duration, sampleRate: 16000, numberOfChannels: 1 }),
+        close: async () => {},
+      }
+    })
+    vi.mocked(analyze).mockResolvedValueOnce({
+      duration,
+      sampleRate: 16000,
+      bpm: 120,
+      rawBpm: 120,
+      offset: 0,
+      rawOffset: 0,
+      onsets: [0.5, 1, 1.5],
+      odf: Float32Array.from({ length: 800 }, (_, i) => (i % 50 === 0 ? 1 : 0.1)),
+      odfFrameDuration: 0.01,
+      rms: new Float32Array(800).fill(0.5),
+    })
+    let rejectLoad!: (error: Error) => void
+    loadPlayView.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectLoad = reject
+        }),
+    )
+
+    const root = document.createElement('div')
+    app = createApp(RhythmApp)
+    app.mount(root)
+    const picker = root.querySelector<HTMLInputElement>('input[accept="audio/*"]')!
+    Object.defineProperty(picker, 'files', {
+      value: [{ name: '测试节拍.wav', arrayBuffer: async () => new ArrayBuffer(44) }],
+    })
+    picker.dispatchEvent(new Event('change'))
+
+    await vi.waitFor(() => expect(root.querySelector('.go')).not.toBeNull())
+    const start = root.querySelector<HTMLButtonElement>('.go')!
+    start.click()
+    await vi.waitFor(() => expect(loadPlayView).toHaveBeenCalledTimes(1))
+    expect(root.querySelector('.lab')).not.toBeNull()
+    expect(start.disabled).toBe(true)
+    expect(start.textContent).toContain('正在载入游玩界面')
+
+    rejectLoad(new Error('chunk unavailable'))
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain('游玩界面加载失败'),
+    )
+    expect(start.disabled).toBe(false)
+    expect(root.querySelector('.chosen-name')?.textContent).toContain('测试节拍.wav')
   })
 })
