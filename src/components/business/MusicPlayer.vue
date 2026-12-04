@@ -19,7 +19,6 @@ function sendToRhythm() {
     id: song.id,
     title: song.name,
     artist: song.artists,
-    url: music.songUrl,
   })
   music.isPlaying = false
   router.push('/rhythm')

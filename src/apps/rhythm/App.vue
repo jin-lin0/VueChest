@@ -31,7 +31,6 @@ interface RhythmSource {
   id: string
   title: string
   artist: string
-  url: string
 }
 
 type Stage = 'idle' | 'fetching' | 'decoding' | 'analyzing' | 'ready' | 'error'
@@ -47,7 +46,7 @@ const timings = ref<Record<string, number>>({})
 
 const keyword = ref('')
 const searching = ref(false)
-const searchResults = ref<{ id: string; name: string; artist: string }[]>([])
+const searchResults = ref<RhythmSource[]>([])
 
 let ctx: AudioContext | null = null
 let disposed = false
@@ -465,7 +464,7 @@ async function doSearch() {
     }
     searchResults.value = (raw.result?.songs ?? []).map((s) => ({
       id: String(s.id),
-      name: s.name,
+      title: s.name,
       artist: (s.ar ?? []).map((a) => a.name).join(' / '),
     }))
     if (!searchResults.value.length) log('搜索无结果（后端 /api/netease 是否可用？）')
@@ -477,15 +476,10 @@ async function doSearch() {
   }
 }
 
-function pickSong(song: { id: string; name: string; artist: string }) {
-  const url = musicApi.songUrlPath(song.id)
-  runAnalyze(
-    async (signal) => {
-      const res = await fetch(url, { signal })
-      if (!res.ok) throw new Error(`音频请求失败 ${res.status}`)
-      return res.arrayBuffer()
-    },
-    `${song.name} - ${song.artist}`,
+function pickSong(song: RhythmSource) {
+  return runAnalyze(
+    (signal) => musicApi.songAudio(song.id, signal),
+    `${song.title} - ${song.artist}`,
     `netease:${song.id}`,
   )
 }
@@ -618,7 +612,7 @@ const busy = computed(() => ['fetching', 'decoding', 'analyzing'].includes(stage
  * 各档的密度参考商业音游：Easy 约 1.5/s、Normal 2.5/s、
  * Hard 4/s、Master 5.5/s。双押与长按随难度递增。
  */
-onMounted(async () => {
+onMounted(() => {
   if (!document.querySelector('link[data-rhythm-font]')) {
     const preconnect = document.createElement('link')
     preconnect.rel = 'preconnect'
@@ -635,17 +629,9 @@ onMounted(async () => {
   }
 
   const source = getStorage<RhythmSource>(STORAGE_KEYS.RHYTHM_SOURCE)
-  if (source?.url) {
+  if (source?.id) {
     removeStorage(STORAGE_KEYS.RHYTHM_SOURCE)
-    await runAnalyze(
-      async (signal) => {
-        const response = await fetch(source.url, { signal })
-        if (!response.ok) throw new Error(`音频请求失败 ${response.status}`)
-        return response.arrayBuffer()
-      },
-      `${source.title} - ${source.artist}`,
-      `music:${source.id}`,
-    )
+    void pickSong(source)
   }
 })
 
@@ -767,12 +753,12 @@ onUnmounted(() => {
             <li
               v-for="(s, i) in searchResults"
               :key="s.id"
-              :class="{ active: sourceLabel === `${s.name} - ${s.artist}` }"
+              :class="{ active: sourceLabel === `${s.title} - ${s.artist}` }"
               @click="pickSong(s)"
             >
               <span class="dot" />
               <span class="idx">{{ String(i + 1).padStart(2, '0') }}</span>
-              <span class="s-name">{{ s.name }}</span>
+              <span class="s-name">{{ s.title }}</span>
               <span class="s-artist">{{ s.artist }}</span>
             </li>
           </ul>

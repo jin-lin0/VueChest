@@ -2,10 +2,12 @@
 // @vitest-environment-options {"settings":{"disableCSSFileLoading":true,"handleDisabledFileLoadingAsSuccess":true}}
 import { createApp, nextTick, type App } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { STORAGE_KEYS } from '@/config/storage-keys'
 import RhythmApp from '../App.vue'
+const getStorage = vi.hoisted(() => vi.fn((_key: string, fallback?: unknown) => fallback))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/lib/storage', () => ({
-  getStorage: (_key: string, fallback?: unknown) => fallback,
+  getStorage,
   setStorage: vi.fn(),
   removeStorage: vi.fn(),
 }))
@@ -15,10 +17,51 @@ let app: App | undefined
 afterEach(() => {
   app?.unmount()
   app = undefined
+  getStorage.mockReset()
   vi.unstubAllGlobals()
 })
 
 describe('rhythm analysis lifecycle', () => {
+  it.each(['搜索选曲', '播放器传入'])('%s时从后端读取音频数据', async (entry) => {
+    const fetchAudio = vi.fn<(url: string, options?: RequestInit) => Promise<Response>>((url) => {
+      if (url.includes('/api/netease/search?')) {
+        return Promise.resolve(Response.json({ result: { songs: [{ id: 42, name: '测试歌曲' }] } }))
+      }
+      return new Promise<Response>(() => {})
+    })
+    vi.stubGlobal('fetch', fetchAudio)
+    if (entry === '播放器传入') {
+      getStorage.mockImplementation((key, fallback) =>
+        key === STORAGE_KEYS.RHYTHM_SOURCE
+          ? { id: '42', title: '测试歌曲', artist: '歌手' }
+          : fallback,
+      )
+    }
+
+    const root = document.createElement('div')
+    app = createApp(RhythmApp)
+    app.mount(root)
+    if (entry === '搜索选曲') {
+      const input = root.querySelector<HTMLInputElement>('.search-input')!
+      input.value = '测试歌曲'
+      input.dispatchEvent(new Event('input'))
+      await nextTick()
+      root.querySelector<HTMLButtonElement>('.search-btn')!.click()
+      await vi.waitFor(() => expect(root.querySelector('.songs li')).not.toBeNull())
+      root.querySelector<HTMLElement>('.songs li')!.click()
+    }
+    await vi.waitFor(() => {
+      expect(fetchAudio).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/netease\/song\/audio\?id=42$/),
+        { signal: expect.any(AbortSignal) },
+      )
+    })
+    const signal = fetchAudio.mock.lastCall?.[1]?.signal
+    app.unmount()
+    app = undefined
+    expect(signal?.aborted).toBe(true)
+  })
+
   it('does not create an AudioContext after a pending file read completes on a closed page', async () => {
     const createContext = vi.fn()
     vi.stubGlobal('AudioContext', createContext)
