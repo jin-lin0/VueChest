@@ -1,5 +1,8 @@
 <template>
-  <div class="admin-layout" :class="{ 'dark-mode': isDark }">
+  <div
+    class="admin-layout"
+    :class="{ 'dark-mode': isDark, 'question-workspace': isQuestionEditor }"
+  >
     <aside class="sidebar" :class="{ collapsed: isCollapsed }">
       <AdminSidebar
         :id="sidebarId"
@@ -51,26 +54,33 @@
             :aria-expanded="mobileOpen"
             @click="mobileOpen = true"
           >
-            ☰
+            <Menu :size="20" aria-hidden="true" />
           </button>
-          <nav class="breadcrumb">
-            <span class="breadcrumb-item">后台管理</span>
+          <nav class="breadcrumb" aria-label="当前位置">
+            <router-link v-if="isQuestionEditor" :to="{ name: 'admin-questions' }">
+              题目管理
+            </router-link>
+            <span v-else class="breadcrumb-item">后台管理</span>
             <span class="breadcrumb-sep">/</span>
             <span class="breadcrumb-item active">{{ currentPageTitle }}</span>
           </nav>
         </div>
         <div class="header-right">
-          <button class="header-btn" @click="goToHome" title="返回前台">
-            <span>🏠</span>
-            <span class="header-btn-text">返回前台</span>
+          <button class="header-btn" @click="goToHome" title="返回前台" aria-label="返回前台">
+            <House :size="18" aria-hidden="true" />
+            <span v-if="!isQuestionEditor" class="header-btn-text">返回前台</span>
           </button>
         </div>
+        <div :id="questionActionsId" class="question-actions"></div>
       </header>
 
       <div class="page-content">
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
-            <component :is="Component" />
+            <component
+              :is="Component"
+              v-bind="isQuestionEditor ? { actionsId: questionActionsId } : {}"
+            />
           </transition>
         </router-view>
       </div>
@@ -82,7 +92,18 @@
 
 <script setup lang="ts">
 import { ref, computed, useId } from 'vue'
-import { ChevronLeft, ChevronRight } from '@lucide/vue'
+import {
+  ChartNoAxesColumn,
+  ChevronLeft,
+  ChevronRight,
+  Folder,
+  House,
+  LayoutGrid,
+  Layers,
+  ListTodo,
+  Menu,
+  Users,
+} from '@lucide/vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/lib/request'
@@ -103,6 +124,7 @@ function showToast(type: 'success' | 'error' | 'warning' | 'info', message: stri
 
 const isCollapsed = ref(false)
 const sidebarId = useId()
+const questionActionsId = `question-actions-${useId()}`
 const mobileOpen = ref(false)
 // 主题状态与公开页共享同一份（composables/useTheme 模块级单例）
 const { isDark, toggleTheme } = useTheme()
@@ -135,26 +157,22 @@ async function uploadAvatar(event: Event) {
 
 const menuItems = computed(() => {
   const items = [
-    { path: '/admin', name: '仪表盘', icon: '📊' },
-    { path: '/admin/questions', name: '题目管理', icon: '📚' },
-    { path: '/admin/categories', name: '分类管理', icon: '📂' },
-    { path: '/admin/apps', name: '应用管理', icon: '📱' },
+    { path: '/admin', name: '仪表盘', icon: ChartNoAxesColumn },
+    { path: '/admin/questions', name: '题目管理', icon: Layers },
+    { path: '/admin/categories', name: '分类管理', icon: Folder },
+    { path: '/admin/apps', name: '应用管理', icon: LayoutGrid },
   ]
   if (authStore.isSuperAdmin) {
-    items.push({ path: '/admin/users', name: '用户管理', icon: '👥' })
-    items.push({ path: '/admin/daily', name: '每日任务', icon: '🗓️' })
+    items.push({ path: '/admin/users', name: '用户管理', icon: Users })
+    items.push({ path: '/admin/daily', name: '每日任务', icon: ListTodo })
   }
   return items
 })
 
-const currentPageTitle = computed(() => {
-  const items = menuItems.value
-  const matched = items.find(
-    (item: { path: string; name: string }) =>
-      route.path === item.path || route.path.startsWith(item.path + '/'),
-  )
-  return matched?.name ?? (route.meta.title as string) ?? '仪表盘'
-})
+const isQuestionEditor = computed(
+  () => route.name === 'admin-question-edit' || route.name === 'admin-question-create',
+)
+const currentPageTitle = computed(() => route.meta.title ?? '仪表盘')
 
 function toggleDark() {
   // 切换到全局主题（同步 html.dark + localStorage + 公开页状态）
@@ -177,7 +195,7 @@ function goToHome() {
 
 <style scoped>
 .admin-layout {
-  --admin-header-height: 70px;
+  --admin-header-height: 64px;
   display: flex;
   height: 100%;
   background: #f3f4f6;
@@ -195,7 +213,7 @@ function goToHome() {
 /* ===== Sidebar ===== */
 .sidebar {
   flex-shrink: 0;
-  width: 260px;
+  width: 214px;
   background: var(--bg-card);
   border-inline-end: 1px solid var(--border-light);
   display: flex;
@@ -287,7 +305,7 @@ function goToHome() {
   flex-shrink: 0;
   min-block-size: var(--admin-header-height);
   background: var(--bg-card);
-  padding: 14px 24px;
+  padding: 10px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -335,6 +353,16 @@ function goToHome() {
   gap: 6px;
   font-size: var(--font-size-body);
   color: var(--text-muted);
+}
+
+.breadcrumb a {
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.breadcrumb a:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
 }
 
 .breadcrumb-item.active {
@@ -399,6 +427,44 @@ function goToHome() {
   flex: 1;
   overflow-y: auto;
   padding: 24px;
+}
+
+.question-actions:empty {
+  display: none;
+}
+
+.question-workspace .top-header {
+  padding: 10px 16px 10px 28px;
+  box-shadow: none;
+}
+
+.question-workspace .header-btn {
+  padding: 8px;
+}
+
+.question-workspace .page-content {
+  padding: 28px 24px 28px 28px;
+}
+
+:global(#app:has(.question-workspace) .toast-container) {
+  inset-block: auto 16px;
+  inset-inline-end: 16px;
+}
+
+@media (max-width: 940px) {
+  .question-workspace .top-header {
+    flex-wrap: wrap;
+    padding-inline: 16px;
+  }
+
+  .question-actions:not(:empty) {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .question-workspace .page-content {
+    padding: 20px 16px;
+  }
 }
 
 /* Page transition */

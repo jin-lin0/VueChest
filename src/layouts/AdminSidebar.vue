@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { Settings } from '@lucide/vue'
+import { LogOut, Moon, Settings, Sun, type LucideIcon } from '@lucide/vue'
 import { useRoute } from 'vue-router'
 import type { UserInfo } from '@/stores/auth'
 
 interface AdminMenuItem {
   path: string
   name: string
-  icon: string
+  icon: LucideIcon
 }
 
 defineProps<{
@@ -42,7 +42,6 @@ function isRouteActive(path: string) {
     </div>
 
     <nav class="sidebar-nav" :class="{ 'is-collapsed': collapsed }" aria-label="后台导航">
-      <div class="nav-section-label" v-if="!collapsed">导航菜单</div>
       <router-link
         v-for="item in menuItems"
         :key="item.path"
@@ -53,9 +52,8 @@ function isRouteActive(path: string) {
         :title="collapsed ? item.name : undefined"
         @click="emit('select')"
       >
-        <span class="nav-icon">{{ item.icon }}</span>
+        <component :is="item.icon" :size="19" class="nav-icon" aria-hidden="true" />
         <span v-if="!collapsed" class="nav-text">{{ item.name }}</span>
-        <span v-if="!collapsed && isRouteActive(item.path)" class="nav-indicator"></span>
       </router-link>
     </nav>
 
@@ -82,10 +80,11 @@ function isRouteActive(path: string) {
           @click="emit('toggle-dark')"
           :title="isDark ? '亮色模式' : '暗色模式'"
         >
-          {{ isDark ? '☀️' : '🌙' }}
+          <Sun v-if="isDark" :size="18" aria-hidden="true" />
+          <Moon v-else :size="18" aria-hidden="true" />
         </button>
         <button class="logout-btn" @click="emit('logout')" title="退出登录">
-          <span>🚪</span>
+          <LogOut :size="16" aria-hidden="true" />
           <span v-if="!collapsed">退出登录</span>
         </button>
       </div>
@@ -103,7 +102,7 @@ function isRouteActive(path: string) {
 /* ===== Sidebar header ===== */
 .sidebar-header {
   display: flex;
-  min-block-size: var(--admin-header-height, 70px);
+  min-block-size: var(--admin-header-height, 64px);
   align-items: center;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-light);
@@ -151,19 +150,6 @@ function isRouteActive(path: string) {
   min-height: 0;
 }
 
-.nav-section-label {
-  font-size: var(--font-size-meta);
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  padding: 8px 12px 4px;
-  font-weight: 600;
-}
-
-.dark-mode .nav-section-label {
-  color: #64748b;
-}
-
 .nav-item {
   display: flex;
   align-items: center;
@@ -174,7 +160,6 @@ function isRouteActive(path: string) {
   color: var(--text-secondary);
   text-decoration: none;
   transition: all 0.2s;
-  position: relative;
 }
 
 .sidebar-nav.is-collapsed .nav-item {
@@ -182,7 +167,7 @@ function isRouteActive(path: string) {
   padding-inline: 0;
 }
 
-.nav-item:hover {
+.nav-item:hover:not(.active) {
   background: #f3f4f6;
   color: #111827;
 }
@@ -191,29 +176,17 @@ function isRouteActive(path: string) {
   color: #94a3b8;
 }
 
-.dark-mode .nav-item:hover {
+.dark-mode .nav-item:hover:not(.active) {
   background: #334155;
   color: white;
 }
 
 .nav-item.active {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-}
-
-.nav-indicator {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 20px;
-  background: var(--bg-glass-soft);
-  border-radius: 3px 0 0 3px;
+  background: var(--accent-bg);
+  color: var(--accent-text);
 }
 
 .nav-icon {
-  font-size: var(--font-size-title-lg);
   flex-shrink: 0;
 }
 
@@ -309,6 +282,10 @@ function isRouteActive(path: string) {
   gap: 8px;
 }
 
+.sidebar-footer:not(.is-collapsed) .theme-toggle {
+  flex: 0 0 40px;
+}
+
 .theme-toggle {
   flex: 1;
   display: flex;
@@ -351,6 +328,7 @@ function isRouteActive(path: string) {
   border-radius: 8px;
   color: #dc2626;
   font-size: var(--font-size-body);
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.2s;
 }

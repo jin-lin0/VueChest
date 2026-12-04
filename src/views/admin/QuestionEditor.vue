@@ -1,37 +1,25 @@
 <template>
   <div class="question-editor">
-    <div class="editor-header">
-      <button class="btn-back" :disabled="saving" @click="goBack">← 返回</button>
-      <div class="editor-title-field">
-        <input
-          ref="titleInput"
-          v-model="formData.title"
-          type="text"
-          class="editor-title-input"
-          aria-label="题目标题"
-          :aria-invalid="!!errors.title"
-          :aria-describedby="errors.title ? titleErrorId : undefined"
-          :disabled="saving || loading || switching || !!loadError"
-          placeholder="输入题目标题"
-          required
-        />
-        <span v-if="errors.title" :id="titleErrorId" class="error-text">{{ errors.title }}</span>
-      </div>
+    <Teleport :to="'#' + actionsId" defer>
       <div class="header-actions">
         <div v-if="isEdit" class="question-stepper" role="group" aria-label="切换题目">
           <button
             class="btn-secondary"
-            :disabled="!previousQuestionId || saving || switching"
+            type="button"
+            :disabled="!previousQuestionId || saveDisabled"
             @click="switchQuestion(previousQuestionId)"
           >
-            ← 上一道
+            <ArrowLeft :size="16" aria-hidden="true" />
+            上一道
           </button>
           <button
             class="btn-secondary"
-            :disabled="!nextQuestionId || saving || switching"
+            type="button"
+            :disabled="!nextQuestionId || saveDisabled"
             @click="switchQuestion(nextQuestionId)"
           >
-            下一道 →
+            下一道
+            <ArrowRight :size="16" aria-hidden="true" />
           </button>
         </div>
         <div class="save-actions">
@@ -51,18 +39,62 @@
             :disabled="saveDisabled"
             @click="saveQuestion('next')"
           >
-            <span v-if="saveAction === 'next'" class="spinner-sm"></span>
+            <span v-if="saveAction === 'next'" class="spinner-sm" aria-hidden="true"></span>
             <Plus v-else :size="16" aria-hidden="true" />
             {{ saveAction === 'next' ? '保存中…' : '保存并新建' }}
           </button>
         </div>
       </div>
-    </div>
+    </Teleport>
 
     <p v-if="saveError" role="alert" class="save-error">{{ saveError }}</p>
     <div class="editor-body">
-      <aside v-show="sidebarOpen" :id="sidebarId" class="editor-sidebar" aria-label="题目编辑左栏">
-        <div v-if="isEdit" class="sidebar-views" role="group" aria-label="左栏内容">
+      <section class="editor-main" aria-label="题目内容" :aria-busy="loading">
+        <div class="editor-title-field">
+          <label :for="titleFieldId">题目标题</label>
+          <input
+            :id="titleFieldId"
+            ref="titleInput"
+            v-model="formData.title"
+            type="text"
+            class="editor-title-input"
+            :aria-invalid="!!errors.title"
+            :aria-describedby="errors.title ? titleErrorId : undefined"
+            :disabled="saveDisabled"
+            placeholder="输入题目标题"
+            required
+          />
+          <span v-if="errors.title" :id="titleErrorId" class="error-text">{{ errors.title }}</span>
+        </div>
+        <p v-if="loading" class="editor-loading" role="status">正在加载题目…</p>
+        <p v-if="loadError" role="alert" class="error-text">{{ loadError }}</p>
+        <QuestionMarkdownEditor
+          v-else-if="formReady"
+          :key="loadedQuestionId ?? draftRevision"
+          v-model="formData.answer"
+          :error="errors.answer"
+          :inert="loading || saving"
+        />
+      </section>
+
+      <div class="editor-divider">
+        <button
+          class="sidebar-toggle"
+          type="button"
+          :aria-label="sidebarOpen ? '收起右栏' : '展开右栏'"
+          :title="sidebarOpen ? '收起右栏' : '展开右栏'"
+          :aria-expanded="sidebarOpen"
+          :aria-controls="sidebarId"
+          @click="sidebarOpen = !sidebarOpen"
+        >
+          <ChevronRight v-if="sidebarOpen" :size="16" aria-hidden="true" />
+          <ChevronLeft v-else :size="16" aria-hidden="true" />
+          <span class="sidebar-toggle-label">{{ sidebarOpen ? '收起配置' : '展开配置' }}</span>
+        </button>
+      </div>
+
+      <aside v-show="sidebarOpen" :id="sidebarId" class="editor-sidebar" aria-label="题目配置">
+        <div v-if="isEdit" class="sidebar-views" role="group" aria-label="右栏内容">
           <button
             type="button"
             :aria-pressed="sidebarView === 'config'"
@@ -78,6 +110,7 @@
             题目列表
           </button>
         </div>
+        <h2 v-else class="sidebar-heading">编辑配置</h2>
         <QuestionPicker
           v-if="isEdit && questionListOpened"
           v-show="sidebarView === 'questions'"
@@ -90,66 +123,93 @@
           v-if="formReady && !loadError"
           v-show="!isEdit || sidebarView === 'config'"
           :inert="loading || saving"
-          class="sidebar-config sidebar-pane"
+          class="sidebar-config"
         >
           <div class="form-group">
-            <label>题目类型 <span class="required">*</span></label>
-            <div class="type-toggle">
+            <p class="field-label">题目类型 <span class="required">*</span></p>
+            <div class="type-toggle" role="group" aria-label="题目类型">
               <button
                 class="type-btn"
-                :class="{ active: questionType === 'text' }"
+                type="button"
+                :aria-pressed="questionType === 'text'"
                 @click="questionType = 'text'"
               >
-                📝 问答题
+                <PencilLine :size="17" aria-hidden="true" />
+                问答题
               </button>
               <button
                 class="type-btn"
-                :class="{ active: questionType === 'choice' }"
+                type="button"
+                :aria-pressed="questionType === 'choice'"
                 @click="questionType = 'choice'"
               >
-                🔘 选择题
+                <Circle :size="16" aria-hidden="true" />
+                选择题
               </button>
             </div>
           </div>
-
-          <div class="form-row">
-            <div class="form-group">
-              <label>分类 <span class="required">*</span></label>
-              <CustomSelect
-                v-model="formData.categoryId"
-                :options="categoryOptions"
-                placeholder="请选择分类"
-                default-first
-              />
-              <span v-if="errors.categoryId" class="error-text">{{ errors.categoryId }}</span>
-            </div>
-            <div class="form-group">
-              <label>难度 <span class="required">*</span></label>
-              <CustomSelect v-model="formData.difficulty" :options="formDifficultyOptions" />
-            </div>
+          <div class="form-group">
+            <p class="field-label">分类 <span class="required">*</span></p>
+            <CustomSelect
+              v-model="formData.categoryId"
+              :options="categoryOptions"
+              aria-label="分类"
+              placeholder="请选择分类"
+              default-first
+            />
+            <span v-if="errors.categoryId" class="error-text">{{ errors.categoryId }}</span>
+          </div>
+          <div class="form-group">
+            <p class="field-label">难度 <span class="required">*</span></p>
+            <CustomSelect
+              v-model="formData.difficulty"
+              :options="formDifficultyOptions"
+              aria-label="难度"
+            />
           </div>
 
           <div class="form-group">
-            <label>标签</label>
-            <input v-model="tagsInput" placeholder="逗号分隔，如：JavaScript, Vue" />
+            <label class="field-label" :for="sidebarId + '-tags'">标签</label>
+            <div class="tag-field">
+              <span v-for="(tag, index) in tags" :key="index" class="tag-chip">
+                <span>{{ tag }}</span>
+                <button
+                  type="button"
+                  :aria-label="'移除标签 ' + tag"
+                  @click="tags.splice(index, 1)"
+                >
+                  <X :size="13" aria-hidden="true" />
+                </button>
+              </span>
+              <input
+                :id="sidebarId + '-tags'"
+                v-model="tagsInput"
+                type="text"
+                :placeholder="tags.length ? '' : '输入标签，按回车添加'"
+                @keydown="onTagKeydown"
+                @blur="commitTags"
+              />
+            </div>
           </div>
 
           <div v-if="questionType === 'choice'" class="form-group">
-            <label
-              >选择题选项 <span class="required">*</span> <span class="hint">每行一个</span></label
-            >
+            <label class="field-label" :for="sidebarId + '-options'">
+              选择题选项 <span class="required">*</span> <span class="hint">每行一个</span>
+            </label>
             <textarea
+              :id="sidebarId + '-options'"
               v-model="formData.options"
-              :class="{ 'input-error': errors.options }"
-              rows="6"
+              :aria-invalid="!!errors.options"
+              rows="5"
               placeholder="A选项&#10;B选项&#10;C选项&#10;D选项"
             ></textarea>
             <span v-if="errors.options" class="error-text">{{ errors.options }}</span>
           </div>
 
           <div class="form-group">
-            <label>解析</label>
+            <label class="field-label" :for="sidebarId + '-analysis'">解析</label>
             <textarea
+              :id="sidebarId + '-analysis'"
               v-model="formData.analysis"
               rows="4"
               placeholder="题目解析（可选）"
@@ -157,45 +217,21 @@
           </div>
         </div>
       </aside>
-
-      <div class="editor-divider">
-        <button
-          class="sidebar-toggle"
-          type="button"
-          :aria-label="sidebarOpen ? '收起左栏' : '展开左栏'"
-          :title="sidebarOpen ? '收起左栏' : '展开左栏'"
-          :aria-expanded="sidebarOpen"
-          :aria-controls="sidebarId"
-          @click="sidebarOpen = !sidebarOpen"
-        >
-          <ChevronLeft v-if="sidebarOpen" :size="14" aria-hidden="true" />
-          <ChevronRight v-else :size="14" aria-hidden="true" />
-        </button>
-      </div>
-
-      <div class="editor-main" :aria-busy="loading">
-        <p v-if="loading" class="editor-loading" role="status">正在加载题目…</p>
-        <p v-if="loadError" role="alert" class="error-text">{{ loadError }}</p>
-        <div
-          v-else-if="formReady"
-          :key="loadedQuestionId ?? draftRevision"
-          class="editor-content"
-          :inert="loading || saving"
-        >
-          <div class="editor-label">
-            <span>参考答案 <span class="required">*</span></span>
-            <span class="editor-format">Markdown</span>
-            <span v-if="errors.answer" class="error-text">{{ errors.answer }}</span>
-          </div>
-          <QuestionMarkdownEditor v-model="formData.answer" />
-        </div>
-      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, Plus } from '@lucide/vue'
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
+  PencilLine,
+  Plus,
+  X,
+} from '@lucide/vue'
 import {
   computed,
   defineAsyncComponent,
@@ -217,6 +253,8 @@ import type { Question, Category, Difficulty } from '@/types/interview'
 import { api } from '@/lib/request'
 import QuestionPicker from './QuestionPicker.vue'
 
+defineProps<{ actionsId: string }>()
+
 const router = useRouter()
 const route = useRoute()
 const { confirm } = useConfirm()
@@ -226,6 +264,7 @@ const QuestionMarkdownEditor = defineAsyncComponent(() => import('./QuestionMark
 const questionId = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => !!questionId.value)
 const titleInput = ref<HTMLInputElement | null>(null)
+const titleFieldId = useId()
 const titleErrorId = useId()
 const sidebarId = useId()
 const sidebarOpen = ref(true)
@@ -267,9 +306,17 @@ const emptyForm = {
 const formData = ref({ ...emptyForm })
 
 const tagsInput = ref('')
+const tags = ref<string[]>([])
+const enteredTags = computed(() =>
+  tagsInput.value
+    .split(/[,，]/)
+    .map((tag) => tag.trim())
+    .filter(Boolean),
+)
+const draftTags = computed(() => [...tags.value, ...enteredTags.value])
 const errors = ref<Record<string, string>>({})
 const formSnapshot = computed(() =>
-  JSON.stringify([formData.value, questionType.value, tagsInput.value]),
+  JSON.stringify([formData.value, questionType.value, draftTags.value]),
 )
 let savedSnapshot = ''
 let createdQuestionId: number | null = null
@@ -315,6 +362,17 @@ function onSaveShortcut(event: KeyboardEvent) {
   if (!event.repeat) void saveQuestion()
 }
 
+function commitTags() {
+  tags.value = draftTags.value
+  tagsInput.value = ''
+}
+
+function onTagKeydown(event: KeyboardEvent) {
+  if (event.isComposing || !['Enter', ',', '，'].includes(event.key)) return
+  event.preventDefault()
+  commitTags()
+}
+
 async function fetchCategories() {
   try {
     categories.value = await api.get<Category[]>('/api/questions/categories')
@@ -331,6 +389,7 @@ function resetDraft(defaults?: DraftDefaults) {
   formData.value = { ...emptyForm, ...defaults }
   questionType.value = 'text'
   tagsInput.value = ''
+  tags.value = []
   sidebarView.value = 'config'
   savedSnapshot = formSnapshot.value
   draftRevision.value++
@@ -366,7 +425,8 @@ watch(
         categoryId: q.categoryId,
       }
       questionType.value = q.options?.length ? 'choice' : 'text'
-      tagsInput.value = (q.tags || []).join(', ')
+      tagsInput.value = ''
+      tags.value = q.tags || []
       previousQuestionId.value = q.previousQuestionId ?? null
       nextQuestionId.value = q.nextQuestionId ?? null
       savedSnapshot = formSnapshot.value
@@ -394,6 +454,7 @@ onBeforeRouteUpdate((to) => {
 })
 
 onBeforeRouteLeave((to) => {
+  if (saving.value && to.name !== 'admin-question-edit') return false
   if (isEdit.value && to.name === 'admin-question-create') return canSwitchQuestion()
 })
 
@@ -424,6 +485,9 @@ function validate(): boolean {
   if (errs.categoryId || errs.options) {
     sidebarOpen.value = true
     sidebarView.value = 'config'
+    if (!errs.title && !errs.answer) {
+      void nextTick(() => document.getElementById(sidebarId)?.scrollIntoView({ block: 'nearest' }))
+    }
   }
   if (errs.title) titleInput.value?.focus()
   return Object.keys(errs).length === 0
@@ -445,6 +509,7 @@ async function saveQuestion(action: SaveAction = 'save') {
     analysis: formData.value.analysis,
     difficulty: formData.value.difficulty,
     categoryId: formData.value.categoryId,
+    tags: draftTags.value,
   }
   if (questionType.value === 'choice') {
     data.options = formData.value.options
@@ -453,14 +518,6 @@ async function saveQuestion(action: SaveAction = 'save') {
       .filter(Boolean)
   } else {
     data.options = null
-  }
-  if (tagsInput.value) {
-    data.tags = tagsInput.value
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean)
-  } else {
-    data.tags = []
   }
   try {
     if (recordId) {
@@ -498,115 +555,47 @@ async function saveQuestion(action: SaveAction = 'save') {
     saveAction.value = null
   }
 }
-
-function goBack() {
-  router.push('/admin/questions')
-}
 </script>
 
 <style scoped>
 .question-editor {
   display: flex;
+  min-block-size: 100%;
   flex-direction: column;
-  height: 100%;
-}
-
-.editor-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--border-light);
-  margin-bottom: 20px;
-}
-
-.editor-title-field {
-  flex: 1 1 240px;
-  min-width: 0;
-}
-
-.editor-title-input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border-light);
-  border-radius: 8px;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--font-size-heading);
-  font-weight: 650;
-  line-height: 1.3;
-}
-
-.editor-title-input:not(:focus) {
-  text-overflow: ellipsis;
-}
-
-.editor-title-input:focus {
-  border-color: var(--accent);
-  background: var(--bg-input);
-  outline: 2px solid var(--accent-light);
-  outline-offset: 1px;
-}
-
-.editor-title-input[aria-invalid='true']:focus {
-  border-color: var(--danger);
-}
-
-.editor-title-input:disabled {
-  cursor: not-allowed;
-}
-
-.btn-back {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  font-size: var(--font-size-body-lg);
-  cursor: pointer;
-  padding: 8px 12px;
-  border-radius: 6px;
-  transition: all 0.15s;
-}
-
-.btn-back:hover:not(:disabled) {
-  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  margin-left: auto;
-  gap: 10px 16px;
-}
-
+.header-actions,
 .question-stepper,
 .save-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 
-.question-stepper .btn-secondary {
-  padding-inline: 12px;
+.header-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 
-.save-error {
-  margin: 0 0 12px;
-  color: var(--danger-text);
-  font-size: var(--font-size-control);
-}
-
-.btn-secondary {
-  padding: 8px 20px;
+.btn-secondary,
+.btn-save {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 13px;
   border: 1px solid var(--border-color);
-  background: var(--bg-card);
   border-radius: 8px;
-  font-size: var(--font-size-control);
-  cursor: pointer;
+  background: var(--bg-card);
   color: var(--text-primary);
-  transition: all 0.15s;
+  font: inherit;
+  font-size: var(--font-size-control);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .btn-secondary:hover:not(:disabled) {
@@ -614,30 +603,34 @@ function goBack() {
 }
 
 .btn-save {
-  padding: 8px 20px;
-  border: none;
+  border-color: transparent;
   background: var(--gradient-primary);
-  color: white;
-  border-radius: 8px;
-  font-size: var(--font-size-control);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  color: var(--accent-contrast);
+  font-weight: 600;
 }
 
 .btn-save:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(102, 126, 234, 0.4);
+  filter: brightness(1.05);
 }
 
 .btn-save:disabled,
-.btn-secondary:disabled,
-.btn-back:disabled {
-  opacity: 0.6;
+.btn-secondary:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
+}
+
+.save-error,
+.error-text {
+  color: var(--danger-text);
+  font-size: var(--font-size-small);
+}
+
+.save-error {
+  margin: 0 0 12px;
+}
+
+.error-text {
+  margin-block-start: 4px;
 }
 
 .editor-body {
@@ -646,11 +639,70 @@ function goBack() {
   min-height: 0;
 }
 
-.editor-divider {
-  --divider-angle: 180deg;
-  --divider-stroke: color-mix(in srgb, var(--border-color) 76%, transparent);
+.editor-main {
   display: flex;
-  flex: 0 0 32px;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.editor-title-field {
+  display: grid;
+  gap: 7px;
+}
+
+.editor-title-field label,
+.field-label {
+  color: var(--text-primary);
+  font-size: var(--font-size-control);
+  font-weight: 600;
+}
+
+.editor-title-input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-4xl);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.editor-title-input:not(:focus) {
+  text-overflow: ellipsis;
+}
+
+.editor-title-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.editor-title-input:focus,
+.tag-field:focus-within,
+.form-group textarea:focus {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-light);
+  outline-offset: 1px;
+}
+
+.editor-title-input[aria-invalid='true'],
+.form-group textarea[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.editor-loading {
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+}
+
+.editor-divider {
+  display: flex;
+  flex: 0 0 46px;
   flex-direction: column;
   align-items: center;
 }
@@ -659,217 +711,162 @@ function goBack() {
 .editor-divider::after {
   flex: 1;
   inline-size: 1px;
-  background: linear-gradient(var(--divider-angle), transparent 8%, var(--divider-stroke) 94%);
+  background: var(--border-light);
   content: '';
 }
 
-.editor-divider::after {
-  background: linear-gradient(
-    calc(var(--divider-angle) + 180deg),
-    transparent 8%,
-    var(--divider-stroke) 94%
-  );
-}
-
 .sidebar-toggle {
-  position: relative;
   display: grid;
-  flex-shrink: 0;
-  inline-size: 100%;
-  block-size: 44px;
+  flex: 0 0 30px;
+  inline-size: 30px;
   place-items: center;
   padding: 0;
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-card);
   color: var(--text-secondary);
   cursor: pointer;
 }
 
-.sidebar-toggle::before {
-  position: absolute;
-  inline-size: 18px;
-  block-size: 30px;
-  border: 1px solid var(--border-light);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-card) 72%, transparent);
-  content: '';
-}
-
-.sidebar-toggle svg {
-  position: relative;
-}
-
 .sidebar-toggle:is(:hover, :focus-visible) {
+  border-color: var(--accent-light);
+  background: var(--accent-bg);
   color: var(--accent-text);
 }
 
-.sidebar-toggle:is(:hover, :focus-visible)::before {
-  border-color: var(--accent-light);
-  background: var(--accent-bg);
-}
-
-.sidebar-toggle:focus-visible {
-  outline: none;
-}
-
-.sidebar-toggle:focus-visible::before {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.sidebar-toggle-label {
+  display: none;
 }
 
 .editor-sidebar {
   display: flex;
-  width: min(340px, 42%);
+  flex: 0 0 clamp(218px, 26%, 305px);
+  min-inline-size: 0;
   flex-direction: column;
-  flex-shrink: 0;
-  min-height: 0;
-  padding-right: 8px;
 }
 
 .sidebar-config {
-  overflow-y: auto;
-  padding: 4px 4px 0;
+  display: grid;
+  gap: 20px;
 }
 
 .sidebar-views {
   display: flex;
-  flex-shrink: 0;
-  gap: 4px;
-  margin-bottom: 12px;
-  padding: 4px;
-  border-radius: 8px;
-  background: var(--bg-subtle);
+  gap: 6px;
+  margin-bottom: 18px;
 }
 
 .sidebar-views button {
   flex: 1;
-  min-height: 32px;
-  border: 0;
-  border-radius: 6px;
+  min-height: 40px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 9px;
   background: transparent;
   color: var(--text-secondary);
-  cursor: pointer;
+  font: inherit;
   font-size: var(--font-size-control);
+  cursor: pointer;
+}
+
+.sidebar-views button:hover {
+  color: var(--accent-text);
 }
 
 .sidebar-views button[aria-pressed='true'] {
+  border-color: var(--border-light);
   background: var(--bg-card);
   color: var(--accent-text);
   font-weight: 650;
   box-shadow: var(--shadow-xs);
 }
 
-@media (hover: hover) {
-  .sidebar-views button:hover {
-    background: var(--accent-bg);
-    color: var(--accent-text);
-  }
+.sidebar-heading {
+  margin: 0 0 16px;
+  font-size: var(--font-size-title);
 }
 
-.sidebar-views button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.editor-main {
-  position: relative;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.editor-content {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-}
-
-.editor-loading {
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 1;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .sidebar-pane,
-  .editor-content {
-    animation: editor-pane-in 160ms ease-out both;
-  }
-}
-
-@keyframes editor-pane-in {
-  from {
-    opacity: 0.78;
-    transform: translateY(3px);
-  }
-}
-
-.editor-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-  font-size: var(--font-size-control);
-  color: var(--text-primary);
-  margin-bottom: 8px;
-}
-
-.editor-format {
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-}
-
-.form-group {
-  margin-bottom: 16px;
-}
-
-.form-group label {
+.field-label {
   display: block;
-  margin-bottom: 5px;
-  font-weight: 500;
-  font-size: var(--font-size-control);
-  color: var(--text-primary);
+  margin: 0 0 7px;
 }
 
-.form-group input,
-.form-group textarea {
+.form-group textarea,
+.tag-field {
   width: 100%;
-  padding: 9px 12px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
-  font-size: var(--font-size-control);
-  outline: none;
-  transition: all 0.15s;
-  background: var(--bg-input);
+  border-radius: 8px;
+  background: var(--bg-card);
   color: var(--text-primary);
-  box-sizing: border-box;
-  font-family: inherit;
-}
-
-.form-group input:focus,
-.form-group textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  font: inherit;
+  font-size: var(--font-size-control);
 }
 
 .form-group textarea {
+  display: block;
+  min-height: 90px;
+  padding: 9px 12px;
   resize: vertical;
 }
 
-.form-row {
+.tag-field {
+  display: flex;
+  min-height: 43px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+}
+
+.tag-field input {
+  flex: 1 1 62px;
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.form-group textarea::placeholder,
+.tag-field input::placeholder {
+  color: var(--text-muted);
+}
+
+.tag-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 3px 2px 8px;
+  border-radius: 5px;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+
+.tag-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-chip button {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tag-chip button:hover {
+  background: var(--accent-light);
 }
 
 .required {
@@ -877,20 +874,9 @@ function goBack() {
 }
 
 .hint {
-  font-weight: 400;
-  font-size: var(--font-size-meta);
   color: var(--text-muted);
-}
-
-.input-error {
-  border-color: var(--danger) !important;
-}
-
-.error-text {
-  display: block;
-  color: var(--danger-text);
   font-size: var(--font-size-meta);
-  margin-top: 3px;
+  font-weight: 400;
 }
 
 .type-toggle {
@@ -899,42 +885,47 @@ function goBack() {
 }
 
 .type-btn {
+  display: flex;
+  min-height: 44px;
   flex: 1;
-  padding: 9px 12px;
-  border: 2px solid var(--border-color);
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--bg-card);
-  cursor: pointer;
+  color: var(--text-primary);
+  font: inherit;
   font-size: var(--font-size-control);
-  font-weight: 500;
-  transition: all 0.2s;
-  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.type-btn:hover {
-  border-color: var(--accent);
+.type-btn:hover,
+.type-btn[aria-pressed='true'] {
+  border-color: var(--accent-light);
+  background: var(--accent-bg);
   color: var(--accent-text);
 }
 
-.type-btn.active {
-  border-color: var(--accent);
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  color: white;
+.type-btn[aria-pressed='true'] {
+  font-weight: 600;
 }
 
 .spinner-sm {
   display: inline-block;
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
+  border: 2px solid rgb(255 255 255 / 30%);
   border-top-color: white;
   border-radius: 50%;
   animation: vc-spin 0.8s linear infinite;
 }
 
-@media (max-width: 820px) {
+@media (max-width: 1020px) {
   .question-editor {
-    height: auto;
+    min-block-size: auto;
   }
 
   .editor-body {
@@ -942,8 +933,7 @@ function goBack() {
   }
 
   .editor-divider {
-    --divider-angle: 90deg;
-    flex-basis: 44px;
+    flex: 0 0 54px;
     flex-direction: row;
   }
 
@@ -954,38 +944,46 @@ function goBack() {
   }
 
   .sidebar-toggle {
-    inline-size: 44px;
-  }
-
-  .sidebar-toggle::before {
-    inline-size: 30px;
-    block-size: 18px;
+    display: flex;
+    flex: 0 0 auto;
+    inline-size: auto;
+    min-height: 34px;
+    align-items: center;
+    gap: 5px;
+    padding-inline: 10px;
   }
 
   .sidebar-toggle svg {
-    transform: rotate(90deg);
+    transform: rotate(-90deg);
+  }
+
+  .sidebar-toggle-label {
+    display: inline;
+    font-size: var(--font-size-small);
   }
 
   .editor-sidebar {
-    width: 100%;
-    max-height: min(50dvh, 420px);
-    padding: 0;
+    flex-basis: auto;
   }
 }
 
 @media (max-width: 480px) {
-  .editor-header {
-    gap: 12px;
+  .editor-main {
+    gap: 18px;
+  }
+
+  .editor-title-input {
+    font-size: var(--font-size-heading);
   }
 
   .header-actions {
-    justify-content: flex-end;
     gap: 8px;
   }
 
-  .question-stepper .btn-secondary,
-  .save-actions button {
-    padding-inline: 10px;
+  .btn-secondary,
+  .btn-save {
+    padding-inline: 8px;
+    font-size: var(--font-size-small);
   }
 }
 </style>
