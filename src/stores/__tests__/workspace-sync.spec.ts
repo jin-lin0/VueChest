@@ -32,6 +32,19 @@ beforeEach(() => {
 })
 
 describe('workspace sync ownership', () => {
+  it('preserves workspace names with emoji and internal spaces on reload', () => {
+    const store = useWorkspaceStore()
+    store.init()
+    const workspaceId = store.createWorkspace('🧰 工作区')!
+    store.updateWorkspace(workspaceId, '研发  🧪')
+
+    setActivePinia(createPinia())
+    const reloaded = useWorkspaceStore()
+    reloaded.init()
+    expect(reloaded.activeWorkspace.name).toBe('研发  🧪')
+    expect(reloaded.activeWorkspace).not.toHaveProperty('icon')
+  })
+
   it('keeps local layouts across store recreation and does not copy another account into a new one', () => {
     const store = useWorkspaceStore()
     store.init()
@@ -62,7 +75,7 @@ describe('workspace sync ownership', () => {
         config: {
           version: 1,
           updatedAt: Date.now() + 10_000,
-          workspaces: [{ id: 'remote', name: 'Other account cloud', icon: 'X', items: [] }],
+          workspaces: [{ id: 'remote', name: 'Other account cloud', items: [] }],
         },
         updatedAt: new Date().toISOString(),
       },
@@ -87,13 +100,13 @@ describe('workspace sync ownership', () => {
     )
     const first = store.pushToServer(true)
     await vi.waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(1))
-    store.updateWorkspace(store.activeWorkspace.id, { name: 'latest', icon: 'X' })
+    store.updateWorkspace(store.activeWorkspace.id, '🧪  latest')
     const second = store.pushToServer(true)
     expect(mocks.put).toHaveBeenCalledTimes(1)
     finish()
     await Promise.all([first, second])
     expect(mocks.put).toHaveBeenCalledTimes(2)
-    expect(mocks.put.mock.calls[1][1].config.workspaces.at(-1).name).toBe('latest')
+    expect(mocks.put.mock.calls[1][1].config.workspaces.at(-1).name).toBe('🧪  latest')
     expect(store.syncState).toBe('synced')
   })
 })

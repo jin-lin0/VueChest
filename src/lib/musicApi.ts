@@ -4,7 +4,6 @@ import { API_BASE } from '@/lib/request'
 
 // /api/netease/* 必须指向自有后端
 const BACKEND = API_BASE
-// /meting-api 走相对路径：dev 经 vite 代理，prod 经 vercel.json rewrite，不加 base
 
 // ===== 路由配置表（全仓唯一路径来源）=====
 export const MUSIC_ENDPOINTS = {
@@ -25,11 +24,14 @@ export const MUSIC_ENDPOINTS = {
   artistList: (area: number, limit = 30) => `/api/netease/artist/list?area=${area}&limit=${limit}`,
   simiSong: (id: string, limit = 20) => `/api/netease/simi/song?id=${id}&limit=${limit}`,
 
-  // —— meting 代理 /meting-api（扁平结构，歌词为纯文本）——
-  playlistTracks: (server: string, id: string) =>
-    `/meting-api?server=${server}&type=playlist&id=${id}`,
-  songUrl: (server: string, id: string) => `/meting-api?server=${server}&type=url&id=${id}`,
-  lyric: (server: string, id: string) => `/meting-api?server=${server}&type=lrc&id=${id}`,
+  // —— 自有后端播放器专用接口 ——
+  // 歌单曲目：精简后的网易云 track 结构（字段与 parseNeteaseSong 对齐）。
+  playlistTracks: (id: string) => `/api/netease/playlist/tracks?id=${id}`,
+  // 歌词：纯文本 LRC。
+  lyric: (id: string) => `/api/netease/lyric/text?id=${id}`,
+  // 播放地址：后端 302 跳转到 CDN 直链，因此这里必须给绝对地址，
+  // 否则 <audio src> 会去前端域而不是后端。
+  songUrl: (id: string, br = 320000) => `${BACKEND}/api/netease/song/stream?id=${id}&br=${br}`,
 }
 
 // ===== 缓存 =====
@@ -177,19 +179,19 @@ export const musicApi = {
     )
   },
 
-  // —— meting 代理（base = '' 相对路径）——
-  playlistTracks(server: string, id: string) {
+  // —— 自有后端播放器专用接口 ——
+  playlistTracks(id: string) {
     return requestJson<Record<string, unknown>[]>(
-      MUSIC_ENDPOINTS.playlistTracks(server, id),
-      '',
-      `playlist:${server}:${id}`,
+      MUSIC_ENDPOINTS.playlistTracks(id),
+      BACKEND,
+      `playlist:${id}`,
     )
   },
-  // 返回可直接作为 <audio src> 的流地址（meting 端点本身）
-  songUrlPath(server: string, id: string) {
-    return MUSIC_ENDPOINTS.songUrl(server, id)
+  // 返回可直接作为 <audio src> 的地址（后端 302 跳转到 CDN 直链）
+  songUrlPath(id: string, br = 320000) {
+    return MUSIC_ENDPOINTS.songUrl(id, br)
   },
-  lyric(server: string, id: string) {
-    return requestText(MUSIC_ENDPOINTS.lyric(server, id), '', `lrc:${server}:${id}`)
+  lyric(id: string) {
+    return requestText(MUSIC_ENDPOINTS.lyric(id), BACKEND, `lrc:${id}`)
   },
 }

@@ -2,22 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   formatMusicDuration,
   parseLyrics,
-  parseMetingSong,
   parseNeteaseSong,
 } from '../music-parsers'
 
 describe('music parsers', () => {
-  it('规整 Meting 与网易云歌曲字段', () => {
-    expect(
-      parseMetingSong({
-        title: 'Song A',
-        author: 'Artist A',
-        album: 'Album A',
-        pic: 'cover-a',
-        url: 'https://example.com/song?id=42',
-      }),
-    ).toMatchObject({ id: '42', name: 'Song A', artists: 'Artist A', server: 'netease' })
-
+  it('规整网易云歌曲字段', () => {
     expect(
       parseNeteaseSong({
         id: 7,
@@ -32,6 +21,24 @@ describe('music parsers', () => {
       albumId: '5',
       artistId: '3',
       duration: 125000,
+    })
+  })
+
+  it('多歌手用 / 连接，缺失字段回落到占位值', () => {
+    expect(
+      parseNeteaseSong({
+        id: 9,
+        name: 'Song C',
+        ar: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }],
+        al: { id: 4, name: 'Album C', picUrl: 'cover-c' },
+      }),
+    ).toMatchObject({ artists: 'A / B', album: 'Album C' })
+
+    expect(parseNeteaseSong({ id: 10 })).toMatchObject({
+      name: '未知',
+      artists: '未知',
+      album: '未知',
+      coverUrl: '',
     })
   })
 

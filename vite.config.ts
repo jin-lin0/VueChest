@@ -9,14 +9,6 @@ export default defineConfig({
   plugins: [vue(), vueDevTools({ launchEditor: 'code' }), runtimeCompilerGuard()],
   server: {
     open: true,
-    proxy: {
-      '/meting-api': {
-        target: 'https://meting.mikus.ink',
-        changeOrigin: true,
-        secure: true,
-        rewrite: (path) => path.replace(/^\/meting-api/, '/api'),
-      },
-    },
   },
   resolve: {
     alias: [

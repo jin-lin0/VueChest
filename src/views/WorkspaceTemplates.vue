@@ -9,7 +9,6 @@ import { api } from '@/lib/request'
 interface SharedTemplate {
   shareCode?: string
   name: string
-  icon: string
   description: string
   template: WorkspaceTemplateData
   isOfficial?: boolean
@@ -31,37 +30,31 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const builtinKey = (id: number) => `builtin:${id}`
 const officialTemplates: SharedTemplate[] = [
   {
-    name: '开发工作区',
-    icon: '🛠️',
+    name: '🛠️ 开发工作区',
     description: '开发工具箱、API 管理和字幕工具。',
     template: {
       version: 1,
-      name: '开发',
-      icon: '🛠️',
+      name: '🛠️ 开发',
       appKeys: [builtinKey(15), builtinKey(1), builtinKey(14)],
     },
     isOfficial: true,
   },
   {
-    name: '学习工作区',
-    icon: '📚',
+    name: '📚 学习工作区',
     description: '面试题库与股票知识学习。',
     template: {
       version: 1,
-      name: '学习',
-      icon: '📚',
+      name: '📚 学习',
       appKeys: [builtinKey(12), builtinKey(9)],
     },
     isOfficial: true,
   },
   {
-    name: '娱乐工作区',
-    icon: '🎮',
+    name: '🎮 娱乐工作区',
     description: '音乐播放器和游戏中心。',
     template: {
       version: 1,
-      name: '娱乐',
-      icon: '🎮',
+      name: '🎮 娱乐',
       appKeys: [builtinKey(10), builtinKey(18)],
     },
     isOfficial: true,
@@ -105,7 +98,6 @@ function importFile(event: Event) {
       }
       selected.value = {
         name: template.name,
-        icon: template.icon,
         description: '从本地文件导入',
         template,
       }
@@ -201,7 +193,6 @@ onMounted(() => {
           :class="{ selected: selected?.name === item.name }"
           @click="selected = item"
         >
-          <span>{{ item.icon }}</span>
           <strong>{{ item.name }}</strong>
           <small>{{ item.description }}</small>
         </button>
@@ -209,13 +200,8 @@ onMounted(() => {
     </section>
 
     <section v-if="selected" class="preview-card">
-      <div class="preview-head">
-        <span>{{ selected.icon }}</span>
-        <div>
-          <h2>{{ selected.name }}</h2>
-          <p>{{ selected.description }}</p>
-        </div>
-      </div>
+      <h2>{{ selected.name }}</h2>
+      <p>{{ selected.description }}</p>
       <div class="app-tags">
         <span v-for="key in selected.template.appKeys" :key="key">
           {{ APP_MODULES.find((app) => key === `builtin:${app.id}`)?.name || key }}
@@ -328,8 +314,10 @@ onMounted(() => {
   text-align: center;
 }
 
-.template-card > span {
-  font-size: var(--font-size-6xl);
+.template-card strong,
+.preview-card h2 {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .template-card small {
@@ -349,17 +337,7 @@ onMounted(() => {
   background: var(--bg-glass);
 }
 
-.preview-head {
-  display: flex;
-  align-items: center;
-  gap: 0.8rem;
-}
-
-.preview-head > span {
-  font-size: var(--font-size-6xl);
-}
-
-.preview-head h2 {
+.templates-page .preview-card h2 {
   margin: 0;
   color: var(--text-primary);
 }

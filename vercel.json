@@ -1,6 +1,5 @@
 {
   "rewrites": [
-    { "source": "/meting-api", "destination": "https://meting.mikus.ink/api" },
     { "source": "/(.*)", "destination": "/" }
   ]
 }

@@ -16,7 +16,7 @@ import type { WorkspaceItem } from '@/stores/workspace'
 import { useAuthStore } from '@/stores/auth'
 import { useCloudSyncStore } from '@/stores/cloudSync'
 import { useMarketStore } from '@/stores/market'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { MAX_WORKSPACE_NAME_LENGTH, useWorkspaceStore } from '@/stores/workspace'
 import LoginDropdown from '@/components/business/LoginDropdown.vue'
 import NotificationCenter from '@/components/business/NotificationCenter.vue'
 import Modal from '@/components/common/Modal.vue'
@@ -85,7 +85,6 @@ const appManagerQuery = ref('')
 const showWorkspaceEditor = ref(false)
 const workspaceEditorMode = ref<'create' | 'edit'>('create')
 const workspaceName = ref('')
-const workspaceIcon = ref('◫')
 const contextMenu = ref<ContextMenuState>({ visible: false, x: 0, y: 0, appKey: '' })
 const workspaceContextMenu = ref<WorkspaceContextMenuState>({
   visible: false,
@@ -231,14 +230,12 @@ const moveAppToFront = () => {
 const openCreateWorkspace = () => {
   workspaceEditorMode.value = 'create'
   workspaceName.value = ''
-  workspaceIcon.value = '◫'
   showWorkspaceEditor.value = true
 }
 
 const openEditWorkspace = () => {
   workspaceEditorMode.value = 'edit'
   workspaceName.value = workspaceStore.activeWorkspace?.name || ''
-  workspaceIcon.value = workspaceStore.activeWorkspace?.icon || '◫'
   showWorkspaceEditor.value = true
 }
 
@@ -256,12 +253,9 @@ const deleteWorkspaceFromMenu = async () => {
 
 const saveWorkspace = () => {
   if (workspaceEditorMode.value === 'create') {
-    workspaceStore.createWorkspace(workspaceName.value, workspaceIcon.value)
+    workspaceStore.createWorkspace(workspaceName.value)
   } else if (workspaceStore.activeWorkspace) {
-    workspaceStore.updateWorkspace(workspaceStore.activeWorkspace.id, {
-      name: workspaceName.value,
-      icon: workspaceIcon.value,
-    })
+    workspaceStore.updateWorkspace(workspaceStore.activeWorkspace.id, workspaceName.value)
   }
   showWorkspaceEditor.value = false
 }
@@ -430,7 +424,6 @@ onUnmounted(detachDocumentClickListener)
                 @click="workspaceStore.setActiveWorkspace(space.id)"
                 @contextmenu="openWorkspaceContextMenu($event, space.id)"
               >
-                <span>{{ space.icon }}</span>
                 {{ space.name }}
               </button>
             </template>
@@ -642,8 +635,9 @@ onUnmounted(detachDocumentClickListener)
               v-for="space in workspaceStore.config.workspaces"
               :key="space.id"
               :value="space.id"
+              :label="space.name"
             >
-              {{ space.icon }} {{ space.name }}
+              {{ space.name }}
             </option>
           </select>
         </label>
@@ -661,10 +655,7 @@ onUnmounted(detachDocumentClickListener)
     <Modal v-model:open="showAppManager" title="整理当前工作区" width="min(720px, 94vw)">
       <div class="manager-toolbar">
         <div>
-          <strong
-            >{{ workspaceStore.activeWorkspace?.icon }}
-            {{ workspaceStore.activeWorkspace?.name }}</strong
-          >
+          <strong>{{ workspaceStore.activeWorkspace?.name }}</strong>
           <small>选择要显示在这个工作区的应用</small>
         </div>
         <input v-model="appManagerQuery" type="search" placeholder="搜索已安装应用" />
@@ -693,17 +684,13 @@ onUnmounted(detachDocumentClickListener)
       width="min(460px, 94vw)"
     >
       <form class="workspace-form" @submit.prevent="saveWorkspace">
-        <label>
-          <span>图标</span>
-          <input v-model="workspaceIcon" class="icon-input" type="text" maxlength="8" />
-        </label>
         <label class="name-field">
           <span>名称</span>
           <input
             v-model="workspaceName"
             type="text"
-            maxlength="20"
-            placeholder="例如：学习、开发、娱乐"
+            :maxlength="MAX_WORKSPACE_NAME_LENGTH"
+            placeholder="例如：📚 学习"
             autofocus
           />
         </label>
@@ -1036,11 +1023,11 @@ kbd {
 .workspace-tab {
   display: flex;
   align-items: center;
-  gap: 7px;
   padding: 8px 12px;
   font-weight: 700;
   cursor: grab;
   user-select: none;
+  white-space: pre;
 }
 
 .workspace-tab:active {
@@ -1622,6 +1609,8 @@ kbd {
 
 .manager-toolbar strong {
   color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .manager-toolbar small {
@@ -1730,11 +1719,6 @@ kbd {
 
 .workspace-form input:focus {
   border-color: var(--desk-primary);
-}
-
-.workspace-form .icon-input {
-  width: 72px;
-  text-align: center;
 }
 
 .name-field {

@@ -478,7 +478,7 @@ async function doSearch() {
 }
 
 function pickSong(song: { id: string; name: string; artist: string }) {
-  const url = musicApi.songUrlPath('netease', song.id)
+  const url = musicApi.songUrlPath(song.id)
   runAnalyze(
     async (signal) => {
       const res = await fetch(url, { signal })

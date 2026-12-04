@@ -37,7 +37,7 @@ vi.mock('@/stores/market', () => ({
 
 vi.mock('@/stores/workspace', () => ({
   useWorkspaceStore: () => ({
-    config: { workspaces: [{ id: 'default', name: '我的工作台', icon: '⌂' }], recentApps: [] },
+    config: { workspaces: [{ id: 'default', name: '我的工作台' }], recentApps: [] },
     recordRecent: vi.fn(),
     setActiveWorkspace: vi.fn(),
   }),

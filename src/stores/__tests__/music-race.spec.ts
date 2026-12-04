@@ -203,11 +203,11 @@ describe('歌单：后到的旧响应不能替换播放队列', () => {
     const firstCall = store.loadPlaylistTracks('111')
     const secondCall = store.loadPlaylistTracks('222')
 
-    second.resolve([{ title: 'B 的歌', author: 'b', url: 'https://x/song?id=22' }])
+    second.resolve([{ id: 22, name: 'B 的歌', ar: [{ id: 2, name: 'b' }] }])
     await flush()
     expect(store.playlist.map((s) => s.id)).toEqual(['22'])
 
-    first.resolve([{ title: 'A 的歌', author: 'a', url: 'https://x/song?id=11' }])
+    first.resolve([{ id: 11, name: 'A 的歌', ar: [{ id: 1, name: 'a' }] }])
     await Promise.all([firstCall, secondCall])
 
     expect(store.playlist.map((s) => s.id)).toEqual(['22'])

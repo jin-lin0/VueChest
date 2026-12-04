@@ -1,23 +1,5 @@
 import type { Album, Artist, LyricLine, Playlist, Song } from './music-types'
 
-export function extractMusicId(url: string): string {
-  const match = url.match(/[?&]id=(\d+)/)
-  return match ? match[1] : ''
-}
-
-export function parseMetingSong(raw: Record<string, unknown>): Song {
-  const apiUrl = (raw.url as string) || ''
-  return {
-    id: extractMusicId(apiUrl),
-    name: (raw.title as string) || '未知',
-    artists: (raw.author as string) || '未知',
-    album: (raw.album as string) || '未知',
-    coverUrl: (raw.pic as string) || '',
-    url: apiUrl,
-    server: 'netease',
-  }
-}
-
 export function parseNeteaseSong(song: Record<string, unknown>): Song {
   const artists =
     (song.ar as Record<string, unknown>[]) || (song.artists as Record<string, unknown>[]) || []

@@ -37,8 +37,8 @@ describe('musicApi 缓存', () => {
     const { musicApi } = await loadApi()
     const calls = installFetch(() => '[00:00.00] 你好')
 
-    expect(await musicApi.lyric('netease', '123')).toBe('[00:00.00] 你好')
-    expect(await musicApi.lyric('netease', '123')).toBe('[00:00.00] 你好')
+    expect(await musicApi.lyric('123')).toBe('[00:00.00] 你好')
+    expect(await musicApi.lyric('123')).toBe('[00:00.00] 你好')
     expect(calls.length).toBe(1)
   })
 
@@ -47,8 +47,8 @@ describe('musicApi 缓存', () => {
     const { musicApi } = await loadApi()
     const calls = installFetch(() => '')
 
-    expect(await musicApi.lyric('netease', 'no-lyric')).toBe('')
-    expect(await musicApi.lyric('netease', 'no-lyric')).toBe('')
+    expect(await musicApi.lyric('no-lyric')).toBe('')
+    expect(await musicApi.lyric('no-lyric')).toBe('')
     expect(calls.length).toBe(1)
   })
 
@@ -56,8 +56,8 @@ describe('musicApi 缓存', () => {
     const { musicApi } = await loadApi()
     const calls = installFetch(() => [])
 
-    await musicApi.playlistTracks('netease', '999')
-    await musicApi.playlistTracks('netease', '999')
+    await musicApi.playlistTracks('999')
+    await musicApi.playlistTracks('999')
     expect(calls.length).toBe(1)
   })
 

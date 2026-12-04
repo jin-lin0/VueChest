@@ -12,7 +12,7 @@ const music = useMusicStore()
 const subView = ref<'home' | 'artists' | 'rank'>('home')
 
 const openPlaylist = async (pl: Playlist) => {
-  await music.loadPlaylistTracks(pl.id, pl.server || 'netease')
+  await music.loadPlaylistTracks(pl.id)
   music.showPlaylist = true
 }
 

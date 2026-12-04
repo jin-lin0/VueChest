@@ -50,12 +50,13 @@ describe('workspace templates', () => {
 
     const id = store.importWorkspace({
       version: 1,
-      name: '模板工作区',
-      icon: 'T',
+      name: '📚  模板工作区',
       appKeys: ['builtin:1', 'market:42', 'invalid-key', 'builtin:1'],
     })
     const imported = store.config.workspaces.find((item) => item.id === id)
     expect(imported?.items).toEqual([{ appKey: 'builtin:1' }, { appKey: 'market:42' }])
+    expect(store.exportActiveWorkspace()).toMatchObject({ name: '📚  模板工作区' })
+    expect(store.exportActiveWorkspace()).not.toHaveProperty('icon')
     expect(store.config.activeWorkspaceId).toBe(id)
   })
 
@@ -67,7 +68,6 @@ describe('workspace templates', () => {
         {
           id: 'workspace-1',
           name: '我的工作台',
-          icon: '⌂',
           items: [{ appKey: 'builtin:1' }, { appKey: 'market:42' }, { appKey: 'market:42' }],
         },
       ],
@@ -95,7 +95,6 @@ describe('workspace templates', () => {
         {
           id: 'workspace-1',
           name: '我的工作台',
-          icon: '⌂',
           items: [{ appKey: 'builtin:1' }, { appKey: 'builtin:11' }],
         },
       ],
@@ -133,7 +132,6 @@ describe('workspace templates', () => {
         {
           id: 'workspace-1',
           name: '我的工作台',
-          icon: '⌂',
           items: [{ appKey: 'builtin:1' }, { appKey: 'market:42' }],
         },
       ],
@@ -186,7 +184,7 @@ describe('workspace templates', () => {
       version: 1,
       activeWorkspaceId: 'guest',
       workspaces: [
-        { id: 'guest', name: '访客工作台', icon: 'G', items: [{ appKey: 'builtin:1' }] },
+        { id: 'guest', name: '访客工作台', items: [{ appKey: 'builtin:1' }] },
       ],
       recentApps: [],
       knownApps: ['builtin:1'],
@@ -201,7 +199,7 @@ describe('workspace templates', () => {
       version: 1,
       activeWorkspaceId: 'user',
       workspaces: [
-        { id: 'user', name: '用户工作台', icon: 'U', items: [{ appKey: 'market:42' }] },
+        { id: 'user', name: '用户工作台', items: [{ appKey: 'market:42' }] },
       ],
       recentApps: [],
       knownApps: ['market:42'],

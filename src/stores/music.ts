@@ -10,7 +10,6 @@ import { createLatestOnly } from '@/utils/common'
 import {
   formatMusicDuration as formatDuration,
   parseLyrics,
-  parseMetingSong,
   parseMusicAlbum as parseAlbum,
   parseMusicArtist as parseArtist,
   parseMusicPlaylist as parsePlaylist,
@@ -276,13 +275,13 @@ export const useMusicStore = defineStore('music', () => {
     }
   }
 
-  const loadPlaylistTracks = async (playlistId: string, server = 'netease') => {
+  const loadPlaylistTracks = async (playlistId: string) => {
     // 这里换的是**整个播放队列**，过期响应盖上来等于队列变成了用户没点的那个歌单
     const isCurrent = beginPlaylistTracks()
     try {
-      const data = await musicApi.playlistTracks(server, playlistId)
+      const data = await musicApi.playlistTracks(playlistId)
       if (!isCurrent()) return
-      const newPlaylist = (data || []).map(parseMetingSong)
+      const newPlaylist = (data || []).map(parseNeteaseSong)
       const playingSongId = activeSong.value?.id
       playlist.value = newPlaylist
 
@@ -300,7 +299,7 @@ export const useMusicStore = defineStore('music', () => {
 
   const getLyrics = async (song: Song) => {
     try {
-      const text = await musicApi.lyric(song.server, song.id)
+      const text = await musicApi.lyric(song.id)
       lyrics.value = parseLyrics(text)
     } catch {
       lyrics.value = []
@@ -331,7 +330,7 @@ export const useMusicStore = defineStore('music', () => {
     setStorage(STORAGE_KEYS.MUSIC_PLAY_HISTORY, playHistory.value)
 
     try {
-      const url = musicApi.songUrlPath(song.server || 'netease', song.id)
+      const url = musicApi.songUrlPath(song.id)
 
       if (url) {
         songUrl.value = url

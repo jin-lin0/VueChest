@@ -11,7 +11,6 @@ export interface WorkspaceItem {
 export interface WorkspaceDefinition {
   id: string
   name: string
-  icon: string
   items: WorkspaceItem[]
 }
 
@@ -45,7 +44,6 @@ export interface WorkspaceCloudConfig {
 export interface WorkspaceTemplateData {
   version: 1
   name: string
-  icon: string
   description?: string
   appKeys: string[]
 }
@@ -53,6 +51,7 @@ export interface WorkspaceTemplateData {
 export type WorkspaceSyncState = 'local' | 'syncing' | 'synced' | 'error'
 
 const MAX_WORKSPACES = 8
+export const MAX_WORKSPACE_NAME_LENGTH = 30
 const MAX_RECENT_APPS = 12
 const APP_KEY_RE = /^(builtin|market):\d+$/
 const availableBuiltinAppKeys = () =>
@@ -74,6 +73,11 @@ const createId = () => {
 }
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
+
+function normalizeWorkspaceName(value: unknown, fallback: string) {
+  const name = (typeof value === 'string' && value.trim()) || fallback
+  return name.slice(0, MAX_WORKSPACE_NAME_LENGTH).replace(/[\uD800-\uDBFF]$/u, '')
+}
 
 function normalizeWorkspaceItems(value: unknown): WorkspaceItem[] {
   if (!Array.isArray(value)) return []
@@ -117,7 +121,6 @@ function createInitialConfig(): WorkspaceConfig {
       {
         id,
         name: '我的工作台',
-        icon: '⌂',
         items: orderedKeys.map((appKey) => ({ appKey })),
       },
     ],
@@ -143,11 +146,7 @@ function normalizeConfig(value: unknown): WorkspaceConfig {
         .filter((item): item is WorkspaceDefinition => !!item && typeof item === 'object')
         .map((item) => ({
           id: typeof item.id === 'string' && item.id ? item.id.slice(0, 64) : createId(),
-          name:
-            typeof item.name === 'string' && item.name.trim()
-              ? item.name.trim().slice(0, 20)
-              : '未命名工作区',
-          icon: typeof item.icon === 'string' && item.icon ? item.icon.slice(0, 8) : '◫',
+          name: normalizeWorkspaceName(item.name, '未命名工作区'),
           items: normalizeWorkspaceItems(item.items),
         }))
     : []
@@ -456,12 +455,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     saveLocal()
   }
 
-  function createWorkspace(name: string, icon = '◫') {
+  function createWorkspace(name: string) {
     if (config.value.workspaces.length >= MAX_WORKSPACES) return null
     const workspace: WorkspaceDefinition = {
       id: createId(),
-      name: name.trim().slice(0, 20) || `工作区 ${config.value.workspaces.length + 1}`,
-      icon: icon.trim().slice(0, 8) || '◫',
+      name: normalizeWorkspaceName(name, `工作区 ${config.value.workspaces.length + 1}`),
       items: [],
     }
     config.value.workspaces.push(workspace)
@@ -474,7 +472,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return {
       version: 1,
       name: activeWorkspace.value.name,
-      icon: activeWorkspace.value.icon,
       appKeys: activeWorkspace.value.items.map((item) => item.appKey),
     }
   }
@@ -488,10 +485,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     ].slice(0, 100)
     const workspace: WorkspaceDefinition = {
       id: createId(),
-      name: String(template.name || '导入的工作区')
-        .trim()
-        .slice(0, 20),
-      icon: String(template.icon || '◫').slice(0, 8),
+      name: normalizeWorkspaceName(template.name, '导入的工作区'),
       items: appKeys.map((appKey) => ({ appKey })),
     }
     config.value.workspaces.push(workspace)
@@ -501,11 +495,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return workspace.id
   }
 
-  function updateWorkspace(id: string, payload: { name: string; icon: string }) {
+  function updateWorkspace(id: string, name: string) {
     const workspace = config.value.workspaces.find((item) => item.id === id)
     if (!workspace) return
-    workspace.name = payload.name.trim().slice(0, 20) || workspace.name
-    workspace.icon = payload.icon.trim().slice(0, 8) || workspace.icon
+    workspace.name = normalizeWorkspaceName(name, workspace.name)
     saveLayout()
   }
 

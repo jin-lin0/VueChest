@@ -44,7 +44,7 @@ interface CommandItem {
   type: 'app' | 'navigation' | 'action'
   label: string
   description: string
-  icon: string
+  icon?: string
   route?: string
   action?: () => AppCommandOutcome | void | Promise<AppCommandOutcome | void>
   appKey?: string
@@ -109,7 +109,6 @@ const workspaceCommands = computed<CommandItem[]>(() =>
     type: 'navigation' as const,
     label: `切换到 ${workspace.name}`,
     description: '切换当前工作区并返回首页',
-    icon: workspace.icon,
     action: () => {
       workspaceStore.setActiveWorkspace(workspace.id)
       router.push('/')
@@ -459,7 +458,7 @@ onUnmounted(() => {
               @mouseenter="selectedIndex = index"
               @click="execute(item)"
             >
-              <span class="item-icon">{{ item.icon }}</span>
+              <span v-if="item.icon" class="item-icon">{{ item.icon }}</span>
               <span class="item-copy">
                 <strong>{{ item.label }}</strong>
                 <small>{{ item.description }}</small>
@@ -616,7 +615,7 @@ kbd {
   overflow: hidden;
   font-size: var(--font-size-body);
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 
 .item-copy small {
