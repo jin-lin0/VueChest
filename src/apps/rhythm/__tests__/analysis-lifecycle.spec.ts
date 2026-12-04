@@ -25,7 +25,17 @@ describe('rhythm analysis lifecycle', () => {
   it.each(['搜索选曲', '播放器传入'])('%s时从后端读取音频数据', async (entry) => {
     const fetchAudio = vi.fn<(url: string, options?: RequestInit) => Promise<Response>>((url) => {
       if (url.includes('/api/netease/search?')) {
-        return Promise.resolve(Response.json({ result: { songs: [{ id: 42, name: '测试歌曲' }] } }))
+        return Promise.resolve(
+          Response.json({
+            result: {
+              songs: [40, 41, 42, 43].map((id) => ({
+                id,
+                name: '测试歌曲',
+                ar: [{ name: '歌手' }],
+              })),
+            },
+          }),
+        )
       }
       return new Promise<Response>(() => {})
     })
@@ -47,8 +57,13 @@ describe('rhythm analysis lifecycle', () => {
       input.dispatchEvent(new Event('input'))
       await nextTick()
       root.querySelector<HTMLButtonElement>('.search-btn')!.click()
-      await vi.waitFor(() => expect(root.querySelector('.songs li')).not.toBeNull())
-      root.querySelector<HTMLElement>('.songs li')!.click()
+      await vi.waitFor(() => expect(root.querySelectorAll('.songs li')).toHaveLength(4))
+      const selected = root.querySelectorAll<HTMLElement>('.songs li')[2]!
+      selected.click()
+      await nextTick()
+      const highlighted = root.querySelectorAll('.songs li.active')
+      expect(highlighted).toHaveLength(1)
+      expect(highlighted[0]).toBe(selected)
     }
     await vi.waitFor(() => {
       expect(fetchAudio).toHaveBeenCalledWith(

@@ -40,6 +40,7 @@ const errorMsg = ref('')
 const logs = ref<string[]>([])
 const result = ref<AnalyzeResult | null>(null)
 const sourceLabel = ref('')
+const selectedSongId = ref<string | null>(null)
 
 /** 各阶段耗时，用于判断性能是否可接受 */
 const timings = ref<Record<string, number>>({})
@@ -448,6 +449,7 @@ async function runAnalyze(
 function onPickFile(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
+  selectedSongId.value = null
   runAnalyze(
     () => file.arrayBuffer(),
     `本地文件 ${file.name}`,
@@ -477,6 +479,7 @@ async function doSearch() {
 }
 
 function pickSong(song: RhythmSource) {
+  selectedSongId.value = song.id
   return runAnalyze(
     (signal) => musicApi.songAudio(song.id, signal),
     `${song.title} - ${song.artist}`,
@@ -753,7 +756,7 @@ onUnmounted(() => {
             <li
               v-for="(s, i) in searchResults"
               :key="s.id"
-              :class="{ active: sourceLabel === `${s.title} - ${s.artist}` }"
+              :class="{ active: selectedSongId === s.id }"
               @click="pickSong(s)"
             >
               <span class="dot" />
