@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { useSnakeGame } from '../composables/useSnakeGame'
 import { PLAYER_COLORS, DIR_MAP_WASD } from '../types'
 import type { Difficulty, Direction } from '../types'
@@ -9,10 +8,11 @@ import SnakeResultModal from '../components/SnakeResultModal.vue'
 import SnakeTouchControl from '../components/SnakeTouchControl.vue'
 import '../styles/battleShared.css'
 import { recordGameResult } from '@/apps/game-center/profile'
+import { useGameBack } from '@/apps/game-center/useGameBack'
 
 defineOptions({ name: 'SnakeBattleAiView' })
 
-const router = useRouter()
+const leaveBattle = useGameBack({ name: 'snake' })
 
 const showSetup = ref(true)
 const selectedDifficulty = ref<Difficulty>('medium')
@@ -91,7 +91,7 @@ function startAiGame() {
 
 function goBack() {
   game.reset()
-  router.push('/snake')
+  leaveBattle()
 }
 
 function restart() {

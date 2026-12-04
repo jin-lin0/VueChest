@@ -115,7 +115,7 @@ function handleBack() {
         :disabled="backCooldown > 0"
         @click="handleBack"
       >
-        {{ backCooldown > 0 ? `返回大厅 (${backCooldown}s)` : '返回大厅' }}
+        {{ backCooldown > 0 ? `返回上一页 (${backCooldown}s)` : '返回上一页' }}
       </button>
     </div>
   </Modal>

@@ -11,7 +11,6 @@ import {
   onErrorCaptured,
   type Component,
 } from 'vue'
-import { useRouter } from 'vue-router'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { analyze, gridAlignment, type AnalyzeResult } from './core/analyze'
 import { AudioClock } from './core/clock'
@@ -21,6 +20,7 @@ import { generateBeatmap, beatmapDensity, difficultyLabel, type Beatmap } from '
 import { DIFFICULTY_PRESETS, useRhythmSettings } from './composables/useRhythmSettings'
 import { musicApi } from '@/lib/musicApi'
 import { recordGameResult } from '@/apps/game-center/profile'
+import { useGameBack } from '@/apps/game-center/useGameBack'
 import { getStorage, removeStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { downloadFile } from '@/utils/common'
@@ -32,7 +32,7 @@ import {
   validateBeatmap,
 } from './core/library'
 
-const router = useRouter()
+const goBack = useGameBack()
 
 interface RhythmSource {
   id: string
@@ -693,13 +693,8 @@ onUnmounted(() => {
 <template>
   <!-- 保持路由根元素稳定，页面内切换不触发路由的淡入淡出。 -->
   <div class="lab">
-    <button
-      v-if="!playSession"
-      class="game-center-back"
-      type="button"
-      @click="router.push('/games')"
-    >
-      ← 返回游戏中心
+    <button v-if="!playSession" class="game-center-back" type="button" @click="goBack">
+      ← 返回上一页
     </button>
     <!-- 背景层：柔光球 + 细网格，给纯色背景一点空间纵深 -->
     <div class="bg-grid" />

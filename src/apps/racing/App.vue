@@ -37,7 +37,7 @@
       <header class="menu-topbar">
         <button class="back-btn" @click="goBack">
           <span>←</span>
-          <span>返回游戏中心</span>
+          <span>返回上一页</span>
         </button>
         <div class="menu-title">
           <h1>🏎️ 极速狂飙</h1>
@@ -220,7 +220,7 @@
           <button @click="resumeGame">继续游戏</button>
           <button @click="restartGame">重新开始</button>
           <button @click="quitGame">退出游戏</button>
-          <button @click="goBack">返回游戏中心</button>
+          <button @click="goBack">返回上一页</button>
         </div>
       </div>
     </div>
@@ -552,7 +552,7 @@
           挑战幽灵
         </button>
         <button @click="quitGame">返回菜单</button>
-        <button @click="goBack">返回游戏中心</button>
+        <button @click="goBack">返回上一页</button>
       </div>
     </div>
 
@@ -566,11 +566,11 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, reactive, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import * as THREE from 'three'
 import { ArrowLeft, ArrowRight, Gauge, Lock, Octagon, PackageOpen, Pause, Zap } from '@lucide/vue'
 import { formatClock } from '@/utils/common'
 import { useTrackedEffects } from '@/composables/useTrackedEffects'
+import { useGameBack } from '@/apps/game-center/useGameBack'
 import {
   RACING_CARS,
   RACING_DRIFT,
@@ -656,7 +656,7 @@ import {
   liveryOptionsFor,
 } from './presentation'
 
-const router = useRouter()
+const goBack = useGameBack()
 const gameContainer = ref<HTMLDivElement>()
 const gameCanvas = ref<HTMLCanvasElement>()
 const minimapCanvas = ref<HTMLCanvasElement>()
@@ -1042,11 +1042,6 @@ let shieldPlayerData: PlayerData | null = null
 // 漂移痕迹
 const tireMarks: { mesh: THREE.Mesh; opacity: number; createdAt: number }[] = []
 let lastTireMarkTime = 0
-
-// 返回游戏中心
-function goBack() {
-  router.push('/games')
-}
 
 // 暂停游戏
 function pauseGame() {

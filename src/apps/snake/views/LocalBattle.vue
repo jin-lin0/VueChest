@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { useSnakeGame } from '../composables/useSnakeGame'
 import { PLAYER_COLORS, DIR_MAP_WASD, DIR_MAP_ARROWS } from '../types'
 import SnakeCanvas from '../components/SnakeCanvas.vue'
 import SnakeResultModal from '../components/SnakeResultModal.vue'
 import '../styles/battleShared.css'
 import { recordGameResult } from '@/apps/game-center/profile'
+import { useGameBack } from '@/apps/game-center/useGameBack'
 
 defineOptions({ name: 'SnakeBattleLocalView' })
 
-const router = useRouter()
+const leaveBattle = useGameBack({ name: 'snake' })
 
 const p1Name = ref('')
 const p2Name = ref('')
@@ -85,7 +85,7 @@ function startLocalGame() {
 function goBack() {
   game.resetSession()
   game.reset()
-  router.push('/snake')
+  leaveBattle()
 }
 
 function restart() {

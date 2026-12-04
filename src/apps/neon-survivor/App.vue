@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { BOSS_TIMES, NeonSurvivorEngine } from './engine'
@@ -13,13 +12,14 @@ import type {
   UpgradeOption,
 } from './types'
 import { recordGameResult } from '@/apps/game-center/profile'
+import { useGameBack } from '@/apps/game-center/useGameBack'
 
 defineOptions({ name: 'NeonSurvivorApp' })
 
 const BEST_SCORE_KEY = STORAGE_KEYS.SURVIVOR_BEST_SCORE
 const SOUND_KEY = STORAGE_KEYS.SURVIVOR_SOUND
 
-const router = useRouter()
+const goBack = useGameBack()
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const phase = ref<GamePhase>('menu')
 const difficulty = ref<Difficulty>('normal')
@@ -511,7 +511,7 @@ onUnmounted(() => {
       <div class="menu-grid"></div>
 
       <header class="menu-header">
-        <button class="nav-back" @click="router.push('/games')">← <span>返回游戏中心</span></button>
+        <button class="nav-back" @click="goBack">← <span>返回上一页</span></button>
         <div class="menu-brand"><i></i> VUECHEST ARCADE</div>
         <button
           class="sound-toggle"

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useGameBack } from '@/apps/game-center/useGameBack'
 
 defineOptions({ name: 'SnakeGameLobbyView' })
 
 const router = useRouter()
+const goBack = useGameBack()
 const isDesktop = ref(true)
 
 onMounted(() => {
@@ -15,7 +17,7 @@ onMounted(() => {
 <template>
   <div class="lobby-page">
     <header class="lobby-header">
-      <button class="btn back" @click="router.push('/games')">← 返回游戏中心</button>
+      <button class="btn back" @click="goBack">← 返回上一页</button>
       <h2>🐍 贪吃蛇</h2>
       <div />
     </header>
