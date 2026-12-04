@@ -267,12 +267,21 @@ const onDocumentPointerDown = (event: PointerEvent) => {
 
 // --- Keyboard shortcuts ---
 const onKeydown = (e: KeyboardEvent) => {
+  if (e.defaultPrevented || e.isComposing) return
   if (e.code === 'Escape' && showSleepMenu.value) {
     showSleepMenu.value = false
     return
   }
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
-  if (e.target instanceof HTMLElement && e.target.tagName === 'BUTTON') return
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  const focusedControl = e.composedPath().some(
+    (target) =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.matches(
+          'input, textarea, select, button, [role="textbox"], [role="combobox"], [role="button"]',
+        )),
+  )
+  if (focusedControl) return
   if (e.code === 'Space') {
     e.preventDefault()
     togglePlayPause()

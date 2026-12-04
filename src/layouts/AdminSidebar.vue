@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Settings } from '@lucide/vue'
 import { useRoute } from 'vue-router'
 import type { UserInfo } from '@/stores/auth'
 
@@ -10,7 +11,6 @@ interface AdminMenuItem {
 
 defineProps<{
   collapsed: boolean
-  mobile?: boolean
   menuItems: AdminMenuItem[]
   user: UserInfo | null
   isDark: boolean
@@ -19,7 +19,6 @@ defineProps<{
 
 const emit = defineEmits<{
   select: []
-  'toggle-collapse': []
   'toggle-dark': []
   logout: []
   'upload-avatar': [event: Event]
@@ -37,20 +36,12 @@ function isRouteActive(path: string) {
   <div class="admin-sidebar" :class="{ 'dark-mode': isDark }">
     <div class="sidebar-header" :class="{ 'is-collapsed': collapsed }">
       <div class="logo">
-        <span class="logo-icon">⚙️</span>
+        <span class="logo-icon"><Settings :size="19" aria-hidden="true" /></span>
         <span v-if="!collapsed" class="logo-text">VueChest 后台</span>
       </div>
-      <button
-        v-if="!mobile"
-        class="collapse-btn"
-        @click="emit('toggle-collapse')"
-        :title="collapsed ? '展开' : '收起'"
-      >
-        {{ collapsed ? '→' : '←' }}
-      </button>
     </div>
 
-    <nav class="sidebar-nav">
+    <nav class="sidebar-nav" :class="{ 'is-collapsed': collapsed }" aria-label="后台导航">
       <div class="nav-section-label" v-if="!collapsed">导航菜单</div>
       <router-link
         v-for="item in menuItems"
@@ -58,6 +49,8 @@ function isRouteActive(path: string) {
         :to="item.path"
         class="nav-item"
         :class="{ active: isRouteActive(item.path) }"
+        :aria-label="item.name"
+        :title="collapsed ? item.name : undefined"
         @click="emit('select')"
       >
         <span class="nav-icon">{{ item.icon }}</span>
@@ -110,25 +103,15 @@ function isRouteActive(path: string) {
 /* ===== Sidebar header ===== */
 .sidebar-header {
   display: flex;
+  min-block-size: var(--admin-header-height, 70px);
   align-items: center;
-  justify-content: space-between;
-  padding: 20px 16px;
-  border-bottom: 1px solid #e5e7eb;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-light);
 }
 
-/* 收起态侧边栏只有 72px：隐藏 Logo，仅保留居中的展开按钮，避免按钮与图标互相挤压 */
 .sidebar-header.is-collapsed {
   justify-content: center;
-  padding: 10px 8px;
-  min-height: 72px;
-}
-
-.sidebar-header.is-collapsed .logo {
-  display: none;
-}
-
-.dark-mode .sidebar-header {
-  border-bottom-color: #334155;
+  padding-inline: 8px;
 }
 
 .logo {
@@ -139,8 +122,14 @@ function isRouteActive(path: string) {
 }
 
 .logo-icon {
-  font-size: var(--font-size-5xl);
+  display: grid;
+  width: 34px;
+  height: 34px;
   flex-shrink: 0;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-bg);
+  color: var(--accent-text);
 }
 
 .logo-text {
@@ -152,43 +141,6 @@ function isRouteActive(path: string) {
 
 .dark-mode .logo-text {
   color: white;
-}
-
-.collapse-btn {
-  background: none;
-  border: 1px solid #d1d5db;
-  color: var(--text-muted);
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s;
-  flex-shrink: 0;
-}
-
-.collapse-btn:hover {
-  background: #f3f4f6;
-  color: #374151;
-}
-
-.dark-mode .collapse-btn {
-  border-color: #475569;
-  color: #94a3b8;
-}
-
-.dark-mode .collapse-btn:hover {
-  background: #334155;
-  color: white;
-}
-
-@media (max-width: 768px) {
-  .collapse-btn {
-    display: none;
-  }
 }
 
 /* ===== Navigation ===== */
@@ -223,6 +175,11 @@ function isRouteActive(path: string) {
   text-decoration: none;
   transition: all 0.2s;
   position: relative;
+}
+
+.sidebar-nav.is-collapsed .nav-item {
+  justify-content: center;
+  padding-inline: 0;
 }
 
 .nav-item:hover {

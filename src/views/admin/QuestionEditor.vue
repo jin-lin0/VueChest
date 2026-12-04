@@ -18,18 +18,7 @@
         <span v-if="errors.title" :id="titleErrorId" class="error-text">{{ errors.title }}</span>
       </div>
       <div class="header-actions">
-        <button
-          class="btn-secondary sidebar-toggle"
-          type="button"
-          :aria-expanded="sidebarOpen"
-          :aria-controls="sidebarId"
-          @click="sidebarOpen = !sidebarOpen"
-        >
-          <PanelLeftClose v-if="sidebarOpen" :size="16" aria-hidden="true" />
-          <PanelLeftOpen v-else :size="16" aria-hidden="true" />
-          {{ sidebarOpen ? '收起左栏' : '展开左栏' }}
-        </button>
-        <template v-if="isEdit">
+        <div v-if="isEdit" class="question-stepper" role="group" aria-label="切换题目">
           <button
             class="btn-secondary"
             :disabled="!previousQuestionId || saving || switching"
@@ -44,15 +33,29 @@
           >
             下一道 →
           </button>
-        </template>
-        <button
-          class="btn-save"
-          :disabled="saving || loading || switching || !!loadError"
-          @click="saveQuestion"
-        >
-          <span v-if="saving" class="spinner-sm"></span>
-          {{ saving ? '保存中...' : '💾 保存' }}
-        </button>
+        </div>
+        <div class="save-actions">
+          <button
+            class="btn-secondary"
+            type="button"
+            title="保存（⌘S / Ctrl+S）"
+            aria-keyshortcuts="Meta+S Control+S"
+            :disabled="saveDisabled"
+            @click="saveQuestion()"
+          >
+            {{ saveAction === 'save' ? '保存中…' : '保存' }}
+          </button>
+          <button
+            class="btn-save"
+            type="button"
+            :disabled="saveDisabled"
+            @click="saveQuestion('next')"
+          >
+            <span v-if="saveAction === 'next'" class="spinner-sm"></span>
+            <Plus v-else :size="16" aria-hidden="true" />
+            {{ saveAction === 'next' ? '保存中…' : '保存并新建' }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -155,20 +158,36 @@
         </div>
       </aside>
 
+      <div class="editor-divider">
+        <button
+          class="sidebar-toggle"
+          type="button"
+          :aria-label="sidebarOpen ? '收起左栏' : '展开左栏'"
+          :title="sidebarOpen ? '收起左栏' : '展开左栏'"
+          :aria-expanded="sidebarOpen"
+          :aria-controls="sidebarId"
+          @click="sidebarOpen = !sidebarOpen"
+        >
+          <ChevronLeft v-if="sidebarOpen" :size="14" aria-hidden="true" />
+          <ChevronRight v-else :size="14" aria-hidden="true" />
+        </button>
+      </div>
+
       <div class="editor-main" :aria-busy="loading">
         <p v-if="loading" class="editor-loading" role="status">正在加载题目…</p>
         <p v-if="loadError" role="alert" class="error-text">{{ loadError }}</p>
         <div
           v-else-if="formReady"
-          :key="loadedQuestionId ?? 'new'"
+          :key="loadedQuestionId ?? draftRevision"
           class="editor-content"
           :inert="loading || saving"
         >
           <div class="editor-label">
-            <span>答案 (Markdown) <span class="required">*</span></span>
+            <span>参考答案 <span class="required">*</span></span>
+            <span class="editor-format">Markdown</span>
             <span v-if="errors.answer" class="error-text">{{ errors.answer }}</span>
           </div>
-          <QuestionMarkdownEditor v-model="formData.answer" :toolbars="toolbars" />
+          <QuestionMarkdownEditor v-model="formData.answer" />
         </div>
       </div>
     </div>
@@ -176,10 +195,20 @@
 </template>
 
 <script setup lang="ts">
-import { PanelLeftClose, PanelLeftOpen } from '@lucide/vue'
-import { computed, defineAsyncComponent, onMounted, ref, useId, watch } from 'vue'
-import { onBeforeRouteUpdate, useRouter, useRoute } from 'vue-router'
-import type { ToolbarNames } from 'md-editor-v3'
+import { ChevronLeft, ChevronRight, Plus } from '@lucide/vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  useId,
+  watch,
+  watchPostEffect,
+} from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, useRoute } from 'vue-router'
+import type { RouteLocationRaw } from 'vue-router'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useConfirm } from '@/composables/useConfirm'
@@ -210,12 +239,18 @@ function showQuestionList() {
 }
 
 const categories = ref<Category[]>([])
-const saving = ref(false)
+type SaveAction = 'save' | 'next'
+const saveAction = ref<SaveAction | null>(null)
+const saving = computed(() => saveAction.value !== null)
 const loading = ref(false)
 const switching = ref(false)
 const loadError = ref('')
 const saveError = ref('')
+const saveDisabled = computed(
+  () => saving.value || loading.value || switching.value || !!loadError.value,
+)
 const loadedQuestionId = ref<string | null>(null)
+const draftRevision = ref(0)
 const formReady = computed(() => !isEdit.value || loadedQuestionId.value !== null)
 const previousQuestionId = ref<number | null>(null)
 const nextQuestionId = ref<number | null>(null)
@@ -254,26 +289,31 @@ const formDifficultyOptions: SelectOption[] = [
   { value: 'hard', label: '困难' },
 ]
 
-const toolbars: ToolbarNames[] = [
-  'bold',
-  'italic',
-  'strikeThrough',
-  'title',
-  'quote',
-  'code',
-  'prettier',
-  '-',
-  'unorderedList',
-  'orderedList',
-  'table',
-  'link',
-  'image',
-  '-',
-  'preview',
-  'fullscreen',
-]
+onMounted(() => {
+  void fetchCategories()
+  window.addEventListener('keydown', onSaveShortcut, true)
+})
+onUnmounted(() => window.removeEventListener('keydown', onSaveShortcut, true))
 
-onMounted(fetchCategories)
+watchPostEffect(() => {
+  if (!isEdit.value && !switching.value) titleInput.value?.focus()
+})
+
+function onSaveShortcut(event: KeyboardEvent) {
+  if (
+    !(event.metaKey || event.ctrlKey) ||
+    event.altKey ||
+    event.shiftKey ||
+    event.isComposing ||
+    event.key.toLowerCase() !== 's'
+  ) {
+    return
+  }
+
+  event.preventDefault()
+  event.stopPropagation()
+  if (!event.repeat) void saveQuestion()
+}
 
 async function fetchCategories() {
   try {
@@ -281,6 +321,19 @@ async function fetchCategories() {
   } catch {
     // ignore
   }
+}
+
+type DraftDefaults = Pick<typeof emptyForm, 'categoryId' | 'difficulty'>
+
+function resetDraft(defaults?: DraftDefaults) {
+  createdQuestionId = null
+  loadedQuestionId.value = null
+  formData.value = { ...emptyForm, ...defaults }
+  questionType.value = 'text'
+  tagsInput.value = ''
+  sidebarView.value = 'config'
+  savedSnapshot = formSnapshot.value
+  draftRevision.value++
 }
 
 watch(
@@ -293,11 +346,7 @@ watch(
     previousQuestionId.value = null
     nextQuestionId.value = null
     if (!id) {
-      createdQuestionId = null
-      loadedQuestionId.value = null
-      formData.value = { ...emptyForm }
-      questionType.value = 'text'
-      tagsInput.value = ''
+      resetDraft(window.history.state?.questionDraftDefaults)
       return
     }
     const controller = new AbortController()
@@ -333,23 +382,34 @@ watch(
   { immediate: true },
 )
 
-onBeforeRouteUpdate((to) => {
-  if (to.params.id === questionId.value) return
+function canSwitchQuestion() {
   if (saving.value) return false
   if (!loading.value && !loadError.value && savedSnapshot !== formSnapshot.value) {
     return confirm('当前题目有未保存的修改，确定放弃修改并切换吗？')
   }
+}
+
+onBeforeRouteUpdate((to) => {
+  if (to.params.id !== questionId.value) return canSwitchQuestion()
 })
 
-async function switchQuestion(id: number | null) {
-  if (!id || String(id) === questionId.value || saving.value || switching.value || loading.value)
-    return
+onBeforeRouteLeave((to) => {
+  if (isEdit.value && to.name === 'admin-question-create') return canSwitchQuestion()
+})
+
+async function navigateToQuestion(location: RouteLocationRaw) {
+  if (saving.value || switching.value || loading.value) return
   switching.value = true
   try {
-    await router.push({ name: 'admin-question-edit', params: { id } })
+    return await router.push(location)
   } finally {
     switching.value = false
   }
+}
+
+function switchQuestion(id: number | null) {
+  if (!id || String(id) === questionId.value) return
+  return navigateToQuestion({ name: 'admin-question-edit', params: { id } })
 }
 
 function validate(): boolean {
@@ -369,15 +429,16 @@ function validate(): boolean {
   return Object.keys(errs).length === 0
 }
 
-async function saveQuestion() {
-  if (saving.value || loading.value || switching.value || loadError.value) return
+async function saveQuestion(action: SaveAction = 'save') {
+  if (saveDisabled.value) return
   saveError.value = ''
   if (!validate()) return
   const sourcePath = route.fullPath
   const editingId = questionId.value
   const recordId = editingId ?? createdQuestionId
   const snapshot = formSnapshot.value
-  saving.value = true
+  const defaults = { categoryId: formData.value.categoryId, difficulty: formData.value.difficulty }
+  saveAction.value = action
   const data: Record<string, unknown> = {
     title: formData.value.title,
     answer: formData.value.answer,
@@ -411,7 +472,21 @@ async function saveQuestion() {
     savedSnapshot = snapshot
     questionListRevision.value++
     addToast('success', '保存成功')
-    if (!editingId && createdQuestionId && router.currentRoute.value.fullPath === sourcePath) {
+    if (router.currentRoute.value.fullPath !== sourcePath) return
+    if (action === 'next') {
+      saveAction.value = null
+      if (editingId) {
+        const failure = await navigateToQuestion({
+          name: 'admin-question-create',
+          state: { questionDraftDefaults: defaults },
+        }).catch(() => true)
+        if (failure) saveError.value = '题目已保存，打开新题失败'
+      } else {
+        resetDraft(defaults)
+        await nextTick()
+        titleInput.value?.focus()
+      }
+    } else if (!editingId && createdQuestionId) {
       const failure = await router
         .replace({ name: 'admin-question-edit', params: { id: createdQuestionId } })
         .catch(() => true)
@@ -420,7 +495,7 @@ async function saveQuestion() {
   } catch (e) {
     saveError.value = e instanceof Error ? e.message : '保存失败'
   } finally {
-    saving.value = false
+    saveAction.value = null
   }
 }
 
@@ -455,9 +530,9 @@ function goBack() {
   box-sizing: border-box;
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border-light);
   border-radius: 8px;
-  background: transparent;
+  background: var(--bg-card);
   color: var(--text-primary);
   font-family: inherit;
   font-size: var(--font-size-heading);
@@ -504,13 +579,17 @@ function goBack() {
   display: flex;
   flex-wrap: wrap;
   margin-left: auto;
+  gap: 10px 16px;
+}
+
+.question-stepper,
+.save-actions {
+  display: flex;
   gap: 8px;
 }
 
-.sidebar-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.question-stepper .btn-secondary {
+  padding-inline: 12px;
 }
 
 .save-error {
@@ -534,16 +613,10 @@ function goBack() {
   background: var(--bg-hover);
 }
 
-.sidebar-toggle:hover:not(:disabled) {
-  border-color: var(--accent-light);
-  background: var(--accent-bg);
-  color: var(--accent-text);
-}
-
 .btn-save {
   padding: 8px 20px;
   border: none;
-  background: linear-gradient(135deg, #667eea, #764ba2);
+  background: var(--gradient-primary);
   color: white;
   border-radius: 8px;
   font-size: var(--font-size-control);
@@ -552,7 +625,7 @@ function goBack() {
   transition: all 0.2s;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .btn-save:hover:not(:disabled) {
@@ -569,9 +642,79 @@ function goBack() {
 
 .editor-body {
   display: flex;
-  gap: 24px;
   flex: 1;
   min-height: 0;
+}
+
+.editor-divider {
+  --divider-angle: 180deg;
+  --divider-stroke: color-mix(in srgb, var(--border-color) 76%, transparent);
+  display: flex;
+  flex: 0 0 32px;
+  flex-direction: column;
+  align-items: center;
+}
+
+.editor-divider::before,
+.editor-divider::after {
+  flex: 1;
+  inline-size: 1px;
+  background: linear-gradient(var(--divider-angle), transparent 8%, var(--divider-stroke) 94%);
+  content: '';
+}
+
+.editor-divider::after {
+  background: linear-gradient(
+    calc(var(--divider-angle) + 180deg),
+    transparent 8%,
+    var(--divider-stroke) 94%
+  );
+}
+
+.sidebar-toggle {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  inline-size: 100%;
+  block-size: 44px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.sidebar-toggle::before {
+  position: absolute;
+  inline-size: 18px;
+  block-size: 30px;
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-card) 72%, transparent);
+  content: '';
+}
+
+.sidebar-toggle svg {
+  position: relative;
+}
+
+.sidebar-toggle:is(:hover, :focus-visible) {
+  color: var(--accent-text);
+}
+
+.sidebar-toggle:is(:hover, :focus-visible)::before {
+  border-color: var(--accent-light);
+  background: var(--accent-bg);
+}
+
+.sidebar-toggle:focus-visible {
+  outline: none;
+}
+
+.sidebar-toggle:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .editor-sidebar {
@@ -678,12 +821,12 @@ function goBack() {
   margin-bottom: 8px;
 }
 
-.editor-main :deep(.md-editor) {
-  flex: 1;
-  min-height: 400px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid var(--border-light);
+.editor-format {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-meta);
 }
 
 .form-group {
@@ -796,13 +939,53 @@ function goBack() {
 
   .editor-body {
     flex-direction: column;
-    gap: 16px;
+  }
+
+  .editor-divider {
+    --divider-angle: 90deg;
+    flex-basis: 44px;
+    flex-direction: row;
+  }
+
+  .editor-divider::before,
+  .editor-divider::after {
+    inline-size: auto;
+    block-size: 1px;
+  }
+
+  .sidebar-toggle {
+    inline-size: 44px;
+  }
+
+  .sidebar-toggle::before {
+    inline-size: 30px;
+    block-size: 18px;
+  }
+
+  .sidebar-toggle svg {
+    transform: rotate(90deg);
   }
 
   .editor-sidebar {
     width: 100%;
     max-height: min(50dvh, 420px);
     padding: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .editor-header {
+    gap: 12px;
+  }
+
+  .header-actions {
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .question-stepper .btn-secondary,
+  .save-actions button {
+    padding-inline: 10px;
   }
 }
 </style>

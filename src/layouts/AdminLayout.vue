@@ -2,29 +2,39 @@
   <div class="admin-layout" :class="{ 'dark-mode': isDark }">
     <aside class="sidebar" :class="{ collapsed: isCollapsed }">
       <AdminSidebar
+        :id="sidebarId"
         :collapsed="isCollapsed"
         :menu-items="menuItems"
         :user="authStore.user"
         :is-dark="isDark"
         :role-label="getRoleLabel(authStore.user?.role ?? '')"
         @select="mobileOpen = false"
-        @toggle-collapse="toggleSidebar"
         @toggle-dark="toggleDark"
         @logout="handleLogout"
         @upload-avatar="uploadAvatar"
       />
+      <button
+        class="sidebar-edge-toggle"
+        type="button"
+        :aria-label="isCollapsed ? '展开后台侧栏' : '收起后台侧栏'"
+        :title="isCollapsed ? '展开后台侧栏' : '收起后台侧栏'"
+        :aria-expanded="!isCollapsed"
+        :aria-controls="sidebarId"
+        @click="isCollapsed = !isCollapsed"
+      >
+        <ChevronRight v-if="isCollapsed" :size="14" aria-hidden="true" />
+        <ChevronLeft v-else :size="14" aria-hidden="true" />
+      </button>
     </aside>
 
     <Drawer :open="mobileOpen" :width="260" :no-padding="true" @close="mobileOpen = false">
       <AdminSidebar
         :collapsed="false"
-        :mobile="true"
         :menu-items="menuItems"
         :user="authStore.user"
         :is-dark="isDark"
         :role-label="getRoleLabel(authStore.user?.role ?? '')"
         @select="mobileOpen = false"
-        @toggle-collapse="toggleSidebar"
         @toggle-dark="toggleDark"
         @logout="handleLogout"
         @upload-avatar="uploadAvatar"
@@ -34,7 +44,15 @@
     <main class="main-content">
       <header class="top-header">
         <div class="header-left">
-          <button class="mobile-menu-btn" @click="mobileOpen = true">☰</button>
+          <button
+            class="mobile-menu-btn"
+            type="button"
+            aria-label="打开后台导航"
+            :aria-expanded="mobileOpen"
+            @click="mobileOpen = true"
+          >
+            ☰
+          </button>
           <nav class="breadcrumb">
             <span class="breadcrumb-item">后台管理</span>
             <span class="breadcrumb-sep">/</span>
@@ -63,7 +81,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, useId } from 'vue'
+import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/lib/request'
@@ -83,6 +102,7 @@ function showToast(type: 'success' | 'error' | 'warning' | 'info', message: stri
 }
 
 const isCollapsed = ref(false)
+const sidebarId = useId()
 const mobileOpen = ref(false)
 // 主题状态与公开页共享同一份（composables/useTheme 模块级单例）
 const { isDark, toggleTheme } = useTheme()
@@ -136,10 +156,6 @@ const currentPageTitle = computed(() => {
   return matched?.name ?? (route.meta.title as string) ?? '仪表盘'
 })
 
-function toggleSidebar() {
-  isCollapsed.value = !isCollapsed.value
-}
-
 function toggleDark() {
   // 切换到全局主题（同步 html.dark + localStorage + 公开页状态）
   toggleTheme()
@@ -161,6 +177,7 @@ function goToHome() {
 
 <style scoped>
 .admin-layout {
+  --admin-header-height: 70px;
   display: flex;
   height: 100%;
   background: #f3f4f6;
@@ -177,27 +194,78 @@ function goToHome() {
 
 /* ===== Sidebar ===== */
 .sidebar {
+  flex-shrink: 0;
   width: 260px;
   background: var(--bg-card);
-  border-right: 1px solid #e5e7eb;
+  border-inline-end: 1px solid var(--border-light);
   display: flex;
   flex-direction: column;
-  transition:
-    width 0.3s ease,
-    transform 0.3s ease;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.04);
+  transition: width 0.24s ease;
   position: relative;
   z-index: 50;
 }
 
 .dark-mode .sidebar {
   background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
-  border-right-color: #334155;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
 }
 
 .sidebar.collapsed {
   width: 72px;
+}
+
+.sidebar-edge-toggle {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(100% - 18px);
+  display: grid;
+  inline-size: 36px;
+  block-size: 44px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.sidebar-edge-toggle::before {
+  position: absolute;
+  inline-size: 20px;
+  block-size: 32px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow-xs);
+  content: '';
+}
+
+.sidebar-edge-toggle svg {
+  position: relative;
+}
+
+.sidebar-edge-toggle:is(:hover, :focus-visible) {
+  color: var(--accent-text);
+}
+
+.sidebar-edge-toggle:is(:hover, :focus-visible)::before {
+  border-color: var(--accent-light);
+  background: var(--accent-bg);
+}
+
+.sidebar-edge-toggle:focus-visible {
+  outline: none;
+}
+
+.sidebar-edge-toggle:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar {
+    transition: none;
+  }
 }
 
 @media (max-width: 768px) {
@@ -217,6 +285,7 @@ function goToHome() {
 
 .top-header {
   flex-shrink: 0;
+  min-block-size: var(--admin-header-height);
   background: var(--bg-card);
   padding: 14px 24px;
   display: flex;
