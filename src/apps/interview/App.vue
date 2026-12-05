@@ -98,10 +98,11 @@
             placeholder="全部难度"
             block
           />
+          <CustomSelect v-model="selectedSort" :options="sortOptions" aria-label="排序" block />
         </div>
       </div>
 
-      <section class="catalog-panel" aria-label="题目列表" :aria-busy="loading">
+      <section class="catalog-panel" aria-label="题目列表" :aria-busy="loading || openingQuestion">
         <div class="catalog-heading">
           <div class="catalog-views" role="group" aria-label="题目范围">
             <button type="button" :aria-pressed="!showFavorites" @click="showFavorites = false">
@@ -156,7 +157,11 @@
           </button>
         </EmptyState>
 
-        <ul v-else-if="questions.length" class="question-list" :inert="loading">
+        <ul
+          v-else-if="questions.length"
+          class="question-list"
+          :inert="loading || updatingHeatOrder || openingQuestion"
+        >
           <li v-for="(question, index) in questions" :key="question.id" class="question-row">
             <button
               class="question-link"
@@ -178,6 +183,22 @@
               </span>
             </button>
             <button
+              v-if="authStore.isAuthenticated"
+              class="question-heat heat-button"
+              type="button"
+              :aria-label="`加热度，当前热度 ${question.heat}`"
+              title="加热度 +1"
+              :disabled="heatingIds.has(question.id) || question.heat >= MAX_QUESTION_HEAT"
+              @click="addQuestionHeat(question)"
+            >
+              <Flame aria-hidden="true" />
+              {{ question.heat }}
+            </button>
+            <span v-else class="question-heat">
+              <Flame aria-hidden="true" />
+              热度 {{ question.heat }}
+            </span>
+            <button
               class="favorite-button"
               type="button"
               :class="{ active: favoriteIds.has(question.id) }"
@@ -195,7 +216,7 @@
       <nav v-if="totalPages > 1" class="pagination" aria-label="题库分页">
         <button
           type="button"
-          :disabled="currentPage === 1 || loading"
+          :disabled="currentPage === 1 || loading || openingQuestion"
           aria-label="上一页"
           @click="changePage(currentPage - 1)"
         >
@@ -206,7 +227,7 @@
         >
         <button
           type="button"
-          :disabled="currentPage === totalPages || loading"
+          :disabled="currentPage === totalPages || loading || openingQuestion"
           aria-label="下一页"
           @click="changePage(currentPage + 1)"
         >
@@ -226,18 +247,37 @@
           <span class="difficulty-pill" :class="currentVisit.question.difficulty">{{
             getDifficultyLabel(currentVisit.question.difficulty)
           }}</span>
-          <button
-            class="detail-favorite"
-            type="button"
-            :class="{ active: favoriteIds.has(currentVisit.question.id) }"
-            :aria-pressed="favoriteIds.has(currentVisit.question.id)"
-            @click="toggleQuestionFavorite(currentVisit.question.id)"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m12 2 3.1 6.3 6.9 1-5 4.8 1.2 6.9-6.2-3.3L5.8 21 7 14.1l-5-4.8 6.9-1Z" />
-            </svg>
-            {{ favoriteIds.has(currentVisit.question.id) ? '已收藏' : '收藏' }}
-          </button>
+          <div class="detail-actions">
+            <button
+              v-if="authStore.isAuthenticated"
+              class="question-heat heat-button"
+              type="button"
+              :aria-label="`加热度，当前热度 ${currentVisit.question.heat}`"
+              title="加热度 +1"
+              :disabled="
+                heatingIds.has(currentVisit.question.id) ||
+                currentVisit.question.heat >= MAX_QUESTION_HEAT
+              "
+              @click="addQuestionHeat(currentVisit.question)"
+            >
+              <Flame aria-hidden="true" />
+              加热度 {{ currentVisit.question.heat }}
+            </button>
+            <span v-else class="question-heat">
+              <Flame aria-hidden="true" />
+              热度 {{ currentVisit.question.heat }}
+            </span>
+            <button
+              class="detail-favorite"
+              type="button"
+              :class="{ active: favoriteIds.has(currentVisit.question.id) }"
+              :aria-pressed="favoriteIds.has(currentVisit.question.id)"
+              @click="toggleQuestionFavorite(currentVisit.question.id)"
+            >
+              <Star aria-hidden="true" />
+              {{ favoriteIds.has(currentVisit.question.id) ? '已收藏' : '收藏' }}
+            </button>
+          </div>
         </div>
         <h1 ref="questionHeading" tabindex="-1">{{ currentVisit.question.title }}</h1>
         <QuestionCodeBlock
@@ -286,6 +326,19 @@
             </div>
           </section>
         </div>
+        <footer v-if="currentSources.length" class="question-sources">
+          <h2>原始面试链接</h2>
+          <ul>
+            <li v-for="source in currentSources" :key="source.href">
+              <a :href="source.href" target="_blank" rel="noopener noreferrer">
+                <ExternalLink aria-hidden="true" />
+                <span
+                  >{{ source.label }} <small>{{ source.address }}</small></span
+                >
+              </a>
+            </li>
+          </ul>
+        </footer>
       </article>
 
       <nav class="question-navigation" aria-label="练习题目导航" :aria-busy="navigationLoading">
@@ -307,7 +360,7 @@
 </template>
 
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, Settings, Star } from '@lucide/vue'
+import { ChevronLeft, ChevronRight, ExternalLink, Flame, Settings, Star } from '@lucide/vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
@@ -324,6 +377,7 @@ import { useAuthStore } from '@/stores'
 import type { Category, Question } from '@/types/interview'
 import { debounce } from '@/utils/common'
 import { QUESTION_PAGE_SIZE } from './config'
+import { MAX_QUESTION_HEAT, parseQuestionSourceUrl } from './question-metadata'
 import { buildQuery, readInterviewFavoriteIds } from './utils'
 
 const QuestionCodeBlock = defineAsyncComponent(
@@ -334,6 +388,7 @@ type QuestionFilters = {
   categoryId: string | number
   difficulty: string | number
   keyword: string
+  sort: string
 }
 
 type QuestionListResponse = { questions: Question[]; total: number; totalPages: number }
@@ -355,6 +410,7 @@ type QuestionSession = {
   index: number
   total: number
   filters: QuestionFilters
+  order?: number[]
   pages: Partial<Record<number, Question[]>>
   visits: Partial<Record<number, QuestionVisit>>
 }
@@ -370,6 +426,10 @@ const difficultyOptions: SelectOption[] = [
   { value: 'easy', label: '简单' },
   { value: 'medium', label: '中等' },
   { value: 'hard', label: '困难' },
+]
+const sortOptions: SelectOption[] = [
+  { value: '', label: '无排序' },
+  { value: 'heat', label: '按热度排序' },
 ]
 
 const router = useRouter()
@@ -390,10 +450,12 @@ const searchKeyword = ref('')
 const appliedKeyword = ref('')
 const selectedCategory = ref<string | number>('')
 const selectedDifficulty = ref<string | number>('')
+const selectedSort = ref('')
 const filters = computed<QuestionFilters>(() => ({
   categoryId: selectedCategory.value,
   difficulty: selectedDifficulty.value,
   keyword: appliedKeyword.value,
+  sort: selectedSort.value,
 }))
 const hasFilters = computed(() =>
   Boolean(selectedCategory.value || selectedDifficulty.value || searchKeyword.value.trim()),
@@ -401,7 +463,10 @@ const hasFilters = computed(() =>
 const currentPage = ref(1)
 const requestedPage = ref(1)
 const loading = ref(true)
+const openingQuestion = ref(false)
 const loadError = ref('')
+const heatingIds = ref(new Set<number>())
+const updatingHeatOrder = computed(() => selectedSort.value === 'heat' && heatingIds.value.size > 0)
 const matchingFavorites = computed(() =>
   (catalogResults.value?.questions ?? []).filter((question) => favoriteIds.value.has(question.id)),
 )
@@ -422,6 +487,20 @@ const questionHeading = ref<HTMLElement | null>(null)
 const session = ref<QuestionSession | null>(null)
 const navigationLoading = ref(false)
 const currentVisit = computed(() => session.value?.visits[session.value.index])
+const currentSources = computed(() =>
+  (currentVisit.value?.question.sourceUrls ?? []).flatMap((source) => {
+    const url = parseQuestionSourceUrl(source)
+    if (!url) return []
+    const isNowcoder = url.hostname === 'nowcoder.com' || url.hostname.endsWith('.nowcoder.com')
+    return [
+      {
+        href: url.href,
+        label: isNowcoder ? '牛客原帖' : '面试原帖',
+        address: url.host + url.pathname,
+      },
+    ]
+  }),
+)
 const canGoPrevious = computed(() => (session.value?.index ?? 0) > 0)
 const canGoNext = computed(() => !!session.value && session.value.index + 1 < session.value.total)
 let catalogScrollTop = 0
@@ -454,6 +533,22 @@ function toggleQuestionFavorite(questionId: number) {
   if (catalogResults.value?.favorites)
     currentPage.value = Math.min(currentPage.value, totalPages.value)
   addToast('info', next.has(questionId) ? '已收藏' : '已取消收藏')
+}
+
+async function addQuestionHeat(question: Question) {
+  if (heatingIds.value.has(question.id)) return
+  heatingIds.value.add(question.id)
+  try {
+    const { heat } = await api.post<Pick<Question, 'heat'>>(`/api/questions/${question.id}/heat`)
+    question.heat = heat
+    const catalogQuestion = catalogResults.value?.questions.find((item) => item.id === question.id)
+    if (catalogQuestion) catalogQuestion.heat = heat
+    if (filters.value.sort === 'heat') void fetchQuestions(requestedPage.value)
+  } catch (error) {
+    addToast('error', error instanceof Error ? error.message : '加热度失败，请稍后重试')
+  } finally {
+    heatingIds.value.delete(question.id)
+  }
 }
 
 async function fetchCategories() {
@@ -557,12 +652,38 @@ function focusQuestion() {
   })
 }
 
-function openQuestion(question: Question, listIndex: number) {
+async function openQuestion(question: Question, listIndex: number) {
   const results = catalogResults.value
-  if (loading.value || !results) return
+  if (loading.value || updatingHeatOrder.value || openingQuestion.value || !results) return
+  let index = (currentPage.value - 1) * pageSize + listIndex
+  let order: number[] | undefined
+  if (results.filters.sort === 'heat' && !results.favorites && results.total > pageSize) {
+    const requestId = listRequestId
+    openingQuestion.value = true
+    try {
+      const { ids } = await api.get<{ ids: number[] }>(
+        `/api/questions/sequence?${buildQuery(results.filters)}`,
+        { auth: false },
+      )
+      if (requestId !== listRequestId) return
+      index = ids.indexOf(question.id)
+      if (index === -1) {
+        addToast('error', '这道题已移出当前列表')
+        void fetchQuestions(currentPage.value)
+        return
+      }
+      order = ids
+    } catch (error) {
+      if (requestId === listRequestId) {
+        addToast('error', error instanceof Error ? error.message : '题目打开失败，请稍后重试')
+      }
+      return
+    } finally {
+      openingQuestion.value = false
+    }
+  }
   catalogScrollTop = document.querySelector('.app-main')?.scrollTop ?? 0
   openedQuestionId = question.id
-  const index = (currentPage.value - 1) * pageSize + listIndex
   const pages = results.favorites
     ? Object.fromEntries(
         Array.from({ length: totalPages.value }, (_, page) => [
@@ -573,12 +694,32 @@ function openQuestion(question: Question, listIndex: number) {
     : { [currentPage.value]: questions.value }
   session.value = {
     index,
-    total: filteredTotal.value,
+    total: order?.length ?? filteredTotal.value,
     filters: results.filters,
+    order,
     pages,
     visits: { [index]: createVisit(question) },
   }
   focusQuestion()
+}
+
+async function loadSessionQuestion(activeSession: QuestionSession, index: number) {
+  if (activeSession.order) {
+    const id = activeSession.order[index]
+    return (
+      Object.values(activeSession.pages)
+        .flat()
+        .find((question) => question?.id === id) ??
+      api.get<Question>(`/api/questions/${id}`, { auth: false })
+    )
+  }
+  const page = Math.floor(index / pageSize) + 1
+  if (!activeSession.pages[page]) {
+    const data = await fetchQuestionPage(page, activeSession.filters)
+    activeSession.pages[page] = data.questions
+    activeSession.total = data.total
+  }
+  return activeSession.pages[page]?.[index % pageSize]
 }
 
 async function moveQuestion(step: -1 | 1) {
@@ -587,14 +728,12 @@ async function moveQuestion(step: -1 | 1) {
   const index = activeSession.index + step
   if (index < 0 || index >= activeSession.total) return
 
-  const page = Math.floor(index / pageSize) + 1
-  if (!activeSession.pages[page]) {
+  if (!activeSession.visits[index]) {
     navigationLoading.value = true
     try {
-      const data = await fetchQuestionPage(page, activeSession.filters)
-      if (session.value !== activeSession) return
-      activeSession.pages[page] = data.questions
-      activeSession.total = data.total
+      const question = await loadSessionQuestion(activeSession, index)
+      if (session.value !== activeSession || !question) return
+      activeSession.visits[index] = createVisit(question)
     } catch (error) {
       if (session.value === activeSession) {
         console.error('获取相邻题目失败:', error)
@@ -605,9 +744,6 @@ async function moveQuestion(step: -1 | 1) {
       if (session.value === activeSession) navigationLoading.value = false
     }
   }
-  const question = activeSession.pages[page]?.[index % pageSize]
-  if (!question) return
-  activeSession.visits[index] ??= createVisit(question)
   activeSession.index = index
   focusQuestion()
 }

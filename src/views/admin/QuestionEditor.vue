@@ -225,6 +225,47 @@
             />
           </div>
 
+          <div class="form-group" role="group" :aria-labelledby="sidebarId + '-sources-label'">
+            <p :id="sidebarId + '-sources-label'" class="field-label">原始面试链接</p>
+            <div class="source-fields">
+              <div
+                v-for="(sourceUrl, index) in formData.sourceUrls"
+                :key="index"
+                class="source-row"
+              >
+                <input
+                  :id="sidebarId + '-source-' + index"
+                  v-model="formData.sourceUrls[index]"
+                  class="sidebar-input"
+                  type="url"
+                  :maxlength="MAX_QUESTION_SOURCE_LENGTH"
+                  placeholder="牛客原帖或其他面经链接"
+                  :aria-label="`第 ${index + 1} 条原始面试链接`"
+                  :aria-invalid="
+                    !!errors.sourceUrls && !!sourceUrl.trim() && !parseQuestionSourceUrl(sourceUrl)
+                  "
+                  :aria-describedby="errors.sourceUrls ? sidebarId + '-source-error' : undefined"
+                  @input="delete errors.sourceUrls"
+                />
+                <button
+                  class="btn-secondary source-remove"
+                  type="button"
+                  :aria-label="`删除第 ${index + 1} 条链接`"
+                  @click="removeSourceUrl(index)"
+                >
+                  <X :size="16" aria-hidden="true" />
+                </button>
+              </div>
+              <button class="btn-secondary source-add" type="button" @click="addSourceUrl">
+                <Plus :size="15" aria-hidden="true" />
+                添加链接
+              </button>
+            </div>
+            <span v-if="errors.sourceUrls" :id="sidebarId + '-source-error'" class="error-text">{{
+              errors.sourceUrls
+            }}</span>
+          </div>
+
           <div class="form-group">
             <label class="field-label" :for="sidebarId + '-tags'">标签</label>
             <div class="tag-field">
@@ -303,6 +344,10 @@ import {
 } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, useRoute } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
+import {
+  MAX_QUESTION_SOURCE_LENGTH,
+  parseQuestionSourceUrl,
+} from '@/apps/interview/question-metadata'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useConfirm } from '@/composables/useConfirm'
@@ -371,7 +416,7 @@ const emptyForm = {
   difficulty: 'medium' as Difficulty,
   categoryId: null as number | null,
 }
-const formData = ref({ ...emptyForm })
+const formData = ref({ ...emptyForm, sourceUrls: [''] })
 const hasCode = computed(() => !!formData.value.codeSource.trim())
 
 const availableCodeLanguages: SelectOption[] = [
@@ -412,11 +457,30 @@ const enteredTags = computed(() =>
 )
 const draftTags = computed(() => [...tags.value, ...enteredTags.value])
 const errors = ref<Record<string, string>>({})
+const sourceUrls = computed(() =>
+  formData.value.sourceUrls.map((source) => source.trim()).filter(Boolean),
+)
 const formSnapshot = computed(() =>
-  JSON.stringify([formData.value, questionType.value, draftTags.value]),
+  JSON.stringify([
+    { ...formData.value, sourceUrls: sourceUrls.value },
+    questionType.value,
+    draftTags.value,
+  ]),
 )
 let savedSnapshot = ''
 let createdQuestionId: number | null = null
+
+async function addSourceUrl() {
+  const index = formData.value.sourceUrls.length
+  formData.value.sourceUrls.push('')
+  await nextTick()
+  document.getElementById(`${sidebarId}-source-${index}`)?.focus()
+}
+
+function removeSourceUrl(index: number) {
+  formData.value.sourceUrls.splice(index, 1)
+  delete errors.value.sourceUrls
+}
 
 type EditableQuestion = Question & {
   previousQuestionId?: number | null
@@ -483,7 +547,7 @@ type DraftDefaults = Pick<typeof emptyForm, 'categoryId' | 'difficulty'>
 function resetDraft(defaults?: DraftDefaults) {
   createdQuestionId = null
   loadedQuestionId.value = null
-  formData.value = { ...emptyForm, ...defaults }
+  formData.value = { ...emptyForm, ...defaults, sourceUrls: [''] }
   codeOpen.value = false
   codePreview.value = false
   questionType.value = 'text'
@@ -524,6 +588,7 @@ watch(
         options: (q.options || []).join('\n'),
         difficulty: q.difficulty,
         categoryId: q.categoryId,
+        sourceUrls: q.sourceUrls?.length ? [...q.sourceUrls] : [''],
       }
       codeOpen.value = hasCode.value
       codePreview.value = false
@@ -584,8 +649,14 @@ function validate(): boolean {
   if (questionType.value === 'choice' && !formData.value.options.trim()) {
     errs.options = '请填写选择题选项'
   }
+  const invalidSourceIndex = formData.value.sourceUrls.findIndex(
+    (source) => source.trim() && !parseQuestionSourceUrl(source),
+  )
+  if (invalidSourceIndex !== -1) {
+    errs.sourceUrls = `第 ${invalidSourceIndex + 1} 条链接必须是有效的 HTTP 或 HTTPS 链接`
+  }
   errors.value = errs
-  if (errs.categoryId || errs.options) {
+  if (errs.categoryId || errs.options || errs.sourceUrls) {
     sidebarOpen.value = true
     sidebarView.value = 'config'
     if (!errs.title && !errs.answer) {
@@ -616,6 +687,7 @@ async function saveQuestion(action: SaveAction = 'save') {
     difficulty: formData.value.difficulty,
     categoryId: formData.value.categoryId,
     tags: draftTags.value,
+    sourceUrls: sourceUrls.value,
   }
   if (questionType.value === 'choice') {
     data.options = formData.value.options
@@ -828,6 +900,7 @@ async function saveQuestion(action: SaveAction = 'save') {
 .editor-title-input:focus,
 .editor-code-field textarea:focus,
 .tag-field:focus-within,
+.sidebar-input:focus,
 .form-group textarea:focus {
   border-color: var(--accent);
   outline: 2px solid var(--accent-light);
@@ -835,6 +908,7 @@ async function saveQuestion(action: SaveAction = 'save') {
 }
 
 .editor-title-input[aria-invalid='true'],
+.sidebar-input[aria-invalid='true'],
 .form-group textarea[aria-invalid='true'] {
   border-color: var(--danger);
 }
@@ -935,6 +1009,7 @@ async function saveQuestion(action: SaveAction = 'save') {
   margin: 0 0 7px;
 }
 
+.sidebar-input,
 .form-group textarea,
 .tag-field {
   width: 100%;
@@ -944,6 +1019,32 @@ async function saveQuestion(action: SaveAction = 'save') {
   color: var(--text-primary);
   font: inherit;
   font-size: var(--font-size-control);
+}
+
+.sidebar-input {
+  min-width: 0;
+  min-height: 43px;
+  padding: 9px 12px;
+}
+
+.source-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.source-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.source-remove {
+  width: 36px;
+  padding-inline: 0;
+}
+
+.source-add {
+  justify-self: start;
 }
 
 .form-group textarea {
@@ -973,6 +1074,7 @@ async function saveQuestion(action: SaveAction = 'save') {
   font: inherit;
 }
 
+.sidebar-input::placeholder,
 .form-group textarea::placeholder,
 .tag-field input::placeholder {
   color: var(--text-muted);

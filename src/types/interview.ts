@@ -22,5 +22,7 @@ export interface Question {
   difficulty: Difficulty
   categoryId: number
   tags: string[]
+  heat: number
+  sourceUrls: string[] | null
   createdAt?: string
 }
