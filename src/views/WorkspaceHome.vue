@@ -10,6 +10,7 @@ import {
   watch,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Check, Ellipsis, GripVertical, Moon, Plus, Search, Settings, Sun, Zap } from '@lucide/vue'
 import { APP_MODULES } from '@/config'
 import type { AppModule } from '@/config'
 import type { WorkspaceItem } from '@/stores/workspace'
@@ -355,14 +356,14 @@ onUnmounted(detachDocumentClickListener)
         aria-label="VueChest 数据管理入口"
         @click="handleLogoClick"
       >
-        <span class="brand-mark">⚡</span>
+        <span class="brand-mark"><Zap :size="24" aria-hidden="true" /></span>
         <span class="brand-copy">
           <strong>应用中心</strong>
         </span>
       </button>
 
       <div class="command-trigger">
-        <span class="command-search-icon">🔍</span>
+        <Search class="command-search-icon" :size="17" aria-hidden="true" />
         <input v-model="query" type="search" placeholder="搜索应用..." aria-label="搜索应用" />
         <button type="button" title="打开全局搜索" @click="openCommandPalette()">
           {{ commandShortcut }}
@@ -376,7 +377,7 @@ onUnmounted(detachDocumentClickListener)
           aria-label="全局设置"
           @click="showGlobalSettings = true"
         >
-          ⚙
+          <Settings :size="18" aria-hidden="true" />
         </button>
         <button
           class="icon-action"
@@ -384,7 +385,7 @@ onUnmounted(detachDocumentClickListener)
           :aria-label="isDark ? '切换亮色模式' : '切换暗色模式'"
           @click="toggleTheme"
         >
-          {{ isDark ? '☀' : '◐' }}
+          <component :is="isDark ? Sun : Moon" :size="18" aria-hidden="true" />
         </button>
         <button
           class="text-action market-action"
@@ -431,10 +432,11 @@ onUnmounted(detachDocumentClickListener)
           <button
             class="add-workspace"
             title="新建工作区"
+            aria-label="新建工作区"
             :disabled="workspaceStore.config.workspaces.length >= 8"
             @click="openCreateWorkspace"
           >
-            +
+            <Plus :size="18" aria-hidden="true" />
           </button>
         </div>
         <div class="workspace-tools">
@@ -473,7 +475,7 @@ onUnmounted(detachDocumentClickListener)
                     @keydown.alt.up.prevent="moveCardByKeyboard($event, element.appKey, -1)"
                     @keydown.alt.down.prevent="moveCardByKeyboard($event, element.appKey, 1)"
                   >
-                    ⠿
+                    <GripVertical :size="16" aria-hidden="true" />
                   </button>
                   <button
                     class="card-menu"
@@ -481,7 +483,7 @@ onUnmounted(detachDocumentClickListener)
                     aria-label="更多操作"
                     @click="openContextMenu($event, element.appKey)"
                   >
-                    •••
+                    <Ellipsis :size="16" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -499,7 +501,9 @@ onUnmounted(detachDocumentClickListener)
         </draggable>
 
         <div v-else class="empty-workspace">
-          <span class="empty-symbol">＋</span>
+          <span class="empty-symbol">
+            <component :is="normalizedQuery ? Search : Plus" :size="24" aria-hidden="true" />
+          </span>
           <h3>{{ normalizedQuery ? '没有匹配的应用' : '这个工作区还是空的' }}</h3>
           <p>
             {{
@@ -673,7 +677,13 @@ onUnmounted(detachDocumentClickListener)
             <strong>{{ app.name }}</strong>
             <small>{{ app.description }}</small>
           </span>
-          <span class="checkmark">{{ workspaceStore.hasApp(app.appKey) ? '✓' : '+' }}</span>
+          <span class="checkmark">
+            <component
+              :is="workspaceStore.hasApp(app.appKey) ? Check : Plus"
+              :size="15"
+              aria-hidden="true"
+            />
+          </span>
         </button>
       </div>
     </Modal>
@@ -1043,9 +1053,10 @@ kbd {
 }
 
 .add-workspace {
+  display: grid;
   width: 34px;
   height: 34px;
-  font-size: var(--font-size-heading);
+  place-items: center;
 }
 
 .add-workspace:hover,
@@ -2185,9 +2196,8 @@ kbd {
 }
 
 .command-search-icon {
-  color: inherit;
-  font-size: var(--font-size-body-lg);
-  opacity: 0.5;
+  flex-shrink: 0;
+  color: var(--text-secondary);
 }
 
 .command-trigger input {

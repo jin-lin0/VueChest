@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { Bell } from '@lucide/vue'
 import { formatUnreadBadge } from '@/lib/notification-format'
 import { useNotificationStore } from '@/stores/notifications'
 
@@ -28,7 +29,7 @@ const badgeText = computed(() => formatUnreadBadge(store.unreadCount))
     aria-haspopup="dialog"
     @click="$emit('toggle')"
   >
-    <span class="bell-icon" aria-hidden="true">🔔</span>
+    <Bell :size="18" aria-hidden="true" />
     <span v-if="badgeText" class="unread-badge">{{ badgeText }}</span>
   </button>
 </template>
@@ -43,6 +44,7 @@ const badgeText = computed(() => formatUnreadBadge(store.unreadCount))
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.8);
   background: var(--bg-glass);
+  color: var(--accent-text);
   border-radius: 10px;
   cursor: pointer;
   transition: all var(--transition);
@@ -53,11 +55,6 @@ const badgeText = computed(() => formatUnreadBadge(store.unreadCount))
 .bell-btn.is-open {
   border-color: rgba(102, 126, 234, 0.3);
   box-shadow: 0 4px 16px rgba(102, 126, 234, 0.12);
-}
-
-.bell-icon {
-  font-size: var(--font-size-title);
-  line-height: 1;
 }
 
 .unread-badge {

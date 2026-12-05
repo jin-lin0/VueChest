@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import type { LucideIcon } from '@lucide/vue'
+
 withDefaults(
   defineProps<{
-    /** 图标 emoji，留空则不显示 */
-    icon?: string
+    /** 图标组件或文本，留空则不显示 */
+    icon?: LucideIcon | string
     /** 主标题文案 */
     title?: string
     /** 次要描述文案 */
@@ -18,7 +20,10 @@ withDefaults(
 
 <template>
   <div class="empty-state">
-    <span v-if="icon" class="empty-icon">{{ icon }}</span>
+    <span v-if="icon" class="empty-icon" aria-hidden="true">
+      <component v-if="typeof icon !== 'string'" :is="icon" :size="32" />
+      <template v-else>{{ icon }}</template>
+    </span>
     <p v-if="title" class="empty-title">{{ title }}</p>
     <p v-if="description" class="empty-desc">{{ description }}</p>
     <slot />
@@ -37,6 +42,8 @@ withDefaults(
   text-align: center;
 }
 .empty-icon {
+  display: grid;
+  place-items: center;
   font-size: var(--font-size-8xl);
   line-height: 1;
 }

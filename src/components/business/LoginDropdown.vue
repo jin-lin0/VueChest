@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Cloud, CodeXml, LogIn, LogOut, PencilLine, Settings, Upload, UserRound } from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
 import { api } from '@/lib/request'
 import Toast from '@/components/common/Toast.vue'
@@ -112,10 +113,14 @@ async function saveName() {
   <div class="login-dropdown" @click.stop>
     <Popover :open="showDropdown" align="end" @update:open="showDropdown = $event">
       <template #trigger="{ toggle }">
-        <button class="user-btn" @click="toggle">
+        <button
+          class="user-btn"
+          :aria-label="authStore.user?.username || '账号菜单'"
+          @click="toggle"
+        >
           <span class="user-icon">
             <img v-if="authStore.user?.avatar" :src="authStore.user.avatar" alt="用户头像" />
-            <span v-else>👤</span>
+            <UserRound v-else :size="18" aria-hidden="true" />
           </span>
           <span v-if="authStore.isAuthenticated" class="user-name">
             {{ authStore.user?.username }}
@@ -142,20 +147,13 @@ async function saveName() {
                 <div class="profile-meta">
                   <span class="profile-name-line">
                     <strong>{{ authStore.user?.username }}</strong>
-                    <button class="name-edit-icon" title="修改昵称" @click="startEditName">
-                      <svg
-                        viewBox="0 0 24 24"
-                        width="13"
-                        height="13"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      >
-                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                        <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4z" />
-                      </svg>
+                    <button
+                      class="name-edit-icon"
+                      title="修改昵称"
+                      aria-label="修改昵称"
+                      @click="startEditName"
+                    >
+                      <PencilLine :size="14" aria-hidden="true" />
                     </button>
                   </span>
                   <span class="dropdown-role">{{ getRoleLabel(authStore.user?.role) }}</span>
@@ -184,17 +182,27 @@ async function saveName() {
             </div>
           </div>
           <div class="dropdown-divider"></div>
-          <button class="dropdown-item upload-link" @click="goToUpload">📤 上传应用</button>
-          <button class="dropdown-item" @click="goTo('/developer')">🧑‍💻 开发者中心</button>
-          <button class="dropdown-item" @click="goTo('/settings/account')">🔐 设备与云端</button>
+          <button class="dropdown-item upload-link" @click="goToUpload">
+            <Upload :size="17" aria-hidden="true" /> 上传应用
+          </button>
+          <button class="dropdown-item" @click="goTo('/developer')">
+            <CodeXml :size="17" aria-hidden="true" /> 开发者中心
+          </button>
+          <button class="dropdown-item" @click="goTo('/settings/account')">
+            <Cloud :size="17" aria-hidden="true" /> 设备与云端
+          </button>
           <button v-if="authStore.isAdmin" class="dropdown-item" @click="goTo('/admin')">
-            ⚙️ 管理后台
+            <Settings :size="17" aria-hidden="true" /> 管理后台
           </button>
           <div class="dropdown-divider"></div>
-          <button class="dropdown-item logout" @click="handleLogout">退出登录</button>
+          <button class="dropdown-item logout" @click="handleLogout">
+            <LogOut :size="17" aria-hidden="true" /> 退出登录
+          </button>
         </template>
         <template v-else>
-          <button class="dropdown-item" @click="goToLogin">登录</button>
+          <button class="dropdown-item" @click="goToLogin">
+            <LogIn :size="17" aria-hidden="true" /> 登录
+          </button>
         </template>
       </div>
     </Popover>

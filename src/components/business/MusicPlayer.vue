@@ -1,6 +1,24 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  Captions,
+  Heart,
+  History,
+  ListMusic,
+  LoaderCircle,
+  Music2,
+  Pause,
+  Piano,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Timer,
+  X,
+} from '@lucide/vue'
 import { useMusicStore } from '@/stores/music'
 import { setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
@@ -340,7 +358,9 @@ onUnmounted(() => {
           最近播放
         </button>
       </div>
-      <button class="drawer-close" @click="music.showPlaylist = false">&times;</button>
+      <button class="drawer-close" aria-label="关闭播放列表" @click="music.showPlaylist = false">
+        <X :size="19" aria-hidden="true" />
+      </button>
     </template>
 
     <!-- 播放列表 -->
@@ -349,7 +369,7 @@ onUnmounted(() => {
         <button @click="music.shufflePlaylist">随机排序</button>
         <button @click="music.clearPlaylist">清空队列</button>
       </div>
-      <EmptyState v-if="music.playlist.length === 0" icon="🎵" title="播放列表为空" />
+      <EmptyState v-if="music.playlist.length === 0" :icon="ListMusic" title="播放列表为空" />
       <div
         v-for="(song, index) in music.playlist"
         :key="song.id + '-' + index"
@@ -362,8 +382,12 @@ onUnmounted(() => {
           <div class="song-name">{{ song.name }}</div>
           <div class="song-artist">{{ song.artists }}</div>
         </div>
-        <button class="remove-btn" @click.stop="music.removeSongFromPlaylist(index)">
-          &times;
+        <button
+          class="remove-btn"
+          aria-label="从播放列表移除"
+          @click.stop="music.removeSongFromPlaylist(index)"
+        >
+          <X :size="16" aria-hidden="true" />
         </button>
       </div>
     </template>
@@ -371,7 +395,11 @@ onUnmounted(() => {
     <!-- 相似推荐 -->
     <template v-else-if="drawerTab === 'simi'">
       <div v-if="music.isLoadingSimi" class="drawer-loading">加载中...</div>
-      <EmptyState v-else-if="music.simiSongs.length === 0" icon="🎶" title="暂无相似歌曲推荐" />
+      <EmptyState
+        v-else-if="music.simiSongs.length === 0"
+        :icon="Music2"
+        title="暂无相似歌曲推荐"
+      />
       <div
         v-for="song in music.simiSongs"
         :key="song.id"
@@ -393,9 +421,15 @@ onUnmounted(() => {
         <button
           class="remove-btn"
           :class="{ favorited: music.isFavoriteSong(song.id) }"
+          aria-label="收藏歌曲"
+          :aria-pressed="music.isFavoriteSong(song.id)"
           @click.stop="music.toggleFavoriteSong(song)"
         >
-          {{ music.isFavoriteSong(song.id) ? '❤️' : '🤍' }}
+          <Heart
+            :size="16"
+            :fill="music.isFavoriteSong(song.id) ? 'currentColor' : 'none'"
+            aria-hidden="true"
+          />
         </button>
       </div>
     </template>
@@ -404,7 +438,7 @@ onUnmounted(() => {
         <span>最近 {{ music.playHistory.length }} 首</span>
         <button @click="music.clearPlayHistory">清空记录</button>
       </div>
-      <EmptyState v-if="music.playHistory.length === 0" icon="◷" title="暂无播放记录" />
+      <EmptyState v-if="music.playHistory.length === 0" :icon="History" title="暂无播放记录" />
       <div
         v-for="song in music.playHistory"
         :key="song.id"
@@ -422,8 +456,12 @@ onUnmounted(() => {
           <div class="song-name">{{ song.name }}</div>
           <div class="song-artist">{{ song.artists }}</div>
         </div>
-        <button class="remove-btn" @click.stop="music.removePlayHistoryItem(song.id)">
-          &times;
+        <button
+          class="remove-btn"
+          aria-label="移除播放记录"
+          @click.stop="music.removePlayHistoryItem(song.id)"
+        >
+          <X :size="16" aria-hidden="true" />
         </button>
       </div>
     </template>
@@ -446,7 +484,9 @@ onUnmounted(() => {
             class="player-cover"
             alt=""
           />
-          <div v-else class="player-cover-placeholder">🎵</div>
+          <div v-else class="player-cover-placeholder">
+            <Music2 :size="22" aria-hidden="true" />
+          </div>
           <div class="player-song-text">
             <div class="player-song-name">{{ music.activeSong.name }}</div>
             <div class="player-song-artist">{{ music.activeSong.artists }}</div>
@@ -455,111 +495,49 @@ onUnmounted(() => {
 
         <!-- Center controls -->
         <div class="center-controls">
-          <button class="mode-btn" :title="playModeLabel" @click="music.cyclePlayMode()">
-            <!-- List loop -->
-            <svg
-              v-if="playModeKey === 'list'"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="17 1 21 5 17 9" />
-              <path d="M3 11V9a4 4 0 0 1 4-4h14" />
-              <polyline points="7 23 3 19 7 15" />
-              <path d="M21 13v2a4 4 0 0 1-4 4H3" />
-            </svg>
-            <!-- Single loop -->
-            <svg
-              v-else-if="playModeKey === 'single'"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="17 1 21 5 17 9" />
-              <path d="M3 11V9a4 4 0 0 1 4-4h14" />
-              <polyline points="7 23 3 19 7 15" />
-              <path d="M21 13v2a4 4 0 0 1-4 4H3" />
-              <text
-                class="single-mode-count"
-                x="12"
-                y="12"
-                text-anchor="middle"
-                dominant-baseline="central"
-                fill="currentColor"
-                stroke="none"
-                font-weight="700"
-              >
-                1
-              </text>
-            </svg>
-            <!-- Random -->
-            <svg
-              v-else
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="16 3 21 3 21 8" />
-              <line x1="4" y1="20" x2="21" y2="3" />
-              <polyline points="21 16 21 21 16 21" />
-              <line x1="15" y1="15" x2="21" y2="21" />
-              <line x1="4" y1="4" x2="9" y2="9" />
-            </svg>
+          <button
+            class="mode-btn"
+            :title="playModeLabel"
+            :aria-label="playModeLabel"
+            @click="music.cyclePlayMode()"
+          >
+            <Repeat v-if="playModeKey === 'list'" :size="18" aria-hidden="true" />
+            <Repeat1 v-else-if="playModeKey === 'single'" :size="18" aria-hidden="true" />
+            <Shuffle v-else :size="18" aria-hidden="true" />
           </button>
-          <button class="ctrl-btn" @click="music.playPrev()">⏮</button>
-          <button class="play-btn" @click="togglePlayPause" :disabled="music.isLoadingUrl">
-            <!-- Loading spinner -->
-            <svg
+          <button class="ctrl-btn" aria-label="上一首" @click="music.playPrev()">
+            <SkipBack :size="18" aria-hidden="true" />
+          </button>
+          <button
+            class="play-btn"
+            :disabled="music.isLoadingUrl"
+            :aria-label="music.isLoadingUrl ? '正在加载' : music.isPlaying ? '暂停' : '播放'"
+            @click="togglePlayPause"
+          >
+            <LoaderCircle
               v-if="music.isLoadingUrl"
               class="spin-icon"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-            >
-              <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-            </svg>
-            <!-- Pause icon -->
-            <svg
-              v-else-if="music.isPlaying"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-            >
-              <rect x="5" y="3" width="5" height="18" rx="1" />
-              <rect x="14" y="3" width="5" height="18" rx="1" />
-            </svg>
-            <!-- Play icon (triangle, centroid-centered) -->
-            <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="8,4 8,20 20,12" />
-            </svg>
+              :size="20"
+              aria-hidden="true"
+            />
+            <Pause v-else-if="music.isPlaying" :size="20" fill="currentColor" aria-hidden="true" />
+            <Play v-else :size="20" fill="currentColor" aria-hidden="true" />
           </button>
-          <button class="ctrl-btn" @click="music.playNext()">⏭</button>
+          <button class="ctrl-btn" aria-label="下一首" @click="music.playNext()">
+            <SkipForward :size="18" aria-hidden="true" />
+          </button>
           <button
             class="fav-btn"
             :class="{ favorited: music.isFavorite }"
+            aria-label="收藏当前歌曲"
+            :aria-pressed="music.isFavorite"
             @click="music.toggleFavorite()"
           >
-            {{ music.isFavorite ? '❤️' : '🤍' }}
+            <Heart
+              :size="18"
+              :fill="music.isFavorite ? 'currentColor' : 'none'"
+              aria-hidden="true"
+            />
           </button>
         </div>
 
@@ -568,13 +546,23 @@ onUnmounted(() => {
           <span class="time-display">
             {{ formatTime(music.currentTime) }} / {{ formatTime(music.duration) }}
           </span>
-          <button class="lyrics-btn" title="发送到音游制谱" @click="sendToRhythm">🎹</button>
+          <button
+            class="lyrics-btn"
+            title="发送到音游制谱"
+            aria-label="发送到音游制谱"
+            @click="sendToRhythm"
+          >
+            <Piano :size="17" aria-hidden="true" />
+          </button>
           <button
             class="lyrics-btn"
             :class="{ active: showLyrics }"
+            title="歌词"
+            aria-label="显示歌词"
+            :aria-pressed="showLyrics"
             @click="showLyrics = !showLyrics"
           >
-            词
+            <Captions :size="17" aria-hidden="true" />
           </button>
           <div ref="sleepControlRef" class="sleep-control">
             <button
@@ -582,8 +570,11 @@ onUnmounted(() => {
               :class="{ active: sleepEndsAt }"
               @click="showSleepMenu = !showSleepMenu"
               :title="sleepEndsAt ? `睡眠定时至 ${sleepEndLabel}` : '睡眠定时'"
+              :aria-label="sleepEndsAt ? `睡眠定时至 ${sleepEndLabel}` : '睡眠定时'"
+              :aria-expanded="showSleepMenu"
             >
-              {{ sleepLabel }}
+              <Timer :size="16" aria-hidden="true" />
+              <span v-if="sleepEndsAt">{{ sleepLabel }}</span>
             </button>
             <div v-if="showSleepMenu" class="sleep-menu" @click.stop>
               <header>
@@ -594,10 +585,7 @@ onUnmounted(() => {
                   aria-label="关闭睡眠定时"
                   @click="showSleepMenu = false"
                 >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                  </svg>
+                  <X :size="15" aria-hidden="true" />
                 </button>
               </header>
               <div v-if="sleepEndsAt" class="sleep-running-status">
@@ -635,43 +623,23 @@ onUnmounted(() => {
             class="list-btn"
             @click="music.showPlaylist = !music.showPlaylist"
             :title="`播放列表(${music.playlist.length})`"
+            aria-label="播放列表"
+            :aria-expanded="music.showPlaylist"
           >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <line x1="8" y1="6" x2="21" y2="6" />
-              <line x1="8" y1="12" x2="21" y2="12" />
-              <line x1="8" y1="18" x2="21" y2="18" />
-              <line x1="3" y1="6" x2="3.01" y2="6" />
-              <line x1="3" y1="12" x2="3.01" y2="12" />
-              <line x1="3" y1="18" x2="3.01" y2="18" />
-            </svg>
+            <ListMusic :size="18" aria-hidden="true" />
           </button>
           <div class="volume-control" @click="changeVolume">
             <div class="volume-bar-bg">
               <div class="volume-bar" :style="{ width: music.volume * 100 + '%' }"></div>
             </div>
           </div>
-          <button class="close-btn" @click="music.closePlayer()" title="关闭播放器">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+          <button
+            class="close-btn"
+            @click="music.closePlayer()"
+            title="关闭播放器"
+            aria-label="关闭播放器"
+          >
+            <X :size="16" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -705,7 +673,9 @@ onUnmounted(() => {
           <div class="lyrics-header">
             <h2>{{ music.activeSong.name }}</h2>
             <p>{{ music.activeSong.artists }}</p>
-            <button class="close-lyrics" @click="showLyrics = false">&times;</button>
+            <button class="close-lyrics" aria-label="关闭歌词" @click="showLyrics = false">
+              <X :size="20" aria-hidden="true" />
+            </button>
           </div>
           <div ref="lyricContainerRef" class="lyrics-body vc-scrollbar vc-scrollbar--thin">
             <div v-if="music.lyrics.length === 0" class="no-lyrics">暂无歌词</div>
@@ -844,6 +814,8 @@ onUnmounted(() => {
 .mode-btn,
 .ctrl-btn,
 .fav-btn {
+  display: grid;
+  place-items: center;
   background: none;
   border: none;
   cursor: pointer;
@@ -862,10 +834,6 @@ onUnmounted(() => {
 .fav-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: var(--text);
-}
-
-.single-mode-count {
-  font-size: var(--font-size-caption);
 }
 
 .ctrl-btn:active {
@@ -947,6 +915,10 @@ onUnmounted(() => {
   position: relative;
 }
 .sleep-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   min-width: 38px;
   height: 30px;
   padding: 0 7px;
@@ -1007,14 +979,6 @@ onUnmounted(() => {
 .sleep-menu > header button:focus-visible {
   outline: 2px solid rgba(108, 92, 231, 0.5);
   outline-offset: 2px;
-}
-.sleep-menu-close svg {
-  width: 15px;
-  height: 15px;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .sleep-running-status {
   display: grid;
@@ -1479,10 +1443,11 @@ onUnmounted(() => {
 }
 
 .remove-btn {
+  display: grid;
+  place-items: center;
   background: none;
   border: none;
   color: var(--text-dim);
-  font-size: var(--font-size-title-lg);
   cursor: pointer;
   padding: 4px;
   flex-shrink: 0;

@@ -1,6 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import {
+  BookOpenText,
+  Cloud,
+  GripVertical,
+  House,
+  LayoutGrid,
+  PanelsTopLeft,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Store,
+  Trash2,
+  type LucideIcon,
+} from '@lucide/vue'
 import { APP_MODULES } from '@/config'
 import { useAuthStore } from '@/stores/auth'
 import { useMarketStore } from '@/stores/market'
@@ -44,7 +60,7 @@ interface CommandItem {
   type: 'app' | 'navigation' | 'action'
   label: string
   description: string
-  icon?: string
+  icon?: string | LucideIcon
   route?: string
   action?: () => AppCommandOutcome | void | Promise<AppCommandOutcome | void>
   appKey?: string
@@ -109,6 +125,7 @@ const workspaceCommands = computed<CommandItem[]>(() =>
     type: 'navigation' as const,
     label: `切换到 ${workspace.name}`,
     description: '切换当前工作区并返回首页',
+    icon: PanelsTopLeft,
     action: () => {
       workspaceStore.setActiveWorkspace(workspace.id)
       router.push('/')
@@ -124,7 +141,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '返回工作台',
       description: '打开当前工作区',
-      icon: '⌂',
+      icon: House,
       route: '/',
       keywords: '首页 工作台 home workspace',
     },
@@ -133,7 +150,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '应用市场',
       description: '发现和安装新应用',
-      icon: '◇',
+      icon: Store,
       route: '/market',
       keywords: '市场 安装 market apps',
     },
@@ -142,7 +159,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '已安装应用管理',
       description: '管理应用数据、权限、版本和卸载',
-      icon: '▦',
+      icon: LayoutGrid,
       route: '/market/installed',
       keywords: '已安装 应用 数据 权限 卸载',
     },
@@ -151,7 +168,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '应用更新',
       description: '检查、批量更新和自动更新',
-      icon: '↻',
+      icon: RefreshCw,
       route: '/market/updates',
       keywords: '应用 更新 版本 update',
     },
@@ -160,7 +177,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '工作区模板',
       description: '导入、导出和分享工作区',
-      icon: '▧',
+      icon: PanelsTopLeft,
       route: '/workspace/templates',
       keywords: '工作区 模板 分享 导入 导出',
     },
@@ -169,7 +186,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '打开全局设置',
       description: '调整首页显示和设备偏好',
-      icon: '⚙',
+      icon: Settings,
       route: '/?panel=settings',
       keywords: '全局 设置 preferences',
     },
@@ -178,7 +195,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '创建工作区',
       description: '新建一个空白工作区',
-      icon: '+',
+      icon: Plus,
       route: '/?panel=create-workspace',
       keywords: '新建 创建 工作区',
     },
@@ -187,7 +204,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '整理当前工作区',
       description: '添加或移除当前工作区应用',
-      icon: '⠿',
+      icon: GripVertical,
       route: '/?panel=organize',
       keywords: '整理 应用 工作区',
     },
@@ -196,7 +213,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '帮助文档',
       description: '查看使用说明与开发文档',
-      icon: '▤',
+      icon: BookOpenText,
       route: '/docs',
       keywords: '帮助 文档 docs guide',
     },
@@ -207,7 +224,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '管理后台',
       description: '管理应用、题库与用户',
-      icon: '⚙',
+      icon: ShieldCheck,
       route: '/admin',
       keywords: '管理 后台 admin',
     })
@@ -218,7 +235,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       type: 'navigation',
       label: '设备与云端',
       description: '管理登录设备和云端工作区',
-      icon: '🔐',
+      icon: Cloud,
       route: '/settings/account',
       keywords: '设备 会话 登录 云端 同步 account sessions',
     })
@@ -232,7 +249,7 @@ const dataCommands = computed<CommandItem[]>(() =>
     type: 'navigation' as const,
     label: `清除 ${app.name} 数据`,
     description: '打开应用管理并确认清除本地数据',
-    icon: app.icon,
+    icon: Trash2,
     route: `/market/installed?action=clear&app=${app.id}`,
     keywords: `${app.name} 清除 数据 storage`,
   })),
@@ -240,7 +257,7 @@ const dataCommands = computed<CommandItem[]>(() =>
 
 // 帮助文档检索：文档注册表内联了全部 Markdown，体积较大，
 // 因此只在用户真正输入关键词时才懒加载，避免进入首屏依赖。
-const docsCommands = ref<CommandItem[]>([])
+const docsCommands = shallowRef<CommandItem[]>([])
 let docsLoaded = false
 let docsLoading: Promise<void> | null = null
 
@@ -260,7 +277,7 @@ function ensureDocCommands(): Promise<void> {
           type: 'navigation' as const,
           label: doc.title,
           description: '帮助文档',
-          icon: '▤',
+          icon: BookOpenText,
           route: `/docs?doc=${encodeURIComponent(doc.id)}`,
           keywords: `文档 帮助 docs guide ${doc.title} ${doc.id}`,
           kindLabel: '文档',
@@ -435,7 +452,7 @@ onUnmounted(() => {
       <div v-if="isOpen" class="palette-backdrop" @mousedown.self="close">
         <section class="palette-panel" role="dialog" aria-modal="true" aria-label="全局命令面板">
           <div class="palette-search">
-            <span class="palette-mark">⌘</span>
+            <span class="palette-mark"><Search :size="19" aria-hidden="true" /></span>
             <input
               ref="inputRef"
               v-model="query"
@@ -458,7 +475,10 @@ onUnmounted(() => {
               @mouseenter="selectedIndex = index"
               @click="execute(item)"
             >
-              <span v-if="item.icon" class="item-icon">{{ item.icon }}</span>
+              <span v-if="item.icon" class="item-icon" aria-hidden="true">
+                <component v-if="typeof item.icon !== 'string'" :is="item.icon" :size="18" />
+                <template v-else>{{ item.icon }}</template>
+              </span>
               <span class="item-copy">
                 <strong>{{ item.label }}</strong>
                 <small>{{ item.description }}</small>
@@ -472,7 +492,7 @@ onUnmounted(() => {
             </button>
 
             <div v-if="results.length === 0" class="palette-empty">
-              <span>○</span>
+              <Search :size="22" aria-hidden="true" />
               <p>没有找到“{{ query }}”</p>
             </div>
           </div>
@@ -640,8 +660,8 @@ kbd {
   color: var(--text-secondary);
 }
 
-.palette-empty span {
-  font-size: var(--font-size-8xl);
+.palette-empty svg {
+  color: var(--accent-text);
 }
 
 .palette-footer {

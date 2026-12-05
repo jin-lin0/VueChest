@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { Bell } from '@lucide/vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { useNotificationStore } from '@/stores/notifications'
@@ -105,7 +106,7 @@ function openItem(item: AppNotification) {
 
       <EmptyState
         v-else-if="!store.items.length"
-        icon="🔔"
+        :icon="Bell"
         title="暂无通知"
         description="审核结果与评论回复会出现在这里"
       />
