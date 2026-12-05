@@ -270,6 +270,11 @@ const deleteCurrentWorkspace = async () => {
   showWorkspaceEditor.value = false
 }
 
+const openSettingsPage = (path: string) => {
+  showGlobalSettings.value = false
+  router.push(path)
+}
+
 const openSyncSettings = () => {
   if (authStore.isAuthenticated) {
     router.push('/settings/account')
@@ -647,9 +652,9 @@ onUnmounted(detachDocumentClickListener)
         </label>
 
         <div class="settings-links">
-          <button @click="router.push('/workspace/templates')">工作区模板</button>
-          <button @click="router.push('/market/installed')">已安装应用</button>
-          <button v-if="authStore.isAuthenticated" @click="router.push('/settings/account')">
+          <button @click="openSettingsPage('/workspace/templates')">工作区模板</button>
+          <button @click="openSettingsPage('/market/installed')">已安装应用</button>
+          <button v-if="authStore.isAuthenticated" @click="openSettingsPage('/settings/account')">
             设备与云端
           </button>
         </div>
