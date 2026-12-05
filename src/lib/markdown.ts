@@ -3,8 +3,7 @@ import { marked, type Tokens } from 'marked'
 // 所有 markdown 渲染都经 renderMarkdown，在此一处净化即可覆盖全站（AI 回复 / R2 知识库 / 题库 / docs）。
 import DOMPurify from 'dompurify'
 // 仅引入核心 + 按需注册语言，避免全量 1MB+ 的 highlight.js 打包
-import hljs from 'highlight.js/lib/core'
-import 'highlight.js/styles/github-dark.css'
+import hljsCore from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'
 import json from 'highlight.js/lib/languages/json'
@@ -16,6 +15,11 @@ import python from 'highlight.js/lib/languages/python'
 import sql from 'highlight.js/lib/languages/sql'
 import yaml from 'highlight.js/lib/languages/yaml'
 import plaintext from 'highlight.js/lib/languages/plaintext'
+import '@/styles/markdown-highlight.css'
+
+// 编辑器会加载全局的 hljs 配色，使用独立实例和类名前缀避免覆盖展示区的颜色。
+const hljs = hljsCore.newInstance()
+hljs.configure({ classPrefix: 'markdown-token-' })
 
 hljs.registerLanguage('javascript', javascript)
 hljs.registerLanguage('js', javascript)
@@ -37,6 +41,11 @@ hljs.registerLanguage('sql', sql)
 hljs.registerLanguage('yaml', yaml)
 hljs.registerLanguage('yml', yaml)
 hljs.registerLanguage('plaintext', plaintext)
+
+export function highlightCode(source: string, language: string) {
+  const supportedLanguage = hljs.getLanguage(language) ? language : 'plaintext'
+  return hljs.highlight(source, { language: supportedLanguage }).value
+}
 
 // 全站统一的 markdown 渲染配置（断行 + GitHub 风格表格/删除线等）
 marked.setOptions({ breaks: true, gfm: true })
@@ -65,10 +74,10 @@ export function renderMarkdown(
   const tocLevels = opts.tocLevels
   let index = 0
   const renderer = new marked.Renderer()
-  // 代码块默认在 parse 阶段同步高亮（输出带 hljs 类），调用方无需再后处理
+  // 代码块在 parse 阶段同步高亮，调用方无需再后处理。
   renderer.code = ({ text, lang }: Tokens.Code) => {
     const language = lang && hljs.getLanguage(lang) ? lang : 'plaintext'
-    return `<pre><code class="hljs language-${language}">${hljs.highlight(text, { language }).value}</code></pre>`
+    return `<pre><code class="markdown-code language-${language}">${highlightCode(text, language)}</code></pre>`
   }
   if (tocLevels && tocLevels.length) {
     renderer.heading = (token: Tokens.Heading) => {

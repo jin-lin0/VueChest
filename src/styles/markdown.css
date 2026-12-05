@@ -1,4 +1,4 @@
-/* Markdown 通用样式；正文随主题变量变化，代码块使用 github-dark 高亮。 */
+/* Markdown 通用样式：正文随主题变化，代码块使用独立的深底配色。 */
 
 .markdown-body {
   white-space: normal;
@@ -58,7 +58,7 @@
 }
 
 /* 行内代码：保留红色调以区分，背景用 token */
-.markdown-body code:not(.hljs) {
+.markdown-body code:not(.markdown-code) {
   background: var(--bg-subtle);
   padding: 2px 6px;
   border-radius: var(--radius-xs);
@@ -67,7 +67,7 @@
   color: #e11d48;
 }
 
-/* github-dark 高亮文字为浅色，代码块固定使用深色背景。 */
+/* 在两个页面主题下都保持深底浅字。 */
 .markdown-body pre {
   background: #0d1117;
   border: 1px solid #30363d;
@@ -77,9 +77,9 @@
   overflow-x: auto;
 }
 
-.markdown-body pre code.hljs {
-  background: transparent;
-  padding: 0;
+.markdown-body pre code.markdown-code {
+  display: block;
+  color: #c9d1d9;
   font-size: 0.85em;
   line-height: 1.6;
 }

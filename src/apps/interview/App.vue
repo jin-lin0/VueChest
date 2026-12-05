@@ -240,6 +240,11 @@
           </button>
         </div>
         <h1 ref="questionHeading" tabindex="-1">{{ currentVisit.question.title }}</h1>
+        <QuestionCodeBlock
+          v-if="currentVisit.question.codeSnippet"
+          class="question-code"
+          :snippet="currentVisit.question.codeSnippet"
+        />
 
         <div v-if="currentVisit.question.options?.length" class="options-section">
           <button
@@ -303,7 +308,7 @@
 
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight, Settings, Star } from '@lucide/vue'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
@@ -320,6 +325,10 @@ import type { Category, Question } from '@/types/interview'
 import { debounce } from '@/utils/common'
 import { QUESTION_PAGE_SIZE } from './config'
 import { buildQuery, readInterviewFavoriteIds } from './utils'
+
+const QuestionCodeBlock = defineAsyncComponent(
+  () => import('@/components/common/QuestionCodeBlock.vue'),
+)
 
 type QuestionFilters = {
   categoryId: string | number

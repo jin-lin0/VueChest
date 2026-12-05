@@ -519,6 +519,9 @@ button:disabled {
 .detail-card > h1:focus {
   outline: none;
 }
+.question-code {
+  margin-top: 20px;
+}
 .options-section {
   display: flex;
   flex-direction: column;

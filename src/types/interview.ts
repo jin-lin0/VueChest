@@ -7,9 +7,15 @@ export interface Category {
 
 export type Difficulty = 'easy' | 'medium' | 'hard'
 
+export interface QuestionCodeSnippet {
+  source: string
+  language: string
+}
+
 export interface Question {
   id: number
   title: string
+  codeSnippet: QuestionCodeSnippet | null
   options: string[] | null
   answer: string
   analysis: string | null

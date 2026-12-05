@@ -1,0 +1,77 @@
+/* 与 Markdown 代码块的深色背景配对，类名独立于编辑器的高亮主题。 */
+.markdown-code
+  :is(
+    .markdown-token-attr,
+    .markdown-token-attribute,
+    .markdown-token-literal,
+    .markdown-token-meta,
+    .markdown-token-number,
+    .markdown-token-operator,
+    .markdown-token-variable,
+    .markdown-token-selector-attr,
+    .markdown-token-selector-class,
+    .markdown-token-selector-id,
+    .markdown-token-section
+  ) {
+  color: #79c0ff;
+}
+
+.markdown-code
+  :is(
+    .markdown-token-keyword,
+    .markdown-token-doctag,
+    .markdown-token-template-tag,
+    .markdown-token-template-variable,
+    .markdown-token-type
+  ),
+.markdown-code .markdown-token-variable.language_ {
+  color: #ff7b72;
+}
+
+.markdown-code .markdown-token-title {
+  color: #d2a8ff;
+}
+
+.markdown-code :is(.markdown-token-string, .markdown-token-regexp) {
+  color: #a5d6ff;
+}
+
+.markdown-code :is(.markdown-token-built_in, .markdown-token-symbol) {
+  color: #ffa657;
+}
+
+.markdown-code :is(.markdown-token-comment, .markdown-token-code, .markdown-token-formula) {
+  color: #8b949e;
+}
+
+.markdown-code
+  :is(
+    .markdown-token-name,
+    .markdown-token-quote,
+    .markdown-token-selector-tag,
+    .markdown-token-selector-pseudo,
+    .markdown-token-addition
+  ) {
+  color: #7ee787;
+}
+
+.markdown-code .markdown-token-deletion {
+  color: #ffb4ab;
+}
+
+.markdown-code .markdown-token-bullet {
+  color: #f2cc60;
+}
+
+.markdown-code .markdown-token-subst {
+  color: #c9d1d9;
+}
+
+.markdown-code .markdown-token-section,
+.markdown-code .markdown-token-strong {
+  font-weight: bold;
+}
+
+.markdown-code .markdown-token-emphasis {
+  font-style: italic;
+}

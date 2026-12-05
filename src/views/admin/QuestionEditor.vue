@@ -51,7 +51,21 @@
     <div class="editor-body">
       <section class="editor-main" aria-label="题目内容" :aria-busy="loading">
         <div class="editor-title-field">
-          <label :for="titleFieldId">题目标题</label>
+          <div class="editor-field-heading">
+            <label :for="titleFieldId">题目标题</label>
+            <button
+              v-if="formReady && !loadError"
+              class="btn-secondary code-action"
+              type="button"
+              :aria-expanded="codeOpen"
+              :aria-controls="codePanelId"
+              :disabled="saveDisabled"
+              @click="toggleCodeEditor"
+            >
+              <CodeXml :size="16" aria-hidden="true" />
+              {{ codeOpen ? '收起代码' : hasCode ? '展开代码' : '添加题目代码' }}
+            </button>
+          </div>
           <input
             :id="titleFieldId"
             ref="titleInput"
@@ -68,8 +82,51 @@
         </div>
         <p v-if="loading" class="editor-loading" role="status">正在加载题目…</p>
         <p v-if="loadError" role="alert" class="error-text">{{ loadError }}</p>
+        <div
+          v-if="!loading && !loadError && formReady"
+          v-show="codeOpen"
+          :id="codePanelId"
+          class="editor-code-field"
+          :inert="saving"
+        >
+          <div class="editor-field-heading">
+            <label :for="codeFieldId">题目代码 <span class="hint">可选</span></label>
+            <div class="code-controls">
+              <CustomSelect
+                v-model="formData.codeLanguage"
+                :options="codeLanguageOptions"
+                aria-label="代码语言"
+                size="sm"
+              />
+              <button
+                class="btn-secondary code-action"
+                type="button"
+                :disabled="!hasCode"
+                @click="codePreview = !codePreview"
+              >
+                {{ codePreview ? '编辑代码' : '预览代码' }}
+              </button>
+            </div>
+          </div>
+          <QuestionCodeBlock
+            v-if="codeOpen && codePreview"
+            :snippet="{ source: formData.codeSource, language: formData.codeLanguage }"
+          />
+          <textarea
+            v-show="!codePreview"
+            :id="codeFieldId"
+            ref="codeInput"
+            v-model="formData.codeSource"
+            rows="7"
+            wrap="off"
+            spellcheck="false"
+            autocapitalize="off"
+            autocorrect="off"
+            placeholder="粘贴题目中的代码"
+          ></textarea>
+        </div>
         <QuestionMarkdownEditor
-          v-else-if="formReady"
+          v-if="!loading && !loadError && formReady"
           :key="loadedQuestionId ?? draftRevision"
           v-model="formData.answer"
           :error="errors.answer"
@@ -228,6 +285,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  CodeXml,
   PencilLine,
   Plus,
   X,
@@ -260,12 +318,20 @@ const route = useRoute()
 const { confirm } = useConfirm()
 const { addToast } = useToast()
 const QuestionMarkdownEditor = defineAsyncComponent(() => import('./QuestionMarkdownEditor.vue'))
+const QuestionCodeBlock = defineAsyncComponent(
+  () => import('@/components/common/QuestionCodeBlock.vue'),
+)
 
 const questionId = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => !!questionId.value)
 const titleInput = ref<HTMLInputElement | null>(null)
 const titleFieldId = useId()
 const titleErrorId = useId()
+const codeInput = ref<HTMLTextAreaElement | null>(null)
+const codeFieldId = useId()
+const codePanelId = useId()
+const codeOpen = ref(false)
+const codePreview = ref(false)
 const sidebarId = useId()
 const sidebarOpen = ref(true)
 const sidebarView = ref<'config' | 'questions'>('config')
@@ -297,6 +363,8 @@ const questionType = ref<'text' | 'choice'>('text')
 
 const emptyForm = {
   title: '',
+  codeSource: '',
+  codeLanguage: 'javascript',
   answer: '',
   analysis: '',
   options: '',
@@ -304,6 +372,35 @@ const emptyForm = {
   categoryId: null as number | null,
 }
 const formData = ref({ ...emptyForm })
+const hasCode = computed(() => !!formData.value.codeSource.trim())
+
+const availableCodeLanguages: SelectOption[] = [
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'typescript', label: 'TypeScript' },
+  { value: 'vue', label: 'Vue' },
+  { value: 'html', label: 'HTML' },
+  { value: 'css', label: 'CSS' },
+  { value: 'json', label: 'JSON' },
+  { value: 'python', label: 'Python' },
+  { value: 'sql', label: 'SQL' },
+  { value: 'bash', label: 'Shell' },
+  { value: 'plaintext', label: '纯文本' },
+]
+const codeLanguageOptions = computed(() => {
+  const language = formData.value.codeLanguage
+  return availableCodeLanguages.some((option) => option.value === language)
+    ? availableCodeLanguages
+    : [...availableCodeLanguages, { value: language, label: language }]
+})
+
+async function toggleCodeEditor() {
+  codeOpen.value = !codeOpen.value
+  codePreview.value = false
+  if (codeOpen.value) {
+    await nextTick()
+    codeInput.value?.focus()
+  }
+}
 
 const tagsInput = ref('')
 const tags = ref<string[]>([])
@@ -387,6 +484,8 @@ function resetDraft(defaults?: DraftDefaults) {
   createdQuestionId = null
   loadedQuestionId.value = null
   formData.value = { ...emptyForm, ...defaults }
+  codeOpen.value = false
+  codePreview.value = false
   questionType.value = 'text'
   tagsInput.value = ''
   tags.value = []
@@ -418,12 +517,16 @@ watch(
       if (controller.signal.aborted) return
       formData.value = {
         title: q.title,
+        codeSource: q.codeSnippet?.source ?? '',
+        codeLanguage: q.codeSnippet?.language ?? emptyForm.codeLanguage,
         answer: q.answer,
         analysis: q.analysis || '',
         options: (q.options || []).join('\n'),
         difficulty: q.difficulty,
         categoryId: q.categoryId,
       }
+      codeOpen.value = hasCode.value
+      codePreview.value = false
       questionType.value = q.options?.length ? 'choice' : 'text'
       tagsInput.value = ''
       tags.value = q.tags || []
@@ -505,6 +608,9 @@ async function saveQuestion(action: SaveAction = 'save') {
   saveAction.value = action
   const data: Record<string, unknown> = {
     title: formData.value.title,
+    codeSnippet: hasCode.value
+      ? { source: formData.value.codeSource, language: formData.value.codeLanguage }
+      : null,
     answer: formData.value.answer,
     analysis: formData.value.analysis,
     difficulty: formData.value.difficulty,
@@ -647,16 +753,53 @@ async function saveQuestion(action: SaveAction = 'save') {
   gap: 32px;
 }
 
-.editor-title-field {
+.editor-title-field,
+.editor-code-field {
   display: grid;
-  gap: 7px;
+  min-width: 0;
+  gap: 8px;
 }
 
-.editor-title-field label,
+.editor-field-heading,
+.code-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-field-heading {
+  justify-content: space-between;
+}
+
+.editor-field-heading label,
 .field-label {
   color: var(--text-primary);
   font-size: var(--font-size-control);
   font-weight: 600;
+}
+
+.code-action {
+  min-height: 34px;
+  padding: 4px 9px;
+  font-size: var(--font-size-small);
+}
+
+.editor-code-field textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 110px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--font-size-control);
+  line-height: 1.6;
+  tab-size: 4;
+  white-space: pre;
+  resize: vertical;
 }
 
 .editor-title-input {
@@ -683,6 +826,7 @@ async function saveQuestion(action: SaveAction = 'save') {
 }
 
 .editor-title-input:focus,
+.editor-code-field textarea:focus,
 .tag-field:focus-within,
 .form-group textarea:focus {
   border-color: var(--accent);
