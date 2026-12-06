@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue'
+import { onScopeDispose, ref, type Ref } from 'vue'
 import { api } from '@/lib/request'
 import type { PagedData } from '@/views/admin/daily/types'
 
@@ -17,37 +17,46 @@ export function usePagedRuns<T extends { id: number }>(
   endpoint: string,
   options: PagedRunsOptions,
 ) {
-  const pageSize = options.pageSize ?? 20
+  const pageSize = ref(options.pageSize ?? 20)
   const items = ref([]) as Ref<T[]>
   const total = ref(0)
   const page = ref(1)
   const loading = ref(false)
   // 翻页沿用上一次的筛选条件，避免页码切换时丢掉筛选。
   let filters: Record<string, string> = {}
+  let requestId = 0
+  onScopeDispose(() => requestId++)
 
-  const hasNext = computed(() => page.value * pageSize < total.value)
-  const hasPrev = computed(() => page.value > 1)
-
-  async function load(target: number, nextFilters?: Record<string, string>) {
+  async function load(
+    target: number,
+    nextFilters?: Record<string, string>,
+    limit = pageSize.value,
+  ) {
+    const request = ++requestId
     if (nextFilters) filters = nextFilters
     loading.value = true
     try {
       const params = new URLSearchParams({
-        limit: String(pageSize),
-        offset: String((target - 1) * pageSize),
+        limit: String(limit),
+        offset: String((target - 1) * limit),
       })
-      for (const [key, value] of Object.entries(filters))
-        if (value) params.set(key, value)
+      for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
       const { data } = await api.get<{ data: PagedData<T> }>(`${endpoint}?${params}`)
+      if (request !== requestId) return
+      const lastPage = Math.max(1, Math.ceil(data.total / limit))
+      if (target > lastPage) return load(lastPage, undefined, limit)
       items.value = data.items
       total.value = data.total
       page.value = target
+      pageSize.value = limit
     } catch (error) {
-      options.onError(error instanceof Error ? error.message : options.errorMessage)
+      if (request === requestId) {
+        options.onError(error instanceof Error ? error.message : options.errorMessage)
+      }
     } finally {
-      loading.value = false
+      if (request === requestId) loading.value = false
     }
   }
 
-  return { items, total, page, loading, hasNext, hasPrev, load }
+  return { items, total, page, pageSize, loading, load }
 }

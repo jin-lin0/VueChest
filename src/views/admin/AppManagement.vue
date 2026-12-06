@@ -133,14 +133,14 @@
       </div>
     </div>
 
-    <div v-if="isLoading" class="loading-state">
+    <div v-if="isLoading && !apps.length" class="loading-state">
       <div class="vc-loading-spinner"></div>
       <span>加载中...</span>
     </div>
 
     <EmptyState v-else-if="apps.length === 0" icon="📭" title="暂无应用数据" />
 
-    <div v-else class="table-wrapper">
+    <div v-else class="table-wrapper" :aria-busy="isLoading" :inert="isLoading">
       <table class="app-table">
         <thead>
           <tr>
@@ -203,19 +203,19 @@
       </table>
     </div>
 
-    <div v-if="totalPages > 1" class="pagination">
-      <button class="page-btn" :disabled="currentPage <= 1" @click="goToPage(currentPage - 1)">
-        ← 上一页
-      </button>
-      <span class="page-info">第 {{ currentPage }} / {{ totalPages }} 页</span>
-      <button
-        class="page-btn"
-        :disabled="currentPage >= totalPages"
-        @click="goToPage(currentPage + 1)"
-      >
-        下一页 →
-      </button>
-    </div>
+    <CustomPagination
+      class="list-pagination"
+      aria-label="应用管理分页"
+      item-label="个"
+      :current-page="currentPage"
+      :page-count="totalPages"
+      :page-size="pageSize"
+      :page-sizes="[10, 20, 50]"
+      :total="totalApps"
+      :disabled="isLoading"
+      @update:current-page="goToPage"
+      @update:page-size="goToPage(1, $event)"
+    />
 
     <Modal :open="showEditModal" :width="640" title="✏️ 编辑应用" @close="showEditModal = false">
       <div class="form-row">
@@ -382,6 +382,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import CustomPagination from '@/components/common/CustomPagination.vue'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import Modal from '@/components/common/Modal.vue'
@@ -462,12 +463,14 @@ const categories = ref<CategoryInfo[]>([])
 const totalApps = ref(0)
 const totalPages = ref(0)
 const currentPage = ref(1)
+const pageSize = ref(20)
 const isLoading = ref(false)
 const reviewingId = ref<number | null>(null)
 
 const searchKeyword = ref('')
 const filterCategory = ref('')
-let searchTimer: ReturnType<typeof setTimeout> | null = null
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let listRequestId = 0
 
 const categoryOptions = computed<SelectOption[]>(() => [
   { value: '', label: '全部分类' },
@@ -546,7 +549,8 @@ async function submitReportReview() {
 }
 
 onUnmounted(() => {
-  if (searchTimer) clearTimeout(searchTimer)
+  clearTimeout(searchTimer)
+  listRequestId++
 })
 
 function truncate(text: string, max: number) {
@@ -655,27 +659,32 @@ async function fetchCategories() {
   }
 }
 
-async function fetchApps() {
+async function fetchApps(page = currentPage.value, limit = pageSize.value) {
+  const requestId = ++listRequestId
   isLoading.value = true
   try {
     const params = new URLSearchParams()
-    params.set('page', String(currentPage.value))
-    params.set('limit', '20')
+    params.set('page', String(page))
+    params.set('limit', String(limit))
     if (searchKeyword.value) params.set('keyword', searchKeyword.value)
     if (filterCategory.value) params.set('category', filterCategory.value)
 
     const { data } = await api.get<{
       data: { items: MarketAppItem[]; total: number; page: number; totalPages: number }
     }>(`/api/market/apps?${params}`)
+    if (requestId !== listRequestId) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (page > lastPage) return fetchApps(lastPage, limit)
     apps.value = data.items
     totalApps.value = data.total
     totalPages.value = data.totalPages
     currentPage.value = data.page
+    pageSize.value = limit
     updateStats()
   } catch {
-    showToast('error', '获取应用列表失败')
+    if (requestId === listRequestId) showToast('error', '获取应用列表失败')
   } finally {
-    isLoading.value = false
+    if (requestId === listRequestId) isLoading.value = false
   }
 }
 
@@ -693,21 +702,24 @@ function updateStats() {
 }
 
 function onSearchInput() {
-  if (searchTimer) clearTimeout(searchTimer)
+  clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
-    currentPage.value = 1
-    fetchApps()
+    searchTimer = undefined
+    void fetchApps(1)
   }, 400)
 }
 
 function onFilterChange() {
-  currentPage.value = 1
-  fetchApps()
+  goToPage(1)
 }
 
-function goToPage(page: number) {
-  currentPage.value = page
-  fetchApps()
+function goToPage(page: number, limit = pageSize.value) {
+  if (searchTimer !== undefined) {
+    clearTimeout(searchTimer)
+    searchTimer = undefined
+    page = 1
+  }
+  void fetchApps(page, limit)
 }
 
 function openEditModal(app: MarketAppItem) {
@@ -1292,34 +1304,8 @@ async function deleteApp(app: MarketAppItem) {
   font-size: var(--font-size-control);
 }
 
-.pagination {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 16px;
+.list-pagination {
   margin-top: 24px;
-}
-.page-btn {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  padding: 10px 20px;
-  border-radius: 10px;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.2s;
-  color: var(--text-primary);
-}
-.page-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.page-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.page-info {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
 }
 
 .form-row {

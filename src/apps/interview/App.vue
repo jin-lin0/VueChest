@@ -1,24 +1,24 @@
 <template>
   <div class="interview-workbench">
-    <header class="workbench-bar" :class="{ 'catalog-bar': !currentVisit }">
+    <header class="workbench-bar" :class="{ 'catalog-bar': !showingQuestion }">
       <button
         class="icon-button"
         type="button"
-        :aria-label="currentVisit ? '返回题库' : '返回工作台'"
-        :title="currentVisit ? '返回题库' : '返回工作台'"
+        :aria-label="showingQuestion ? '返回题库' : '返回工作台'"
+        :title="showingQuestion ? '返回题库' : '返回工作台'"
         @click="goBack"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
       </button>
 
-      <div v-if="!currentVisit" class="catalog-brand">
+      <div v-if="!showingQuestion" class="catalog-brand">
         <span class="brand-mark" aria-hidden="true">Q</span>
         <h1>面试题库</h1>
       </div>
 
       <div class="bar-actions">
         <button
-          v-if="!currentVisit && authStore.isAdmin"
+          v-if="!showingQuestion && authStore.isAdmin"
           class="text-button"
           type="button"
           aria-label="知识文档"
@@ -67,7 +67,7 @@
       </div>
     </Modal>
 
-    <main v-if="!currentVisit" ref="catalogRef" class="catalog-shell">
+    <main v-if="!showingQuestion" ref="catalogRef" class="catalog-shell">
       <div class="catalog-toolbar">
         <label class="search-field">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -122,7 +122,11 @@
         <div v-if="loadError" class="catalog-state error-state" role="alert">
           <strong>题目加载失败</strong>
           <p>{{ loadError }}</p>
-          <button class="reset-button" type="button" @click="fetchQuestions(requestedPage)">
+          <button
+            class="reset-button"
+            type="button"
+            @click="fetchQuestions(requestedPage, requestedPageSize)"
+          >
             重新加载
           </button>
         </div>
@@ -213,30 +217,21 @@
         </ul>
       </section>
 
-      <nav v-if="totalPages > 1" class="pagination" aria-label="题库分页">
-        <button
-          type="button"
-          :disabled="currentPage === 1 || loading || openingQuestion"
-          aria-label="上一页"
-          @click="changePage(currentPage - 1)"
-        >
-          <ChevronLeft aria-hidden="true" />
-        </button>
-        <span
-          >第 <strong>{{ currentPage }}</strong> / {{ totalPages }} 页</span
-        >
-        <button
-          type="button"
-          :disabled="currentPage === totalPages || loading || openingQuestion"
-          aria-label="下一页"
-          @click="changePage(currentPage + 1)"
-        >
-          <ChevronRight aria-hidden="true" />
-        </button>
-      </nav>
+      <CustomPagination
+        class="catalog-pagination"
+        aria-label="题库分页"
+        item-label="题"
+        :current-page="currentPage"
+        :page-size="pageSize"
+        :page-sizes="questionPageSizes"
+        :total="filteredTotal"
+        :disabled="loading || openingQuestion || updatingHeatOrder"
+        @update:current-page="changePage"
+        @update:page-size="changePage(1, $event)"
+      />
     </main>
 
-    <main v-else class="detail-shell">
+    <main v-else-if="currentVisit" class="detail-shell">
       <article
         :key="currentVisit.question.id"
         class="detail-card"
@@ -277,6 +272,13 @@
               <Star aria-hidden="true" />
               {{ favoriteIds.has(currentVisit.question.id) ? '已收藏' : '收藏' }}
             </button>
+            <RouterLink
+              v-if="authStore.isAuthenticated && authStore.isAdmin"
+              class="detail-edit"
+              :to="{ name: 'admin-question-edit', params: { id: currentVisit.question.id } }"
+            >
+              编辑题目
+            </RouterLink>
           </div>
         </div>
         <h1 ref="questionHeading" tabindex="-1">{{ currentVisit.question.title }}</h1>
@@ -356,14 +358,31 @@
         </button>
       </nav>
     </main>
+
+    <main v-else class="catalog-shell">
+      <div v-if="linkedQuestionError" class="catalog-panel catalog-state error-state" role="alert">
+        <strong>题目加载失败</strong>
+        <p>{{ linkedQuestionError }}</p>
+        <button
+          v-if="linkedQuestionId"
+          class="reset-button"
+          type="button"
+          @click="linkedQuestionRetry++"
+        >
+          重新加载
+        </button>
+      </div>
+      <div v-else class="catalog-panel catalog-state" role="status">正在加载题目…</div>
+    </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, ExternalLink, Flame, Settings, Star } from '@lucide/vue'
+import { ExternalLink, Flame, Settings, Star } from '@lucide/vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
+import CustomPagination from '@/components/common/CustomPagination.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MarkdownView from '@/components/common/MarkdownViewLazy'
@@ -373,8 +392,8 @@ import { useToast } from '@/composables/useToast'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { api } from '@/lib/request'
 import { getStorage, setStorage } from '@/lib/storage'
-import { useAuthStore } from '@/stores'
-import type { Category, Question } from '@/types/interview'
+import { useAuthStore } from '@/stores/auth'
+import type { Category, Question, QuestionWithNeighbors } from '@/types/interview'
 import { debounce } from '@/utils/common'
 import { QUESTION_PAGE_SIZE } from './config'
 import { MAX_QUESTION_HEAT, parseQuestionSourceUrl } from './question-metadata'
@@ -409,6 +428,7 @@ type QuestionVisit = {
 type QuestionSession = {
   index: number
   total: number
+  pageSize: number
   filters: QuestionFilters
   order?: number[]
   pages: Partial<Record<number, Question[]>>
@@ -433,9 +453,11 @@ const sortOptions: SelectOption[] = [
 ]
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 const { addToast } = useToast()
-const pageSize = QUESTION_PAGE_SIZE
+const questionPageSizes = [QUESTION_PAGE_SIZE, 24, 48]
+const pageSize = ref(QUESTION_PAGE_SIZE)
 const categories = ref<Category[]>([])
 const categoryOptions = computed<SelectOption[]>(() => [
   { value: '', label: '全部分类' },
@@ -462,6 +484,7 @@ const hasFilters = computed(() =>
 )
 const currentPage = ref(1)
 const requestedPage = ref(1)
+const requestedPageSize = ref(QUESTION_PAGE_SIZE)
 const loading = ref(true)
 const openingQuestion = ref(false)
 const loadError = ref('')
@@ -475,18 +498,31 @@ const filteredTotal = computed(() =>
     ? matchingFavorites.value.length
     : (catalogResults.value?.total ?? 0),
 )
-const totalPages = computed(() => Math.max(1, Math.ceil(filteredTotal.value / pageSize)))
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredTotal.value / pageSize.value)))
 const questions = computed(() => {
-  const offset = (currentPage.value - 1) * pageSize
+  const offset = (currentPage.value - 1) * pageSize.value
   return catalogResults.value?.favorites
-    ? matchingFavorites.value.slice(offset, offset + pageSize)
+    ? matchingFavorites.value.slice(offset, offset + pageSize.value)
     : (catalogResults.value?.questions ?? [])
 })
 
 const questionHeading = ref<HTMLElement | null>(null)
 const session = ref<QuestionSession | null>(null)
 const navigationLoading = ref(false)
-const currentVisit = computed(() => session.value?.visits[session.value.index])
+const linkedQuestionParam = computed(() => route.query.questionId)
+const linkedQuestionId = computed(() => {
+  const id = linkedQuestionParam.value
+  if (typeof id === 'string' && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) return id
+  return undefined
+})
+const isLinkedQuestion = computed(() => linkedQuestionParam.value !== undefined)
+const linkedVisit = ref<(QuestionVisit & { question: QuestionWithNeighbors }) | null>(null)
+const linkedQuestionError = ref('')
+const linkedQuestionRetry = ref(0)
+const currentVisit = computed(() =>
+  isLinkedQuestion.value ? linkedVisit.value : session.value?.visits[session.value.index],
+)
+const showingQuestion = computed(() => isLinkedQuestion.value || !!currentVisit.value)
 const currentSources = computed(() =>
   (currentVisit.value?.question.sourceUrls ?? []).flatMap((source) => {
     const url = parseQuestionSourceUrl(source)
@@ -501,8 +537,16 @@ const currentSources = computed(() =>
     ]
   }),
 )
-const canGoPrevious = computed(() => (session.value?.index ?? 0) > 0)
-const canGoNext = computed(() => !!session.value && session.value.index + 1 < session.value.total)
+const canGoPrevious = computed(() =>
+  isLinkedQuestion.value
+    ? !!linkedVisit.value?.question.previousQuestionId
+    : (session.value?.index ?? 0) > 0,
+)
+const canGoNext = computed(() =>
+  isLinkedQuestion.value
+    ? !!linkedVisit.value?.question.nextQuestionId
+    : !!session.value && session.value.index + 1 < session.value.total,
+)
 let catalogScrollTop = 0
 let openedQuestionId: number | null = null
 
@@ -543,7 +587,7 @@ async function addQuestionHeat(question: Question) {
     question.heat = heat
     const catalogQuestion = catalogResults.value?.questions.find((item) => item.id === question.id)
     if (catalogQuestion) catalogQuestion.heat = heat
-    if (filters.value.sort === 'heat') void fetchQuestions(requestedPage.value)
+    if (filters.value.sort === 'heat') void fetchQuestions(currentPage.value)
   } catch (error) {
     addToast('error', error instanceof Error ? error.message : '加热度失败，请稍后重试')
   } finally {
@@ -559,7 +603,7 @@ async function fetchCategories() {
   }
 }
 
-function fetchQuestionPage(page: number, scope: QuestionFilters, limit = pageSize) {
+function fetchQuestionPage(page: number, scope: QuestionFilters, limit: number) {
   return api.get<QuestionListResponse>(`/api/questions?${buildQuery({ ...scope, page, limit })}`, {
     auth: false,
   })
@@ -584,11 +628,12 @@ async function fetchFavoriteQuestions(scope: QuestionFilters) {
 }
 
 let listRequestId = 0
-async function fetchQuestions(page = 1) {
+async function fetchQuestions(page = 1, limit = pageSize.value) {
   const requestId = ++listRequestId
   const favorites = showFavorites.value
   const scope = filters.value
   requestedPage.value = page
+  requestedPageSize.value = limit
   loading.value = true
   loadError.value = ''
   try {
@@ -601,14 +646,16 @@ async function fetchQuestions(page = 1) {
         questions,
         total: questions.length,
       }
+      pageSize.value = limit
       currentPage.value = Math.min(page, totalPages.value)
       return
     }
-    const data = await fetchQuestionPage(page, scope)
+    const data = await fetchQuestionPage(page, scope, limit)
     if (requestId !== listRequestId) return
     const lastPage = Math.max(1, data.totalPages)
-    if (page > lastPage) return fetchQuestions(lastPage)
+    if (page > lastPage) return fetchQuestions(lastPage, limit)
     catalogResults.value = { ...data, favorites, filters: scope }
+    pageSize.value = limit
     currentPage.value = page
   } catch (error) {
     if (requestId !== listRequestId) return
@@ -630,13 +677,23 @@ function resetFilters() {
   applySearch()
 }
 
-async function changePage(page: number) {
-  if (loading.value || page < 1 || page > totalPages.value) return
+async function changePage(page: number, limit = pageSize.value) {
+  if (
+    loading.value ||
+    openingQuestion.value ||
+    updatingHeatOrder.value ||
+    page < 1 ||
+    page > totalPages.value
+  )
+    return
   if (catalogResults.value?.favorites && showFavorites.value && !loadError.value) {
     currentPage.value = page
+    pageSize.value = limit
+    requestedPage.value = page
+    requestedPageSize.value = limit
   } else {
-    await fetchQuestions(page)
-    if (loading.value || loadError.value || currentPage.value !== page) return
+    await fetchQuestions(page, limit)
+    if (loading.value || loadError.value) return
   }
   catalogRef.value?.scrollIntoView({ behavior: 'instant', block: 'start' })
 }
@@ -655,9 +712,10 @@ function focusQuestion() {
 async function openQuestion(question: Question, listIndex: number) {
   const results = catalogResults.value
   if (loading.value || updatingHeatOrder.value || openingQuestion.value || !results) return
-  let index = (currentPage.value - 1) * pageSize + listIndex
+  const size = pageSize.value
+  let index = (currentPage.value - 1) * size + listIndex
   let order: number[] | undefined
-  if (results.filters.sort === 'heat' && !results.favorites && results.total > pageSize) {
+  if (results.filters.sort === 'heat' && !results.favorites && results.total > size) {
     const requestId = listRequestId
     openingQuestion.value = true
     try {
@@ -688,13 +746,14 @@ async function openQuestion(question: Question, listIndex: number) {
     ? Object.fromEntries(
         Array.from({ length: totalPages.value }, (_, page) => [
           page + 1,
-          matchingFavorites.value.slice(page * pageSize, (page + 1) * pageSize),
+          matchingFavorites.value.slice(page * size, (page + 1) * size),
         ]),
       )
     : { [currentPage.value]: questions.value }
   session.value = {
     index,
     total: order?.length ?? filteredTotal.value,
+    pageSize: size,
     filters: results.filters,
     order,
     pages,
@@ -713,9 +772,10 @@ async function loadSessionQuestion(activeSession: QuestionSession, index: number
       api.get<Question>(`/api/questions/${id}`, { auth: false })
     )
   }
+  const { pageSize } = activeSession
   const page = Math.floor(index / pageSize) + 1
   if (!activeSession.pages[page]) {
-    const data = await fetchQuestionPage(page, activeSession.filters)
+    const data = await fetchQuestionPage(page, activeSession.filters, pageSize)
     activeSession.pages[page] = data.questions
     activeSession.total = data.total
   }
@@ -723,6 +783,12 @@ async function loadSessionQuestion(activeSession: QuestionSession, index: number
 }
 
 async function moveQuestion(step: -1 | 1) {
+  if (isLinkedQuestion.value) {
+    const question = linkedVisit.value?.question
+    const id = step < 0 ? question?.previousQuestionId : question?.nextQuestionId
+    if (id) await router.replace({ name: 'interview', query: { questionId: String(id) } })
+    return
+  }
   const activeSession = session.value
   if (!activeSession || navigationLoading.value) return
   const index = activeSession.index + step
@@ -748,7 +814,12 @@ async function moveQuestion(step: -1 | 1) {
   focusQuestion()
 }
 
-function goBack() {
+async function goBack() {
+  if (isLinkedQuestion.value) {
+    await router.replace({ name: 'interview' })
+    document.querySelector('.app-main')?.scrollTo({ top: 0, behavior: 'instant' })
+    return
+  }
   if (!currentVisit.value) {
     void router.push('/')
     return
@@ -769,11 +840,47 @@ const getCategoryName = (categoryId: number) =>
   categories.value.find((category) => category.id === categoryId)?.name ?? '未分类'
 const goDocs = () => router.push({ path: '/docs', query: { doc: 'niuke' } })
 
-watch([filters, showFavorites], () => void fetchQuestions())
+watch([filters, showFavorites], () => void fetchQuestions(1, requestedPageSize.value))
 watch(showAnswerByDefault, (value) => setStorage(STORAGE_KEYS.INTERVIEW_SHOW_ANSWER, value))
 
+watch(
+  [linkedQuestionParam, linkedQuestionRetry],
+  async ([param], _previous, onCleanup) => {
+    if (route.name !== 'interview') return
+    session.value = null
+    navigationLoading.value = false
+    linkedVisit.value = null
+    linkedQuestionError.value = ''
+    if (param === undefined) {
+      if (!catalogResults.value) void fetchQuestions()
+      return
+    }
+    const id = linkedQuestionId.value
+    if (!id) {
+      linkedQuestionError.value = '题目链接无效'
+      return
+    }
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    try {
+      const question = await api.get<QuestionWithNeighbors>(
+        `/api/questions/${id}?includeNeighbors=1`,
+        { auth: false, signal: controller.signal },
+      )
+      if (controller.signal.aborted) return
+      linkedVisit.value = { ...createVisit(question), question }
+      focusQuestion()
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        linkedQuestionError.value = error instanceof Error ? error.message : '请稍后重试'
+      }
+    }
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
-  void Promise.all([fetchCategories(), fetchQuestions()])
+  void fetchCategories()
 })
 onUnmounted(() => {
   listRequestId += 1

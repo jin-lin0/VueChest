@@ -25,18 +25,18 @@
         :options="roleFilterOptions"
         placeholder="全部角色"
         width="200px"
-        @change="fetchUsers"
+        @change="goPage(1)"
       />
     </div>
 
-    <div v-if="isLoading" class="loading-state">
+    <div v-if="isLoading && !users.length" class="loading-state">
       <div class="vc-loading-spinner"></div>
       <span>加载中...</span>
     </div>
 
     <EmptyState v-else-if="users.length === 0" icon="📭" title="暂无用户数据" />
 
-    <div v-else class="table-wrapper">
+    <div v-else class="table-wrapper" :aria-busy="isLoading" :inert="isLoading">
       <table class="user-table">
         <thead>
           <tr>
@@ -86,19 +86,19 @@
       </table>
     </div>
 
-    <div v-if="totalPages > 1" class="pagination">
-      <button class="page-btn" :disabled="currentPage <= 1" @click="goPage(currentPage - 1)">
-        ← 上一页
-      </button>
-      <span class="page-info">第 {{ currentPage }} / {{ totalPages }} 页</span>
-      <button
-        class="page-btn"
-        :disabled="currentPage >= totalPages"
-        @click="goPage(currentPage + 1)"
-      >
-        下一页 →
-      </button>
-    </div>
+    <CustomPagination
+      class="list-pagination"
+      aria-label="用户管理分页"
+      item-label="人"
+      :current-page="currentPage"
+      :page-count="totalPages"
+      :page-size="pageSize"
+      :page-sizes="[10, 20, 50]"
+      :total="totalUsers"
+      :disabled="isLoading"
+      @update:current-page="goPage"
+      @update:page-size="goPage(1, $event)"
+    />
 
     <Modal
       :open="showModal"
@@ -154,6 +154,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import CustomPagination from '@/components/common/CustomPagination.vue'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import Modal from '@/components/common/Modal.vue'
@@ -199,10 +200,12 @@ const users = ref<UserItem[]>([])
 const totalUsers = ref(0)
 const totalPages = ref(0)
 const currentPage = ref(1)
+const pageSize = ref(20)
 const isLoading = ref(false)
 const keyword = ref('')
 const roleFilter = ref('')
-let searchTimer: ReturnType<typeof setTimeout>
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let listRequestId = 0
 
 const showModal = ref(false)
 const editingUser = ref<UserItem | null>(null)
@@ -213,6 +216,7 @@ onMounted(() => fetchUsers())
 
 onUnmounted(() => {
   clearTimeout(searchTimer)
+  listRequestId++
 })
 
 function roleLabel(role: string) {
@@ -231,37 +235,46 @@ function formatDate(d?: string) {
 function onSearch() {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
-    currentPage.value = 1
-    fetchUsers()
+    searchTimer = undefined
+    void fetchUsers(1)
   }, 400)
 }
 
-async function fetchUsers() {
+async function fetchUsers(page = currentPage.value, limit = pageSize.value) {
+  const requestId = ++listRequestId
   isLoading.value = true
   try {
     const params = new URLSearchParams()
-    params.set('page', String(currentPage.value))
-    params.set('limit', '20')
+    params.set('page', String(page))
+    params.set('limit', String(limit))
     if (keyword.value) params.set('keyword', keyword.value)
     if (roleFilter.value) params.set('role', roleFilter.value)
 
     const { data } = await api.get<{
       data: { items: UserItem[]; total: number; page: number; totalPages: number }
     }>(`/api/users?${params}`)
+    if (requestId !== listRequestId) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (page > lastPage) return fetchUsers(lastPage, limit)
     users.value = data.items
     totalUsers.value = data.total
     totalPages.value = data.totalPages
     currentPage.value = data.page
+    pageSize.value = limit
   } catch {
-    showToast('error', '获取用户列表失败')
+    if (requestId === listRequestId) showToast('error', '获取用户列表失败')
   } finally {
-    isLoading.value = false
+    if (requestId === listRequestId) isLoading.value = false
   }
 }
 
-function goPage(page: number) {
-  currentPage.value = page
-  fetchUsers()
+function goPage(page: number, limit = pageSize.value) {
+  if (searchTimer !== undefined) {
+    clearTimeout(searchTimer)
+    searchTimer = undefined
+    page = 1
+  }
+  void fetchUsers(page, limit)
 }
 
 function showCreateModal() {
@@ -566,34 +579,8 @@ async function toggleStatus(u: UserItem) {
   background: var(--border-color);
 }
 
-.pagination {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 16px;
+.list-pagination {
   margin-top: 24px;
-}
-.page-btn {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  padding: 10px 20px;
-  border-radius: 10px;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.2s;
-  color: var(--text-primary);
-}
-.page-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.page-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.page-info {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
 }
 
 .form-group {

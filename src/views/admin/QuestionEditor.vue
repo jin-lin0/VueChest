@@ -23,6 +23,13 @@
           </button>
         </div>
         <div class="save-actions">
+          <RouterLink
+            v-if="loadedQuestionId && loadedQuestionId === questionId && !loadError"
+            class="btn-secondary view-question"
+            :to="{ name: 'interview', query: { questionId: loadedQuestionId } }"
+          >
+            前台查看
+          </RouterLink>
           <button
             class="btn-secondary"
             type="button"
@@ -352,7 +359,7 @@ import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
-import type { Question, Category, Difficulty } from '@/types/interview'
+import type { Question, Category, Difficulty, QuestionWithNeighbors } from '@/types/interview'
 import { api } from '@/lib/request'
 import QuestionPicker from './QuestionPicker.vue'
 
@@ -482,11 +489,6 @@ function removeSourceUrl(index: number) {
   delete errors.value.sourceUrls
 }
 
-type EditableQuestion = Question & {
-  previousQuestionId?: number | null
-  nextQuestionId?: number | null
-}
-
 const categoryOptions = computed<SelectOption[]>(() =>
   categories.value.map((c) => ({ value: c.id, label: c.name })),
 )
@@ -574,7 +576,7 @@ watch(
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     try {
-      const q = await api.get<EditableQuestion>(`/api/questions/${id}?includeNeighbors=1`, {
+      const q = await api.get<QuestionWithNeighbors>(`/api/questions/${id}?includeNeighbors=1`, {
         auth: false,
         signal: controller.signal,
       })
@@ -623,7 +625,9 @@ onBeforeRouteUpdate((to) => {
 
 onBeforeRouteLeave((to) => {
   if (saving.value && to.name !== 'admin-question-edit') return false
-  if (isEdit.value && to.name === 'admin-question-create') return canSwitchQuestion()
+  if (isEdit.value && (to.name === 'admin-question-create' || to.name === 'interview')) {
+    return canSwitchQuestion()
+  }
 })
 
 async function navigateToQuestion(location: RouteLocationRaw) {
@@ -778,6 +782,10 @@ async function saveQuestion(action: SaveAction = 'save') {
 
 .btn-secondary:hover:not(:disabled) {
   background: var(--bg-hover);
+}
+
+.view-question {
+  text-decoration: none;
 }
 
 .btn-save {

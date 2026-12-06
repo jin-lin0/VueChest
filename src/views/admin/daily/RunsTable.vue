@@ -1,5 +1,5 @@
 <template>
-  <div v-if="loading" class="loading-state">
+  <div v-if="loading && !rows.length" class="loading-state">
     <div class="vc-loading-spinner"></div>
     <span>加载中...</span>
   </div>
@@ -10,7 +10,7 @@
     :description="emptyDescription"
   />
   <template v-else>
-    <div class="table-wrapper">
+    <div class="table-wrapper" :aria-busy="loading">
       <table class="record-table">
         <thead>
           <tr>
@@ -41,20 +41,23 @@
         </tbody>
       </table>
     </div>
-    <div class="pagination">
-      <button class="page-btn" :disabled="!hasPrev" @click="emit('page', page - 1)">
-        ← 上一页
-      </button>
-      <span class="page-info">第 {{ page }} 页 · 共 {{ total }} 条</span>
-      <button class="page-btn" :disabled="!hasNext" @click="emit('page', page + 1)">
-        下一页 →
-      </button>
-    </div>
+    <CustomPagination
+      class="runs-pagination"
+      :aria-label="variant === 'execution' ? '执行日志分页' : '操作记录分页'"
+      :current-page="page"
+      :page-size="pageSize"
+      :page-sizes="[20, 50, 100]"
+      :total="total"
+      :disabled="loading"
+      @update:current-page="emit('page', $event)"
+      @update:page-size="emit('pageSize', $event)"
+    />
   </template>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import CustomPagination from '@/components/common/CustomPagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import type { LogRecord } from './types'
 
@@ -64,15 +67,14 @@ const props = defineProps<{
   taskNames: Record<string, string>
   loading: boolean
   page: number
+  pageSize: number
   total: number
-  hasPrev: boolean
-  hasNext: boolean
   emptyIcon: string
   emptyTitle: string
   emptyDescription: string
 }>()
 
-const emit = defineEmits<{ page: [page: number] }>()
+const emit = defineEmits<{ page: [page: number]; pageSize: [size: number] }>()
 
 const dateLabel = computed(() => (props.variant === 'execution' ? '执行时间' : '操作时间'))
 
@@ -172,30 +174,7 @@ function formatDate(value?: string | null) {
   color: var(--danger-text);
 }
 
-.pagination {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
+.runs-pagination {
   margin-top: 16px;
-}
-
-.page-btn {
-  padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.page-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.page-info {
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
 }
 </style>

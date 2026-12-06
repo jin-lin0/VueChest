@@ -31,13 +31,13 @@
       :task-names="taskNames"
       :loading="loading"
       :page="page"
+      :page-size="pageSize"
       :total="total"
-      :has-prev="hasPrev"
-      :has-next="hasNext"
       empty-icon="📋"
       empty-title="暂无执行记录"
       empty-description="执行任意每日任务后，这里会记录结果、耗时和脱敏摘要。"
       @page="loadPage"
+      @page-size="load(1, undefined, $event)"
     />
   </section>
 </template>
@@ -71,7 +71,7 @@ const taskNames = computed(() =>
   Object.fromEntries(props.tasks.map((task) => [task.id, task.name])),
 )
 
-const { items, total, page, loading, hasNext, hasPrev, load } = usePagedRuns<LogRecord>(
+const { items, total, page, pageSize, loading, load } = usePagedRuns<LogRecord>(
   '/api/daily/admin/logs',
   {
     errorMessage: '加载执行日志失败',

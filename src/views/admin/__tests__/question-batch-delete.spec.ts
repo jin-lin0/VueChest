@@ -185,7 +185,7 @@ describe('后台题目分页', () => {
     await mount()
     const firstList = root.querySelector('.question-list')
     const activePage = () => root.querySelector('[aria-current="page"]')?.textContent?.trim()
-    root.querySelectorAll<HTMLButtonElement>('.page-num')[1]!.click()
+    root.querySelector<HTMLButtonElement>('button[aria-label="第 2 页"]')!.click()
     await flush()
 
     expect(root.querySelector('.question-list')).toBe(firstList)

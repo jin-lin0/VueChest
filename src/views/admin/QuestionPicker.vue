@@ -25,35 +25,22 @@
       </li>
     </ul>
 
-    <nav v-if="totalPages > 1" class="picker-pagination" aria-label="侧栏题目列表分页">
-      <button
-        class="picker-control"
-        type="button"
-        aria-label="列表上一页"
-        :disabled="loading || page === 1"
-        @click="page--"
-      >
-        <ChevronLeft :size="16" aria-hidden="true" />
-      </button>
-      <span>{{ displayedPage }} / {{ totalPages }} 页</span>
-      <button
-        class="picker-control"
-        type="button"
-        aria-label="列表下一页"
-        :disabled="loading || page >= totalPages"
-        @click="page++"
-      >
-        <ChevronRight :size="16" aria-hidden="true" />
-      </button>
-    </nav>
+    <CustomPagination
+      compact
+      aria-label="侧栏题目列表分页"
+      :current-page="displayedPage"
+      :page-count="totalPages"
+      :disabled="disabled || loading"
+      @update:current-page="changePage"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { ref, watch } from 'vue'
 import { QUESTION_PAGE_SIZE } from '@/apps/interview/config'
 import { buildQuery } from '@/apps/interview/utils'
+import CustomPagination from '@/components/common/CustomPagination.vue'
 import { api } from '@/lib/request'
 import type { Question } from '@/types/interview'
 
@@ -82,6 +69,11 @@ const retryCount = ref(0)
 function applySearch() {
   page.value = 1
   keyword.value = searchInput.value.trim()
+}
+
+function changePage(target: number) {
+  if (page.value === target) retryCount.value++
+  else page.value = target
 }
 
 watch(searchInput, (_input, _previous, onCleanup) => {
@@ -185,13 +177,6 @@ watch(
 .picker-message .picker-control {
   margin-top: 6px;
   padding-inline: 8px;
-}
-
-.picker-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .picker-control {

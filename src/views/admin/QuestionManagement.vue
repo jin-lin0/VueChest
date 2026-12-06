@@ -93,37 +93,19 @@
       </div>
     </div>
 
-    <!-- 分页 -->
-    <div v-if="totalPages > 1" class="pagination">
-      <button
-        class="page-btn"
-        :disabled="isLoading || currentPage <= 1"
-        @click="changePage(currentPage - 1)"
-      >
-        ← 上一页
-      </button>
-      <div class="page-numbers">
-        <button
-          v-for="p in visiblePages"
-          :key="p"
-          class="page-num"
-          :class="{ active: p === currentPage }"
-          :aria-current="p === currentPage ? 'page' : undefined"
-          :disabled="isLoading"
-          @click="changePage(p)"
-        >
-          {{ p }}
-        </button>
-      </div>
-      <button
-        class="page-btn"
-        :disabled="isLoading || currentPage >= totalPages"
-        @click="changePage(currentPage + 1)"
-      >
-        下一页 →
-      </button>
-      <span class="page-info">{{ totalPages }} 页 / {{ total }} 题</span>
-    </div>
+    <CustomPagination
+      class="question-pagination"
+      aria-label="题目管理分页"
+      item-label="题"
+      :current-page="currentPage"
+      :page-count="totalPages"
+      :page-size="pageSize"
+      :page-sizes="[10, 20, 50, 100]"
+      :total="total"
+      :disabled="isLoading"
+      @update:current-page="changePage"
+      @update:page-size="changePage(1, $event)"
+    />
 
     <Toast ref="toastRef" />
   </div>
@@ -133,6 +115,7 @@
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import Toast from '@/components/common/Toast.vue'
+import CustomPagination from '@/components/common/CustomPagination.vue'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -156,6 +139,7 @@ const selectedDifficulty = ref<string>('')
 const questions = ref<Question[]>([])
 const categories = ref<Category[]>([])
 const currentPage = ref(1)
+const pageSize = ref(10)
 const total = ref(0)
 const totalPages = ref(1)
 const isLoading = ref(true)
@@ -175,14 +159,6 @@ const difficultyFilterOptions: SelectOption[] = [
   { value: 'hard', label: '困难' },
 ]
 
-const visiblePages = computed(() => {
-  const pages: number[] = []
-  const start = Math.max(1, currentPage.value - 2)
-  const end = Math.min(totalPages.value, currentPage.value + 2)
-  for (let i = start; i <= end; i++) pages.push(i)
-  return pages
-})
-
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let listRequest: AbortController | undefined
 
@@ -194,15 +170,15 @@ watch([searchKeyword, selectedCategory, selectedDifficulty], () => {
   }, 400)
 })
 
-function changePage(page: number) {
-  if (isLoading.value || page === currentPage.value || page < 1 || page > totalPages.value) return
+function changePage(page: number, limit = pageSize.value) {
+  if (isLoading.value || page < 1 || page > totalPages.value) return
   if (searchTimer !== undefined) {
     clearTimeout(searchTimer)
     searchTimer = undefined
-    void fetchQuestions(1)
+    void fetchQuestions(1, limit)
     return
   }
-  void fetchQuestions(page)
+  void fetchQuestions(page, limit)
 }
 
 onMounted(async () => {
@@ -222,14 +198,14 @@ async function fetchCategories() {
   }
 }
 
-async function fetchQuestions(page = currentPage.value) {
+async function fetchQuestions(page = currentPage.value, limit = pageSize.value) {
   listRequest?.abort()
   const request = new AbortController()
   listRequest = request
   isLoading.value = true
   const query = buildQuery({
     page,
-    limit: 10,
+    limit,
     categoryId: selectedCategory.value,
     difficulty: selectedDifficulty.value,
     keyword: searchKeyword.value.trim(),
@@ -241,11 +217,12 @@ async function fetchQuestions(page = currentPage.value) {
     )
     if (request.signal.aborted) return
     const lastPage = Math.max(1, data.totalPages)
-    if (page > lastPage) return fetchQuestions(lastPage)
+    if (page > lastPage) return fetchQuestions(lastPage, limit)
     questions.value = data.questions
     total.value = data.total
     totalPages.value = lastPage
     currentPage.value = page
+    pageSize.value = limit
     hasLoadedPage.value = true
     selectedIds.value = []
   } catch {
@@ -600,64 +577,7 @@ async function batchDelete() {
   background: var(--danger-bg);
 }
 
-.pagination {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-  align-items: center;
+.question-pagination {
   margin-top: 20px;
-  flex-wrap: wrap;
-}
-
-.page-btn {
-  padding: 6px 14px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.15s;
-  font-size: var(--font-size-control);
-  color: var(--text-primary);
-}
-
-.page-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.page-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.page-numbers {
-  display: flex;
-  gap: 3px;
-}
-
-.page-num {
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: var(--font-size-control);
-  transition: all 0.15s;
-  color: var(--text-primary);
-}
-
-.page-num:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-
-.page-num:disabled {
-  cursor: default;
-}
-
-.page-num.active {
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  color: white;
-  border-color: transparent;
 }
 </style>

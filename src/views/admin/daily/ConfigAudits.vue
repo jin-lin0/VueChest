@@ -21,13 +21,13 @@
       :task-names="taskNames"
       :loading="loading"
       :page="page"
+      :page-size="pageSize"
       :total="total"
-      :has-prev="hasPrev"
-      :has-next="hasNext"
       empty-icon="🗂️"
       empty-title="暂无操作记录"
       empty-description="保存或清除凭据后，这里会留下对应超管的操作审计。"
       @page="loadPage"
+      @page-size="load(1, undefined, $event)"
     />
   </section>
 </template>
@@ -51,7 +51,7 @@ const taskNames = computed(() =>
   Object.fromEntries(props.tasks.map((task) => [task.id, task.name])),
 )
 
-const { items, total, page, loading, hasNext, hasPrev, load } = usePagedRuns<LogRecord>(
+const { items, total, page, pageSize, loading, load } = usePagedRuns<LogRecord>(
   '/api/daily/admin/audits',
   {
     errorMessage: '加载操作记录失败',

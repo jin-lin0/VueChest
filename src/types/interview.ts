@@ -26,3 +26,8 @@ export interface Question {
   sourceUrls: string[] | null
   createdAt?: string
 }
+
+export interface QuestionWithNeighbors extends Question {
+  previousQuestionId: number | null
+  nextQuestionId: number | null
+}
