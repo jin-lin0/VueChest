@@ -218,7 +218,7 @@ function changeSize(size: string | number | null) {
 }
 
 .pagination-arrow {
-  font-size: 20px;
+  font-size: var(--font-size-3xl);
   line-height: 1;
 }
 
