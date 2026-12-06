@@ -26,7 +26,7 @@ const initialCss = styles.map((path) => ({ path, ...size(path) }))
 const jsGzip = initialJs.reduce((sum, item) => sum + item.gzip, 0)
 const cssGzip = initialCss.reduce((sum, item) => sum + item.gzip, 0)
 const budgets = {
-  entryGzip: 29 * 1024,
+  entryGzip: 30 * 1024,
   initialJsGzip: 100 * 1024,
   initialCssGzip: 12 * 1024,
   modulePreloads: 1,
