@@ -85,6 +85,11 @@ order: 52
 
 > “关键在闭包快照和依赖数组。常见写法是 `useEffect(() => { setTimeout(() => setCount(count + 1), 1000) }, [])`，effect 只在挂载后执行一次，闭包里的 `count` 恒为初始的 0，所以 1 秒后 count 变成 1 就停住，不会持续累加；没有 cleanup 时组件卸载后定时器仍会执行 setState 并告警。要实现每秒 +1，我会写成 `useEffect(() => { const id = setInterval(() => setCount(c => c + 1), 1000); return () => clearInterval(id) }, [])`，用函数式更新避免把 count 放进依赖；把 `[count]` 写进依赖等于每次更新都重建定时器，仍然不是自增。递归 setTimeout 也可以，更适合对齐业务节拍。React 18 起自动批处理，多次 setState 合并为一次渲染，StrictMode 开发环境会双调用 effect 做校验，只要 cleanup 正确就不会泄漏。”
 
+
+### useEffect 的三种依赖写法（不传第二个参数、传空数组、传依赖数组）各自的执行时机是什么？
+
+> “不传第二个参数：每次渲染完成后都执行，没有 cleanup 时容易重复订阅甚至死循环，一般要配合条件逻辑谨慎使用；传空数组 []：只在首次挂载后执行一次，卸载时执行 cleanup，适合订阅、定时器、初始化请求，但要注意闭包快照——effect 里拿到的 state 是初始值，更新要用函数式 setState 或 ref；传依赖数组 [a, b]：a 或 b 浅比较变化时在渲染完成后执行，依赖是浅比较，传对象、数组、函数字面量每次渲染都是新引用，会导致每轮都执行，要么依赖基本类型字段，要么用 useMemo/useCallback 稳定引用。rules-of-hooks 要求依赖数组长度恒定；React 18 StrictMode 开发环境会故意执行-清理-再执行一遍来暴露缺 cleanup 的问题。实际项目我会开着 eslint-plugin-react-hooks 检查依赖完整性，能收窄依赖就收窄，避免把整个对象塞进依赖。”
+
 ---
 
 ## Vue
