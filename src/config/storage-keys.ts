@@ -49,4 +49,5 @@ export const STORAGE_KEYS = {
   SURVIVOR_SOUND: 'games:survivor:sound',
   // docs
   DOCS_FOLDER_DEPTH: 'docs:folder-depth',
+  DOCS_EDITOR_PREFERENCES: 'docs:editor-preferences',
 } as const

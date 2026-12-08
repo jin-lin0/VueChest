@@ -1,15 +1,8 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { docsByCategory, readDocsSnapshot } from './docs-snapshot.mjs'
 
-const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const knowledgeRoot = path.join(projectRoot, 'src/docs/knowledge')
+const snapshot = readDocsSnapshot()
 const categories = ['frontend', 'ai', 'backend', 'interview']
-const overviewFiles = new Set(['frontend-overview.md', 'ai-overview.md', 'backend-overview.md'])
-
-function stripFrontmatter(markdown) {
-  return markdown.replace(/^---\s*\n[\s\S]*?\n---\s*\n/, '')
-}
+const overviewFiles = new Set(['frontend-overview', 'ai-overview', 'backend-overview'])
 
 function stripCode(markdown) {
   return markdown.replace(/```[\s\S]*?```/g, '')
@@ -42,10 +35,7 @@ function handbookSignals(markdown) {
 
 const rows = []
 for (const category of categories) {
-  const categoryRoot = path.join(knowledgeRoot, category)
-  for (const filename of fs.readdirSync(categoryRoot).filter((name) => name.endsWith('.md'))) {
-    const markdown = fs.readFileSync(path.join(categoryRoot, filename), 'utf8')
-    const body = stripFrontmatter(markdown)
+  for (const { id: filename, markdown: body } of docsByCategory(snapshot, category)) {
     const profile =
       category === 'interview' ? 'interview' : overviewFiles.has(filename) ? 'overview' : 'handbook'
     const signals = handbookSignals(body)
@@ -86,18 +76,21 @@ function count(markdown, pattern) {
   return (markdown.match(pattern) ?? []).length
 }
 
-function readInterview(filename) {
-  return stripFrontmatter(fs.readFileSync(path.join(knowledgeRoot, 'interview', filename), 'utf8'))
+const interview = new Map(
+  docsByCategory(snapshot, 'interview').map(({ id, markdown }) => [id, markdown]),
+)
+function readInterview(id) {
+  return interview.get(id) ?? ''
 }
 
 const interviewChecks = []
 const interviewProblems = []
 
 for (const [filename, minimumQuestions] of [
-  ['frontend-core-qa.md', 25],
-  ['agent-core-qa.md', 25],
-  ['agent-engineering-qa.md', 15],
-  ['vuechest-project-qa.md', 20],
+  ['frontend-core-qa', 25],
+  ['agent-core-qa', 25],
+  ['agent-engineering-qa', 15],
+  ['vuechest-project-qa', 20],
 ]) {
   const markdown = readInterview(filename)
   const blocks = markdown
@@ -112,7 +105,7 @@ for (const [filename, minimumQuestions] of [
   if (!ready) interviewProblems.push(`${filename} 存在缺少完整正文的问题`)
 }
 
-for (const filename of ['algorithm.md', 'scenario.md']) {
+for (const filename of ['algorithm', 'scenario']) {
   const markdown = readInterview(filename)
   const questions = count(markdown, /^\*\*📌 原题\*\*/gm)
   const answers = count(markdown, /^\*\*✅ 标准答案\*\*/gm)
@@ -122,7 +115,7 @@ for (const filename of ['algorithm.md', 'scenario.md']) {
   if (!ready) interviewProblems.push(`${filename} 的手写题、标准答案与 JS 代码未一一对应`)
 }
 
-for (const filename of ['frontend.md', 'agent.md']) {
+for (const filename of ['frontend', 'agent']) {
   const markdown = readInterview(filename)
   const questions = count(markdown, /^\*\*高频问题\*\*[：:]/gm)
   const answers = count(markdown, /^\*\*答案要点\*\*[：:]/gm)
@@ -132,7 +125,7 @@ for (const filename of ['frontend.md', 'agent.md']) {
 }
 
 {
-  const filename = 'mock-interviews.md'
+  const filename = 'mock-interviews'
   const markdown = readInterview(filename)
   const questions = count(markdown, /^### \d+\./gm)
   const answers = count(markdown, /^\*\*(?:标准回答(?:模板)?|讲解标准)：\*\*/gm)
@@ -142,7 +135,7 @@ for (const filename of ['frontend.md', 'agent.md']) {
 }
 
 {
-  const filename = 'vuechest-project-qa.md'
+  const filename = 'vuechest-project-qa'
   const markdown = readInterview(filename)
   for (const signal of ['项目亮点地图', '90 秒', '简历']) {
     if (!markdown.includes(signal)) interviewProblems.push(`${filename} 缺少“${signal}”亮点信号`)

@@ -7,6 +7,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 /** 面板加载期间也必须接收并保留热键和事件触发的打开状态。 */
 const mocks = vi.hoisted(() => ({
   fetchApps: vi.fn(),
+  fetchDocCatalog: vi.fn(),
   installState: {
     installedApps: [] as Array<{
       id: number
@@ -45,6 +46,11 @@ vi.mock('@/stores/workspace', () => ({
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ isAdmin: false, isAuthenticated: false }),
+}))
+
+vi.mock('@/docs/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/docs/api')>()),
+  fetchDocCatalog: mocks.fetchDocCatalog,
 }))
 
 vi.mock('@/apps/app-commands', () => ({
@@ -105,13 +111,17 @@ beforeEach(async () => {
   mocks.installState.availableApps = []
   mocks.storage.clear()
   mocks.fetchApps.mockClear()
+  mocks.fetchDocCatalog.mockReset().mockResolvedValue({ folders: [], documents: [] })
 
   root = document.createElement('div')
   document.body.appendChild(root)
   pinia = createPinia()
   router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', name: 'home', component: { render: () => null } }],
+    routes: [
+      { path: '/', name: 'home', component: { render: () => null } },
+      { path: '/docs', name: 'docs', component: { render: () => null } },
+    ],
   })
   await router.push('/')
   await router.isReady()
@@ -160,6 +170,17 @@ describe('CommandPalette 拆分后的协作契约', () => {
     openCommandPalette('股票')
     await waitForPanel()
     expect(searchInput()?.value).toBe('股票')
+  })
+
+  it('普通用户的文档搜索从公开目录加载结果', async () => {
+    mocks.fetchDocCatalog.mockResolvedValue({
+      folders: [],
+      documents: [{ id: 'new-doc', title: '目录测试文档', folderId: 'getting-started' }],
+    })
+    await mountPalette()
+    openCommandPalette('目录测试')
+    await vi.waitFor(() => expect(backdrop()?.textContent).toContain('目录测试文档'))
+    expect(mocks.fetchDocCatalog.mock.calls.map(([collection]) => collection)).toEqual(['help'])
   })
 
   it('Esc 关闭面板，且不清空 store 之外的持久化内容', async () => {

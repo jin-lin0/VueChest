@@ -1,7 +1,11 @@
 <template>
   <div
     class="admin-layout"
-    :class="{ 'dark-mode': isDark, 'question-workspace': isQuestionEditor }"
+    :class="{
+      'dark-mode': isDark,
+      'question-workspace': isQuestionEditor,
+      'docs-workspace': isDocumentWorkspace,
+    }"
   >
     <aside class="sidebar" :class="{ collapsed: isCollapsed }">
       <AdminSidebar
@@ -16,18 +20,12 @@
         @logout="handleLogout"
         @upload-avatar="uploadAvatar"
       />
-      <button
-        class="sidebar-edge-toggle"
-        type="button"
-        :aria-label="isCollapsed ? '展开后台侧栏' : '收起后台侧栏'"
-        :title="isCollapsed ? '展开后台侧栏' : '收起后台侧栏'"
-        :aria-expanded="!isCollapsed"
-        :aria-controls="sidebarId"
-        @click="isCollapsed = !isCollapsed"
-      >
-        <ChevronRight v-if="isCollapsed" :size="14" aria-hidden="true" />
-        <ChevronLeft v-else :size="14" aria-hidden="true" />
-      </button>
+      <SidebarEdgeToggle
+        :collapsed="isCollapsed"
+        :controls="sidebarId"
+        :label="isCollapsed ? '展开后台侧栏' : '收起后台侧栏'"
+        @toggle="isCollapsed = !isCollapsed"
+      />
     </aside>
 
     <Drawer :open="mobileOpen" :width="260" :no-padding="true" @close="mobileOpen = false">
@@ -66,6 +64,7 @@
           </nav>
         </div>
         <div class="header-right">
+          <div :id="documentActionsId" class="document-actions"></div>
           <button class="header-btn" @click="goToHome" title="返回前台" aria-label="返回前台">
             <House :size="18" aria-hidden="true" />
             <span v-if="!isQuestionEditor" class="header-btn-text">返回前台</span>
@@ -77,10 +76,7 @@
       <div class="page-content">
         <router-view v-slot="{ Component }">
           <transition name="page" mode="out-in">
-            <component
-              :is="Component"
-              v-bind="isQuestionEditor ? { actionsId: questionActionsId } : {}"
-            />
+            <component :is="Component" v-bind="pageActionProps" />
           </transition>
         </router-view>
       </div>
@@ -93,9 +89,8 @@
 <script setup lang="ts">
 import { ref, computed, useId } from 'vue'
 import {
+  BookOpenText,
   ChartNoAxesColumn,
-  ChevronLeft,
-  ChevronRight,
   Folder,
   House,
   LayoutGrid,
@@ -110,6 +105,7 @@ import { api } from '@/lib/request'
 import { useTheme } from '@/composables/useTheme'
 import Toast from '@/components/common/Toast.vue'
 import Drawer from '@/components/common/Drawer.vue'
+import SidebarEdgeToggle from '@/components/common/SidebarEdgeToggle.vue'
 import AdminSidebar from './AdminSidebar.vue'
 import { roleText } from '@/utils/common'
 
@@ -125,6 +121,7 @@ function showToast(type: 'success' | 'error' | 'warning' | 'info', message: stri
 const isCollapsed = ref(false)
 const sidebarId = useId()
 const questionActionsId = `question-actions-${useId()}`
+const documentActionsId = `document-actions-${useId()}`
 const mobileOpen = ref(false)
 // 主题状态与公开页共享同一份（composables/useTheme 模块级单例）
 const { isDark, toggleTheme } = useTheme()
@@ -160,6 +157,7 @@ const menuItems = computed(() => {
     { path: '/admin', name: '仪表盘', icon: ChartNoAxesColumn },
     { path: '/admin/questions', name: '题目管理', icon: Layers },
     { path: '/admin/categories', name: '分类管理', icon: Folder },
+    { path: '/admin/docs', name: '文档管理', icon: BookOpenText },
     { path: '/admin/apps', name: '应用管理', icon: LayoutGrid },
   ]
   if (authStore.isSuperAdmin) {
@@ -172,6 +170,12 @@ const menuItems = computed(() => {
 const isQuestionEditor = computed(
   () => route.name === 'admin-question-edit' || route.name === 'admin-question-create',
 )
+const isDocumentWorkspace = computed(() => route.matched.some(({ name }) => name === 'admin-docs'))
+const pageActionProps = computed(() => {
+  if (isQuestionEditor.value) return { actionsId: questionActionsId }
+  if (isDocumentWorkspace.value) return { actionsId: documentActionsId }
+  return {}
+})
 const currentPageTitle = computed(() => route.meta.title ?? '仪表盘')
 
 function toggleDark() {
@@ -229,55 +233,6 @@ function goToHome() {
 
 .sidebar.collapsed {
   width: 72px;
-}
-
-.sidebar-edge-toggle {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-start: calc(100% - 18px);
-  display: grid;
-  inline-size: 36px;
-  block-size: 44px;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transform: translateY(-50%);
-}
-
-.sidebar-edge-toggle::before {
-  position: absolute;
-  inline-size: 20px;
-  block-size: 32px;
-  border: 1px solid var(--border-color);
-  border-radius: 999px;
-  background: var(--bg-card);
-  box-shadow: var(--shadow-xs);
-  content: '';
-}
-
-.sidebar-edge-toggle svg {
-  position: relative;
-}
-
-.sidebar-edge-toggle:is(:hover, :focus-visible) {
-  color: var(--accent-text);
-}
-
-.sidebar-edge-toggle:is(:hover, :focus-visible)::before {
-  border-color: var(--accent-light);
-  background: var(--accent-bg);
-}
-
-.sidebar-edge-toggle:focus-visible {
-  outline: none;
-}
-
-.sidebar-edge-toggle:focus-visible::before {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -429,7 +384,14 @@ function goToHome() {
   padding: 24px;
 }
 
-.question-actions:empty {
+.docs-workspace .page-content {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.question-actions:empty,
+.document-actions:empty {
   display: none;
 }
 

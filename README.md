@@ -39,7 +39,7 @@
 | 音游实验室     | `/rhythm`            | 自动分析音乐节拍生成谱面的 4 键下落式音游                                                                                                                                                                                                                                                                     |
 | 星渊幸存者     | `/neon-survivor`     | 六分钟霓虹肉鸽射击：双摇杆战斗、随机强化与三阶段 Boss                                                                                                                                                                                                                                                         |
 | 游戏中心       | `/games`             | 汇总游戏入口、本机记录、每日挑战、赛车档案与成就                                                                                                                                                                                                                                                              |
-| 帮助文档       | `/docs`              | Markdown 文档中心（`src/docs/`）                                                                                                                                                                                                                                                                              |
+| 帮助文档       | `/docs`              | 数据库里的 Markdown 文档中心                                                                                                                                                                                                                                                                                   |
 
 股票行情、搜索、估值与 K 线统一经服务端查询腾讯。内部标的与 API 使用带市场前缀的身份（如 `sh000001`），保留市场和股票、指数、基金类型；六位代码可通过搜索查询，历史记录不做推断或迁移。行情先显示，历史数据随后加载；主行情、自选、模拟持仓和提醒共享批量报价。股票和基金使用前复权数据，指数使用普通日线；技术指标只接纳服务端明确确认收盘的日线，缺少确认日期的响应会被拒绝。财务与公告入口复用 westock 查询，需要登录。
 
@@ -89,7 +89,6 @@ pnpm dev
 ```
 
 默认启动在 `http://localhost:5173`，通过 `.env.development` 中的 `VITE_API_BASE_URL` 连接后端（默认 `http://localhost:3000`）。
-启动前会自动扫描 Markdown 并更新文档懒加载目录，无需手动运行 `docs:catalog`。
 
 ### 生产构建
 
@@ -191,15 +190,19 @@ pnpm publish:market ai-notes   # 只发布指定应用（改了哪个发哪个�
 
 授权闸门放在 `src/stores/market.ts` 的 `ensureConsent` 里（**fail-closed**），弹窗是挂在 `App.vue` 上的全局组件 `MarketPermissionDialog`。这样从市场列表、应用详情、工作区模板恢复、跨设备同步等任何入口安装 / 更新都必然经过确认，新增入口也不会漏；声明 0 权限的应用不打扰用户，更新时只对**新增**的权限再次确认。后台自动更新无人值守，走 `consent: 'skip'`，遇到新增权限就跳过并记入 `updateErrors`，绝不静默授权。
 
-> 后端配套接口：`/api/app-data`（云端 KV，按 userId + appId 隔离）与 `/api/app-ai`（受控 AI 代理，要求应用已声明 `ai` 权限）。开发者文档见 `src/docs/help/market-capabilities.md`。
+> 后端配套接口：`/api/app-data`（云端 KV，按 userId + appId 隔离）与 `/api/app-ai`（受控 AI 代理，要求应用已声明 `ai` 权限）。开发者文档见站内「帮助中心 → 市场应用可用能力」。
 
-## 面试文档维护
+## 文档维护
+
+在 `/admin/docs` 编辑帮助中心和知识库。链接使用 `/docs?doc=<id>` 或 `/docs?tab=kb&doc=<id>`。
 
 ```sh
-pnpm interview:validate # 检查题目覆盖、所属章节和答案代码块语法
+pnpm docs:validate                  # 从同级 VueChestServer 的数据库导出并校验
+pnpm docs:validate docs-backup.json # 校验指定的 JSON 快照
+pnpm interview:validate             # 只检查题目覆盖、所属章节和答案代码块语法
 ```
 
-新增题目时，同时在 `niuke.md` 和对应的 `niuke-*-full-qa.md` 中写入相同题目文本与答案即可。答案文档以题目文本作为三级标题，不维护全局编号或源文件行号。
+新增牛客题目时，在「牛客面试题库」和对应的标准答案文档中写入相同的题目文本。答案文档以题目文本作为三级标题。后端可使用 `pnpm --silent docs:export` 导出 JSON 快照。
 
 ## A 股短线交易知识库
 

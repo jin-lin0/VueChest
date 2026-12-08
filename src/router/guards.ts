@@ -1,5 +1,4 @@
 import type { Router } from 'vue-router'
-import { isKnowledgeDocId } from '@/docs/knowledge/access'
 import { useAuthStore } from '@/stores/auth'
 
 export function createRouterGuard(router: Router) {
@@ -12,9 +11,7 @@ export function createRouterGuard(router: Router) {
     const requiresSuperAdmin = to.meta.requiresSuperAdmin === true
     const requiresAdmin = to.meta.requiresAdmin === true
 
-    // /docs 同时承载公开帮助文档和管理员知识库：普通用户可访问前者，
-    // 但不能通过手动拼接 ?doc=xxx 绕过知识库 Tab 的前端隐藏。
-    if (to.path === '/docs' && isKnowledgeDocId(to.query.doc)) {
+    if (to.path === '/docs' && to.query.tab === 'kb') {
       if (!authStore.isAuthenticated) {
         return { path: '/login', query: { redirect: to.fullPath } }
       }

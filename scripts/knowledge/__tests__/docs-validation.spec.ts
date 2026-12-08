@@ -1,0 +1,59 @@
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+const validator = fileURLToPath(new URL('../validate-docs.mjs', import.meta.url))
+
+function checkSnapshot(markdown: string, interviewMarkdown = '# 内部') {
+  return spawnSync(process.execPath, [validator, '-'], {
+    input: JSON.stringify({
+      folders: [
+        { id: 'help-root', title: '帮助', collection: 'help', parentId: null, sortOrder: 0 },
+        { id: 'kb-interview', title: '面试', collection: 'kb', parentId: null, sortOrder: 0 },
+        {
+          id: 'interview-qa',
+          title: '问答',
+          collection: 'kb',
+          parentId: 'kb-interview',
+          sortOrder: 0,
+        },
+      ],
+      documents: [
+        { id: 'intro', folderId: 'help-root', title: '简介', markdown, sortOrder: 0 },
+        {
+          id: 'private',
+          folderId: 'interview-qa',
+          title: '内部',
+          markdown: interviewMarkdown,
+          sortOrder: 0,
+        },
+      ],
+    }),
+    encoding: 'utf8',
+  })
+}
+
+describe('数据库文档快照校验', () => {
+  it('从 JSON 校验新文档链接并保留代码示例里的文件路径', () => {
+    const result = checkSnapshot(
+      '[内部](/docs?tab=kb&doc=private)\n\n```md\n[示例](./sample.md)\n```',
+    )
+    expect(result.status, result.stderr).toBe(0)
+  })
+
+  it.each([
+    ['[缺失](/docs?doc=missing)', '站内链接无效'],
+    ['[错误栏目](/docs?doc=private)', '站内链接无效'],
+    ['[文件路径](./private.md)', '使用了文件路径链接'],
+  ])('拒绝失效的数据库文档链接 %s', (markdown, message) => {
+    const result = checkSnapshot(markdown)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(message)
+  })
+
+  it('检查从数据库导出的示例代码', () => {
+    const result = checkSnapshot('# 帮助', '```js\nconst = 1\n```')
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('代码语法校验失败')
+  })
+})

@@ -34,14 +34,11 @@ jobs:
       - name: 类型检查
         run: pnpm type-check
 
-      # 文档目录 / 结构 / 面试题库覆盖与代码块语法
-      - name: 文档与题库校验
-        run: pnpm docs:validate
-
+      # 文档校验器使用 JSON 测试数据，CI 不访问业务数据库。
       - name: 单元测试
         run: pnpm test
 
-      # build 内含 docs:catalog、首屏体积预算与路由体积预算
+      # build 内含首屏体积预算与路由体积预算
       - name: 构建并校验体积预算
         run: pnpm build
 

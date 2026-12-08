@@ -224,6 +224,24 @@ const router = createRouter({
           meta: { title: '分类管理' },
         },
         {
+          path: 'docs',
+          name: 'admin-docs',
+          component: () => import('../views/admin/DocumentManagement.vue'),
+          meta: { title: '文档管理' },
+          children: [
+            {
+              path: ':collection(help|kb)/new',
+              name: 'admin-doc-create',
+              component: () => import('../views/admin/DocumentEditor.vue'),
+            },
+            {
+              path: ':collection(help|kb)/:id/edit',
+              name: 'admin-doc-edit',
+              component: () => import('../views/admin/DocumentEditor.vue'),
+            },
+          ],
+        },
+        {
           path: 'apps',
           name: 'admin-apps',
           component: () => import('../views/admin/AppManagement.vue'),

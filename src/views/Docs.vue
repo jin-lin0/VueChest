@@ -11,12 +11,13 @@ import {
   shallowRef,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { helpSections } from '../docs/help'
-import { containsId, firstLeafIdOf, flattenDocs, folderIdsOfSections } from '../docs/tree'
+import { containsId, flattenDocs, folderIdsOfSections } from '../docs/tree'
 import type { DocItem, DocSection } from '../docs/types'
 import { isFolder } from '../docs/types'
+import { docLocation, docSections, fetchDocCatalog, type DocCollection } from '@/docs/api'
 import { useTheme } from '../composables/useTheme'
 import { renderMarkdown, extractToc } from '@/lib/markdown'
+import '@/styles/document-typography.css'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import DonatePanel from '@/components/business/DonatePanel.vue'
@@ -42,7 +43,7 @@ const scroller = ref<HTMLElement | null>(null)
 const expandedMap = reactive<Record<string, boolean>>({})
 provide(DOC_EXPANDED_KEY, expandedMap)
 
-type DocTab = 'help' | 'kb'
+type DocTab = DocCollection
 type FolderDepthPreference = 'active' | '1' | '2' | '3' | 'all'
 
 interface FolderDepthSettings {
@@ -176,29 +177,15 @@ const tocOpen = ref(false)
 
 // ---- 顶部 Tab：帮助中心 / 知识库 ----
 const canAccessKnowledgeBase = computed(() => authStore.isAdmin)
-const knowledgeSections = shallowRef<DocSection[]>([])
-let knowledgeLoadPromise: Promise<DocSection[]> | null = null
-
-async function loadKnowledgeSections() {
-  if (!canAccessKnowledgeBase.value) return []
-  knowledgeLoadPromise ??= import('../docs/knowledge').then((module) => module.knowledgeSections)
-  knowledgeSections.value = await knowledgeLoadPromise
-  return knowledgeSections.value
-}
-
-const kbAllDocs = computed(() =>
-  flattenDocs(knowledgeSections.value.flatMap((section) => section.items)),
-)
+const sections = shallowRef<Partial<Record<DocTab, DocSection[]>>>({})
+const catalogLoading = ref(true)
+const catalogError = ref('')
+const catalogRetry = ref(0)
+const isKnowledgeRoute = computed(() => route.query.tab === 'kb')
 const activeTab = computed<DocTab>(() =>
-  canAccessKnowledgeBase.value &&
-  route.query.doc &&
-  kbAllDocs.value.some((d) => d.id === route.query.doc)
-    ? 'kb'
-    : 'help',
+  canAccessKnowledgeBase.value && isKnowledgeRoute.value ? 'kb' : 'help',
 )
-const currentSections = computed(() =>
-  activeTab.value === 'kb' ? knowledgeSections.value : helpSections,
-)
+const currentSections = computed(() => sectionsOf(activeTab.value))
 const currentAllDocs = computed(() => flattenDocs(currentSections.value.flatMap((s) => s.items)))
 const initializedFolderDefaults = new Set<DocTab>()
 
@@ -209,7 +196,7 @@ function folderDepthLimit(preference: FolderDepthPreference): number | 'all' {
 }
 
 function sectionsOf(tab: DocTab): DocSection[] {
-  return tab === 'kb' ? knowledgeSections.value : helpSections
+  return sections.value[tab] ?? []
 }
 
 function applyFolderDepth(tab: DocTab) {
@@ -243,22 +230,16 @@ function updateFolderDepth(tab: DocTab, value: string | number) {
   }
 }
 
-function firstDocIdOf(tab: DocTab): string | undefined {
-  const sections = tab === 'kb' ? knowledgeSections.value : helpSections
-  return firstLeafIdOf(sections)
-}
-
-async function selectTab(tab: DocTab) {
-  if (tab === 'kb' && !canAccessKnowledgeBase.value) return
-  if (tab === 'kb') await loadKnowledgeSections()
-  const id = firstDocIdOf(tab)
-  if (id) selectDoc(id)
+function selectTab(tab: DocTab) {
+  navigateDoc(tab)
 }
 
 const activeDoc = computed(() => {
   const hasBody = (doc: DocItem) => Boolean(doc.content || doc.loadContent)
-  const found = currentAllDocs.value.find((doc) => doc.id === route.query.doc && hasBody(doc))
-  return found ?? currentAllDocs.value.find(hasBody) ?? currentAllDocs.value[0]
+  const id = route.query.doc
+  return id
+    ? currentAllDocs.value.find((doc) => doc.id === id && hasBody(doc))
+    : currentAllDocs.value.find(hasBody)
 })
 
 const activeContent = ref('')
@@ -300,18 +281,17 @@ function onScroll() {
 }
 
 watch(
-  () => activeDoc.value?.id,
-  async (id) => {
+  activeDoc,
+  async (doc) => {
     const version = ++docLoadVersion
     closeFolderContextMenu()
     activeHeading.value = ''
     activeContent.value = ''
     docLoadError.value = ''
     // 切换文档时只打开其所属路径的文件夹，不收起其它文件夹
-    if (id) ensureAncestorsOpen(id)
-    const doc = activeDoc.value
+    docLoading.value = Boolean(doc)
     if (!doc) return
-    docLoading.value = true
+    ensureAncestorsOpen(doc.id)
     try {
       const content = doc.content ?? (await doc.loadContent?.()) ?? ''
       if (version !== docLoadVersion) return
@@ -327,24 +307,42 @@ watch(
   },
   { immediate: true },
 )
-watch(activeTab, (tab) => {
-  initializeFolderDefaults(tab)
-  if (activeDoc.value?.id) ensureAncestorsOpen(activeDoc.value.id)
-})
 watch(
-  canAccessKnowledgeBase,
-  (canAccess) => {
-    if (canAccess) {
-      void loadKnowledgeSections()
-      return
+  [activeTab, catalogRetry],
+  async ([tab], _, onCleanup) => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    catalogError.value = ''
+    catalogLoading.value = !sections.value[tab]
+    try {
+      if (!sections.value[tab]) {
+        const catalog = await fetchDocCatalog(tab, controller.signal)
+        if (controller.signal.aborted) return
+        sections.value = { ...sections.value, [tab]: docSections(tab, catalog) }
+      }
+      initializeFolderDefaults(tab)
+      if (activeDoc.value?.id) ensureAncestorsOpen(activeDoc.value.id)
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        catalogError.value = error instanceof Error ? error.message : '文档目录加载失败'
+      }
+    } finally {
+      if (!controller.signal.aborted) catalogLoading.value = false
     }
-    const shouldLeaveKnowledgeRoute =
-      route.query.doc && kbAllDocs.value.some((doc) => doc.id === route.query.doc)
-    knowledgeSections.value = []
-    if (shouldLeaveKnowledgeRoute) router.replace('/docs')
   },
   { immediate: true },
 )
+watch([() => route.hash, activeContent], async ([hash, content]) => {
+  if (!hash || !content) return
+  await nextTick()
+  if (route.hash === hash && activeContent.value === content) scrollToHeading(hash.slice(1))
+})
+watch(canAccessKnowledgeBase, (canAccess) => {
+  if (canAccess) return
+  sections.value = { help: sections.value.help }
+  initializedFolderDefaults.delete('kb')
+  if (isKnowledgeRoute.value) router.replace('/docs')
+})
 onMounted(() => {
   // 帮助中心默认全开；知识库默认只开一级分类，再补开当前文档所在路径。
   initializeFolderDefaults(activeTab.value)
@@ -360,22 +358,26 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onWindowKeydown)
 })
 
-function selectDoc(id: string) {
-  router.push({ path: '/docs', query: { doc: id } })
+function navigateDoc(tab: DocTab, id?: string) {
+  router.push(docLocation(tab, id))
   nextTick(() => scroller.value?.scrollTo({ top: 0 }))
   tocOpen.value = false
 }
 
-// 将文档内的相对 .md 链接（如 ./market-upload.md）在站内导航，而非发起文件请求
-function onContentClick(e: MouseEvent) {
-  const anchor = (e.target as HTMLElement).closest('a')
-  if (!anchor) return
-  const href = anchor.getAttribute('href') || ''
-  const match = href.match(/\.\/([\w-]+)\.md/)
-  if (match) {
-    e.preventDefault()
-    selectDoc(match[1])
-  }
+function selectDoc(id: string) {
+  navigateDoc(activeTab.value, id)
+}
+
+function onContentClick(event: MouseEvent) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const anchor = (event.target as Element).closest('a')
+  const href = anchor?.getAttribute('href')
+  if (!href?.startsWith('/docs?') || anchor?.target || anchor?.hasAttribute('download')) return
+  event.preventDefault()
+  void router.push(href).then(() => {
+    if (!route.hash) scroller.value?.scrollTo({ top: 0 })
+  })
+  tocOpen.value = false
 }
 </script>
 
@@ -611,19 +613,31 @@ function onContentClick(e: MouseEvent) {
           class="docs-donate"
         />
 
-        <div v-if="docLoading" class="docs-loading" role="status">
+        <div v-if="catalogLoading || docLoading" class="docs-loading" role="status">
           <span></span><strong>正在加载文档</strong>
+        </div>
+        <div v-else-if="catalogError" class="docs-loading error" role="alert">
+          <strong>{{ catalogError }}</strong>
+          <button type="button" class="docs-header-btn" @click="catalogRetry++">重试</button>
         </div>
         <div v-else-if="docLoadError" class="docs-loading error" role="alert">
           <strong>{{ docLoadError }}</strong>
         </div>
-        <article
-          v-else
-          class="docs-content"
-          ref="contentRef"
-          v-html="html"
-          @click="onContentClick"
-        ></article>
+        <div v-else-if="!activeDoc" class="docs-loading" role="status">
+          <strong>{{ route.query.doc ? '文档不存在' : '暂无文档' }}</strong>
+          <button
+            v-if="route.query.doc"
+            type="button"
+            class="docs-header-btn"
+            @click="selectTab(activeTab)"
+          >
+            返回目录
+          </button>
+        </div>
+        <article v-else class="docs-content" ref="contentRef" @click="onContentClick">
+          <h1 v-if="!/^<h1[\s>]/i.test(html.trimStart())">{{ activeDoc.title }}</h1>
+          <div v-html="html"></div>
+        </article>
 
         <DonorsWall v-if="activeDoc?.id === 'site-donate'" class="docs-donate" />
       </main>
@@ -1052,38 +1066,17 @@ function onContentClick(e: MouseEvent) {
   border-radius: var(--radius-lg);
   padding: var(--space-8) var(--space-8);
   box-shadow: var(--shadow-sm);
-  line-height: 1.75;
-  font-size: var(--font-size-body-lg);
-  color: var(--text-body);
   overflow-x: auto;
   overflow-wrap: break-word;
   word-break: break-word;
   scroll-margin-top: 72px;
 }
 
-/* ---------- Markdown 正文样式（作用于 v-html 内部） ---------- */
-.docs-content :deep(h1) {
-  font-size: var(--font-size-5xl);
-  color: var(--text-primary);
-  margin: 0 0 var(--space-5);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--border-light);
-  scroll-margin-top: 72px;
-}
-.docs-content :deep(h2) {
-  font-size: var(--font-size-heading);
-  color: var(--text-primary);
-  margin: var(--space-7) 0 var(--space-3);
-  scroll-margin-top: 72px;
-}
+/* 目录锚点让出阅读页顶栏空间。 */
+.docs-content :deep(h1),
+.docs-content :deep(h2),
 .docs-content :deep(h3) {
-  font-size: var(--font-size-title-lg);
-  color: var(--text-primary);
-  margin: var(--space-5) 0 var(--space-2);
   scroll-margin-top: 72px;
-}
-.docs-content :deep(p) {
-  margin: var(--space-3) 0;
 }
 .docs-content :deep(ul),
 .docs-content :deep(ol) {
@@ -1093,26 +1086,12 @@ function onContentClick(e: MouseEvent) {
 .docs-content :deep(li) {
   margin: var(--space-1) 0;
 }
-.docs-content :deep(a) {
-  color: var(--accent-text);
-  text-decoration: none;
-  border-bottom: 1px solid transparent;
-  transition: var(--transition-fast);
-}
-.docs-content :deep(a:hover) {
-  border-bottom-color: var(--accent);
-}
-.docs-content :deep(strong) {
-  color: var(--text-primary);
-  font-weight: 700;
-}
 
 /* 表格 */
 .docs-content :deep(table) {
   width: 100%;
   border-collapse: collapse;
   margin: var(--space-4) 0;
-  font-size: var(--font-size-body);
 }
 .docs-content :deep(th),
 .docs-content :deep(td) {
@@ -1124,35 +1103,11 @@ function onContentClick(e: MouseEvent) {
 }
 .docs-content :deep(th) {
   background: var(--bg-subtle);
-  color: var(--text-primary);
-  font-weight: 600;
 }
 .docs-content :deep(tr:nth-child(even) td) {
   background: var(--bg-hover);
 }
 
-/* 引用块（注意 / 提示） */
-.docs-content :deep(blockquote) {
-  margin: var(--space-4) 0;
-  padding: var(--space-3) var(--space-4);
-  border-left: 4px solid var(--accent);
-  background: var(--accent-bg);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  color: var(--text-body);
-}
-.docs-content :deep(blockquote p) {
-  margin: var(--space-1) 0;
-}
-
-/* 行内代码 */
-.docs-content :deep(code) {
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-  font-size: 0.88em;
-  background: var(--bg-subtle);
-  color: var(--accent-text);
-  padding: 2px 6px;
-  border-radius: var(--radius-xs);
-}
 /* 代码块：固定深色面板，适配亮/暗两种主题 */
 .docs-content :deep(pre) {
   margin: var(--space-4) 0;
@@ -1304,7 +1259,6 @@ function onContentClick(e: MouseEvent) {
   }
   .docs-content {
     padding: var(--space-4);
-    font-size: var(--font-size-body);
   }
   .docs-title {
     font-size: var(--font-size-body-lg);

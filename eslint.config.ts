@@ -15,7 +15,6 @@ export default defineConfigWithVueTs(
     '**/dist-ssr/**',
     '**/coverage/**',
     'public/vendor/**',
-    'src/docs/knowledge/generated-catalog.ts',
   ]),
 
   pluginVue.configs['flat/essential'],

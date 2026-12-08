@@ -25,6 +25,7 @@ import { getStorage, setStorage } from '@/lib/storage'
 import { useToast } from '@/composables/useToast'
 import { loadBuiltinAppCommandProviders } from '@/apps/app-commands'
 import type { AppCommandOutcome, AppCommandProvider } from '@/lib/app-command'
+import { docCollectionLabels, docLocation, fetchDocCatalog, type DocCollection } from '@/docs/api'
 
 /** 面板异步加载，显隐由父级 open 控制。 */
 const props = defineProps<{ open: boolean; initialQuery: string }>()
@@ -255,42 +256,11 @@ const dataCommands = computed<CommandItem[]>(() =>
   })),
 )
 
-// 帮助文档检索：文档注册表内联了全部 Markdown，体积较大，
-// 因此只在用户真正输入关键词时才懒加载，避免进入首屏依赖。
-const docsCommands = shallowRef<CommandItem[]>([])
-let docsLoaded = false
-let docsLoading: Promise<void> | null = null
-
-function ensureDocCommands(): Promise<void> {
-  if (docsLoaded) return Promise.resolve()
-  if (docsLoading) return docsLoading
-  docsLoading = (async () => {
-    try {
-      const [{ allDocs }, { isFolder }] = await Promise.all([
-        import('@/docs'),
-        import('@/docs/types'),
-      ])
-      docsCommands.value = allDocs
-        .filter((doc) => !isFolder(doc) && (doc.content || doc.loadContent))
-        .map((doc) => ({
-          id: `doc-${doc.id}`,
-          type: 'navigation' as const,
-          label: doc.title,
-          description: '帮助文档',
-          icon: BookOpenText,
-          route: `/docs?doc=${encodeURIComponent(doc.id)}`,
-          keywords: `文档 帮助 docs guide ${doc.title} ${doc.id}`,
-          kindLabel: '文档',
-        }))
-      docsLoaded = true
-    } catch {
-      // 文档检索不可用不影响其它命令
-    } finally {
-      docsLoading = null
-    }
-  })()
-  return docsLoading
-}
+const docsByCollection = shallowRef<Partial<Record<DocCollection, CommandItem[]>>>({})
+const docsCommands = computed(() => [
+  ...(docsByCollection.value.help ?? []),
+  ...(authStore.isAdmin ? (docsByCollection.value.kb ?? []) : []),
+])
 
 const appActionCommands = computed<CommandItem[]>(() => {
   // App 内的动态命令（如流水线预设）需要在每次打开面板时重新读取。
@@ -433,9 +403,42 @@ const handleKeydown = (event: KeyboardEvent) => {
 
 watch(query, () => {
   selectedIndex.value = 0
-  // 输入两个及以上字符才触发文档懒加载，避免打开面板就下载文档注册表
-  if (query.value.trim().length >= 2) void ensureDocCommands()
 })
+
+watch(
+  [isOpen, () => query.value.trim().length >= 2, () => authStore.isAdmin],
+  ([open, search, admin], _, onCleanup) => {
+    docsByCollection.value = {}
+    if (!open || !search) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    const collections: DocCollection[] = admin ? ['help', 'kb'] : ['help']
+    for (const collection of collections) {
+      void fetchDocCatalog(collection, controller.signal)
+        .then(({ documents }) => {
+          if (controller.signal.aborted) return
+          const label = docCollectionLabels[collection]
+          docsByCollection.value = {
+            ...docsByCollection.value,
+            [collection]: documents.map((doc) => ({
+              id: `doc-${doc.id}`,
+              type: 'navigation',
+              label: doc.title,
+              description: label,
+              icon: BookOpenText,
+              route: router.resolve(docLocation(collection, doc.id)).fullPath,
+              keywords: `文档 ${label} docs guide ${doc.title} ${doc.id}`,
+              kindLabel: '文档',
+            })),
+          }
+        })
+        .catch(() => {
+          /* 文档检索不可用不影响其他命令。 */
+        })
+    }
+  },
+  { immediate: true },
+)
 
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)

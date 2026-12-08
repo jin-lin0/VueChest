@@ -7,7 +7,18 @@ import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 
 defineOptions({ name: 'QuestionMarkdownEditor' })
-defineProps<{ error?: string }>()
+withDefaults(
+  defineProps<{
+    error?: string
+    heading?: string
+    placeholder?: string
+    sanitize?: (html: string) => string
+  }>(),
+  {
+    heading: '参考答案',
+    placeholder: '输入参考答案，支持 Markdown 和代码块',
+  },
+)
 
 const model = defineModel<string>({ required: true })
 const { isDark } = useTheme()
@@ -87,9 +98,9 @@ const toolbars: ToolbarNames[] = [
 </script>
 
 <template>
-  <section class="answer-section" aria-label="参考答案">
+  <section class="answer-section" :aria-label="heading">
     <div class="answer-heading">
-      <h2>参考答案</h2>
+      <h2>{{ heading }}</h2>
       <div :id="modeTarget"></div>
     </div>
     <p v-if="error" class="answer-error" role="alert">{{ error }}</p>
@@ -102,7 +113,8 @@ const toolbars: ToolbarNames[] = [
       :read-only="viewMode === 'preview'"
       :preview="viewMode !== 'edit'"
       :code-style-reverse="false"
-      placeholder="输入参考答案，支持 Markdown 和代码块"
+      :placeholder="placeholder"
+      :sanitize="sanitize"
       no-prettier
       no-upload-img
       language="zh-CN"

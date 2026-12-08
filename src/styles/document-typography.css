@@ -1,0 +1,129 @@
+/* 文档阅读、可视化编辑和源码预览使用同一套正文排版。 */
+:is(
+  .docs-content,
+  .visual-editor .milkdown .ProseMirror,
+  .document-source-editor .md-editor .md-editor-preview
+) {
+  font-family: var(--font-sans);
+  font-size: var(--font-size-body-lg);
+  line-height: 1.75;
+  color: var(--text-body);
+
+  & :is(h1, h2, h3, h4, h5, h6) {
+    margin: var(--space-5) 0 var(--space-2);
+    padding: 0;
+    border: 0;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-weight: 700;
+    line-height: 1.4;
+  }
+
+  & h1 {
+    font-size: var(--font-size-5xl);
+    margin: 0 0 var(--space-5);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  & h2 {
+    font-size: var(--font-size-4xl);
+    margin: var(--space-7) 0 var(--space-3);
+  }
+
+  & h3 {
+    font-size: var(--font-size-title-lg);
+  }
+
+  & h4 {
+    font-size: var(--font-size-title);
+  }
+
+  & :is(h5, h6) {
+    font-size: var(--font-size-body);
+  }
+
+  & h6 {
+    color: var(--text-secondary);
+  }
+
+  & p {
+    margin: var(--space-3) 0;
+    padding: 0;
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  & :is(li, th, td) p {
+    margin: 0;
+  }
+
+  & strong {
+    color: var(--text-primary);
+    font-weight: 700;
+  }
+
+  & a {
+    color: var(--accent-text);
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+  }
+
+  & a:hover {
+    border-bottom-color: var(--accent);
+  }
+
+  & blockquote {
+    box-sizing: border-box;
+    margin: var(--space-4) 0;
+    padding: var(--space-3) var(--space-4);
+    border: 0;
+    border-left: 4px solid var(--accent);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    background: var(--accent-bg);
+    color: var(--text-body);
+    font-size: inherit;
+    line-height: inherit;
+  }
+
+  & blockquote::before {
+    content: none;
+  }
+
+  & blockquote p {
+    margin: var(--space-1) 0;
+  }
+
+  & code {
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  }
+
+  & code:not(pre code) {
+    display: inline;
+    padding: 2px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--bg-subtle);
+    color: var(--accent-text);
+    font-size: 0.88em;
+    line-height: inherit;
+  }
+
+  & table {
+    font-size: var(--font-size-body);
+  }
+
+  & th {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 480px) {
+  :is(
+    .docs-content,
+    .visual-editor .milkdown .ProseMirror,
+    .document-source-editor .md-editor .md-editor-preview
+  ) {
+    font-size: var(--font-size-body);
+  }
+}
