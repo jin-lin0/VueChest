@@ -1,3 +1,5 @@
+import type { MarkdownEditorPreferences } from '@/components/common/MarkdownEditor.vue'
+
 export interface DocItem {
   /** 文档或目录的标识，文档 id 用于路由参数 doc。 */
   id: string
@@ -22,10 +24,9 @@ export function isFolder(item: DocItem): boolean {
   return Array.isArray(item.children) && item.children.length > 0
 }
 
-export type DocEditorMode = 'visual' | 'source'
+export type DocFolderDepth = 'active' | '1' | '2'
 
-export interface DocEditorPreferences {
-  defaultMode: DocEditorMode
+export interface DocEditorPreferences extends MarkdownEditorPreferences {
+  folderDepth: DocFolderDepth
   hideTitle: boolean
-  hideModeSwitcher: boolean
 }

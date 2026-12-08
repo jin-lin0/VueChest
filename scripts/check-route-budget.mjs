@@ -13,6 +13,10 @@ const stockResearchEntries = [
   { source: 'src/apps/stock/components/OverviewPanel.vue' },
   { source: 'src/apps/stock/components/StockChart.vue' },
 ]
+const questionEditorEntry = () =>
+  manifest['src/views/admin/QuestionEditor.vue']
+    ? 'src/views/admin/QuestionEditor.vue'
+    : Object.keys(manifest).find((key) => key.startsWith('_QuestionEditor-'))
 
 const routeBudgets = [
   {
@@ -102,15 +106,17 @@ const routeBudgets = [
     resolveKey: () => 'src/apps/racing/App.vue',
   },
   {
-    name: '题目编辑器',
-    // Markdown 编辑器在页面首帧就渲染，虽然通过 defineAsyncComponent 拆包，
-    // 仍属于首次进入成本。该后台页面允许更高预算，但必须如实计入编辑器 chunk。
+    name: '题目编辑器（Markdown）',
+    // 按保存的偏好加载其中一个编辑器，两种首屏分别核算。
     budget: 400 * 1024,
-    resolveKey: () =>
-      manifest['src/views/admin/QuestionEditor.vue']
-        ? 'src/views/admin/QuestionEditor.vue'
-        : Object.keys(manifest).find((key) => key.startsWith('_QuestionEditor-')),
-    eagerDynamic: [{ name: 'QuestionMarkdownEditor' }],
+    resolveKey: questionEditorEntry,
+    eagerDynamic: [{ name: 'MarkdownSourceEditor' }],
+  },
+  {
+    name: '题目编辑器（可视化）',
+    budget: 400 * 1024,
+    resolveKey: questionEditorEntry,
+    eagerDynamic: [{ name: 'VisualMarkdownEditor' }],
   },
 ]
 

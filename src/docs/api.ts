@@ -18,11 +18,11 @@ export interface DocSummary {
   id: string
   folderId: string
   title: string
+  version: number
 }
 
 export interface DocDetail extends DocSummary {
   markdown: string
-  version: number
 }
 
 export interface DocCatalog {

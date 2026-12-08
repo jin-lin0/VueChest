@@ -6,17 +6,17 @@ import 'md-editor-v3/lib/style.css'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 
-defineOptions({ name: 'QuestionMarkdownEditor' })
 withDefaults(
   defineProps<{
-    error?: string
     heading?: string
     placeholder?: string
     sanitize?: (html: string) => string
+    hideHeading?: boolean
+    readonly?: boolean
   }>(),
   {
-    heading: '参考答案',
-    placeholder: '输入参考答案，支持 Markdown 和代码块',
+    heading: 'Markdown 正文',
+    placeholder: '输入 Markdown 正文',
   },
 )
 
@@ -98,19 +98,18 @@ const toolbars: ToolbarNames[] = [
 </script>
 
 <template>
-  <section class="answer-section" :aria-label="heading">
-    <div class="answer-heading">
-      <h2>{{ heading }}</h2>
+  <section class="markdown-source" :aria-label="heading">
+    <div class="source-heading">
+      <h2 v-if="!hideHeading">{{ heading }}</h2>
       <div :id="modeTarget"></div>
     </div>
-    <p v-if="error" class="answer-error" role="alert">{{ error }}</p>
     <MdEditor
       ref="editor"
       v-model="model"
-      :class="`answer-markdown view-${viewMode}`"
+      :class="`source-input view-${viewMode}`"
       :toolbars="toolbars"
       :theme="isDark ? 'dark' : 'light'"
-      :read-only="viewMode === 'preview'"
+      :read-only="readonly || viewMode === 'preview'"
       :preview="viewMode !== 'edit'"
       :code-style-reverse="false"
       :placeholder="placeholder"
@@ -122,7 +121,7 @@ const toolbars: ToolbarNames[] = [
       <template #defToolbars>
         <NormalToolbar
           title="美化"
-          :disabled="formatting || viewMode === 'preview' || !model.trim()"
+          :disabled="readonly || formatting || viewMode === 'preview' || !model.trim()"
           @on-click="formatMarkdown"
         >
           <WandSparkles :size="16" aria-hidden="true" />
@@ -148,7 +147,7 @@ const toolbars: ToolbarNames[] = [
 </template>
 
 <style scoped>
-.answer-section {
+.markdown-source {
   display: flex;
   flex: 1;
   min-width: 0;
@@ -156,7 +155,7 @@ const toolbars: ToolbarNames[] = [
   gap: 14px;
 }
 
-.answer-heading {
+.source-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -164,19 +163,16 @@ const toolbars: ToolbarNames[] = [
   gap: 8px;
 }
 
-.answer-heading h2 {
+.source-heading h2 {
   margin: 0;
   font-size: var(--font-size-heading);
   font-weight: 700;
 }
-
-.answer-error {
-  margin: 0;
-  color: var(--danger-text);
-  font-size: var(--font-size-small);
+.source-heading > div {
+  margin-inline-start: auto;
 }
 
-.answer-markdown.md-editor {
+.source-input.md-editor {
   --md-color: var(--text-primary);
   --md-bk-color: var(--bg-card);
   --md-bk-color-outstand: var(--bg-subtle);
@@ -189,26 +185,26 @@ const toolbars: ToolbarNames[] = [
   border-radius: 12px;
 }
 
-.answer-markdown :deep(.md-editor-toolbar-wrapper) {
+.source-input :deep(.md-editor-toolbar-wrapper) {
   padding: 7px 10px;
 }
 
-.answer-markdown :deep(.md-editor-toolbar),
-.answer-markdown :deep(.md-editor-toolbar-left) {
+.source-input :deep(.md-editor-toolbar),
+.source-input :deep(.md-editor-toolbar-left) {
   flex-wrap: wrap;
   gap: 4px 1px;
 }
 
-.answer-markdown :deep(.md-editor-toolbar-right) {
+.source-input :deep(.md-editor-toolbar-right) {
   gap: 8px;
   margin-inline-start: auto;
 }
 
-.answer-markdown :deep(.md-editor-toolbar-item) {
+.source-input :deep(.md-editor-toolbar-item) {
   margin-inline: 1px;
 }
 
-.answer-markdown :deep(.md-editor-toolbar-item[title='块级代码']) {
+.source-input :deep(.md-editor-toolbar-item[title='块级代码']) {
   flex-direction: row;
   gap: 4px;
   min-height: 28px;
@@ -216,14 +212,14 @@ const toolbars: ToolbarNames[] = [
   border-radius: 6px;
 }
 
-.answer-markdown :deep(.md-editor-toolbar-item[title='块级代码']::after) {
+.source-input :deep(.md-editor-toolbar-item[title='块级代码']::after) {
   font-size: var(--font-size-meta);
   white-space: nowrap;
   content: '代码块';
 }
 
-.answer-markdown.view-preview :deep(.md-editor-input-wrapper),
-.answer-markdown.view-edit :deep(.md-editor-preview-wrapper) {
+.source-input.view-preview :deep(.md-editor-input-wrapper),
+.source-input.view-edit :deep(.md-editor-preview-wrapper) {
   visibility: hidden;
 }
 
@@ -257,11 +253,11 @@ const toolbars: ToolbarNames[] = [
   height: auto;
 }
 
-.answer-markdown :deep(.md-editor-resize-operate) {
+.source-input :deep(.md-editor-resize-operate) {
   background: var(--border-light);
 }
 
-.answer-markdown[data-theme='light'] :deep(.md-editor-preview) {
+.source-input[data-theme='light'] :deep(.md-editor-preview) {
   --md-theme-code-block-bg-color: var(--bg-subtle);
   --md-theme-code-before-bg-color: var(--bg-subtle);
   --md-theme-code-block-color: var(--text-primary);
@@ -269,16 +265,16 @@ const toolbars: ToolbarNames[] = [
   --md-theme-code-block-radius: 8px;
 }
 
-.answer-markdown :deep(.md-editor-code-flag) {
+.source-input :deep(.md-editor-code-flag) {
   display: none;
 }
 
-.answer-markdown :deep(.md-editor-code-action) {
+.source-input :deep(.md-editor-code-action) {
   width: 100%;
   padding-inline: 12px;
 }
 
-.answer-markdown :deep(.md-editor-code-lang) {
+.source-input :deep(.md-editor-code-lang) {
   margin-inline-end: auto;
 }
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
-import { Check, ChevronRight, FileText, Folder, FolderOpen, Plus } from '@lucide/vue'
+import { Check, ChevronRight, FileText, Folder, FolderOpen, Plus, Trash2 } from '@lucide/vue'
 import type { DocCatalog, DocCollection, DocFolder, DocSummary } from '@/docs/api'
+import type { DocFolderDepth } from '@/docs/types'
 
 const props = defineProps<{
   catalog: DocCatalog
@@ -10,8 +11,16 @@ const props = defineProps<{
   activeDocument?: string
   search?: string
   pickFolder?: boolean
+  defaultDepth?: DocFolderDepth
+  canDelete?: boolean
+  deletePending?: boolean
 }>()
-const emit = defineEmits<{ open: [id: string]; create: [folder: string]; pick: [folder: string] }>()
+const emit = defineEmits<{
+  open: [id: string]
+  create: [folder: string]
+  pick: [folder: string]
+  delete: [doc: DocSummary]
+}>()
 
 const expanded = reactive(new Set<string>())
 const folders = computed(() => new Map(props.catalog.folders.map((folder) => [folder.id, folder])))
@@ -22,23 +31,31 @@ function foldersWithin(parentId: string | null) {
   return props.catalog.folders.filter((folder) => folder.parentId === parentId)
 }
 
+function openActivePath() {
+  const { activeFolder, defaultDepth } = props
+  let folder = activeFolder
+    ? folders.value.get(activeFolder)
+    : defaultDepth === undefined
+      ? foldersWithin(null)[0]
+      : undefined
+  while (folder) {
+    expanded.add(folder.id)
+    folder = folder.parentId ? folders.value.get(folder.parentId) : undefined
+  }
+}
+
 watch(
-  () => props.collection,
-  () => expanded.clear(),
-)
-watch(
-  [folders, () => props.activeFolder],
-  ([map, active]) => {
-    let folder = active
-      ? map.get(active)
-      : props.catalog.folders.find(({ parentId }) => parentId === null)
-    while (folder) {
-      expanded.add(folder.id)
-      folder = folder.parentId ? map.get(folder.parentId) : undefined
+  [() => props.catalog.folders, () => props.collection, () => props.defaultDepth],
+  ([catalogFolders, , depth]) => {
+    expanded.clear()
+    for (const folder of catalogFolders) {
+      if (depth === '2' || (depth === '1' && folder.parentId === null)) expanded.add(folder.id)
     }
+    openActivePath()
   },
   { immediate: true },
 )
+watch([() => props.activeFolder, () => props.activeDocument], openActivePath)
 
 function canContainDocs(folder: DocFolder) {
   return props.collection === 'help' || folder.parentId !== null
@@ -108,7 +125,7 @@ function openFolder(folder: DocFolder) {
         <button
           v-if="!pickFolder && canContainDocs(row.folder)"
           type="button"
-          class="folder-add"
+          class="tree-action"
           :aria-label="`在「${row.folder.title}」中新建文档`"
           :title="`在「${row.folder.title}」中新建文档`"
           @click="emit('create', row.folder.id)"
@@ -117,7 +134,12 @@ function openFolder(folder: DocFolder) {
         </button>
       </li>
       <template v-else>
-        <li v-for="doc in row.documents" :key="doc.id" :style="{ '--depth': row.depth }">
+        <li
+          v-for="doc in row.documents"
+          :key="doc.id"
+          class="document-row"
+          :style="{ '--depth': row.depth }"
+        >
           <button
             type="button"
             class="tree-label document-label"
@@ -127,6 +149,17 @@ function openFolder(folder: DocFolder) {
             @click="emit('open', doc.id)"
           >
             <FileText :size="15" aria-hidden="true" /><span>{{ doc.title }}</span>
+          </button>
+          <button
+            v-if="canDelete"
+            type="button"
+            class="tree-action tree-delete"
+            :aria-label="`删除「${doc.title}」`"
+            :title="`删除「${doc.title}」`"
+            :disabled="deletePending"
+            @click="emit('delete', doc)"
+          >
+            <Trash2 :size="15" aria-hidden="true" />
           </button>
         </li>
       </template>
@@ -141,13 +174,14 @@ function openFolder(folder: DocFolder) {
   padding: 0;
   list-style: none;
 }
-.folder-row {
+.folder-row,
+.document-row {
   display: flex;
   align-items: center;
   gap: 2px;
 }
 .tree-label,
-.folder-add {
+.tree-action {
   display: flex;
   align-items: center;
   min-height: 34px;
@@ -191,7 +225,7 @@ function openFolder(folder: DocFolder) {
   visibility: hidden;
 }
 .tree-label:hover,
-.folder-add:hover {
+.tree-action:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -200,9 +234,25 @@ function openFolder(folder: DocFolder) {
   color: var(--accent-text);
   font-weight: 600;
 }
-.folder-add {
+.tree-action {
   flex: 0 0 34px;
   justify-content: center;
+}
+.tree-delete {
+  color: var(--text-muted);
+}
+.tree-delete:hover:not(:disabled) {
+  color: var(--danger-text);
+}
+.tree-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .document-row:not(:hover):not(:has(:focus-visible)) .tree-delete {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .tree-empty {
   padding: 10px;

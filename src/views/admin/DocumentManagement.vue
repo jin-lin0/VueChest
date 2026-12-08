@@ -12,10 +12,16 @@ import {
 } from 'vue'
 import { isNavigationFailure, useRoute, useRouter } from 'vue-router'
 import { BookOpenText, PanelLeftOpen, Plus, Search, Settings } from '@lucide/vue'
+import CustomSelect from '@/components/common/CustomSelect.vue'
 import Drawer from '@/components/common/Drawer.vue'
+import MarkdownEditorSettings from '@/components/common/MarkdownEditorSettings.vue'
 import SidebarEdgeToggle from '@/components/common/SidebarEdgeToggle.vue'
+import { useConfirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
 import { STORAGE_KEYS } from '@/config/storage-keys'
+import { api } from '@/lib/request'
 import { getStorage, setStorage } from '@/lib/storage'
+import { useAuthStore } from '@/stores/auth'
 import type { DocEditorPreferences } from '@/docs/types'
 import {
   docCollectionLabels,
@@ -25,12 +31,15 @@ import {
   type DocSummary,
 } from '@/docs/api'
 import DocumentFolderPicker from './docs/DocumentFolderPicker.vue'
-import DocumentEditorSettings from './docs/DocumentEditorSettings.vue'
 import DocumentTree from './docs/DocumentTree.vue'
+import type DocumentEditor from './DocumentEditor.vue'
 
 defineProps<{ actionsId: string }>()
 const route = useRoute()
 const router = useRouter()
+const authStore = useAuthStore()
+const { confirm } = useConfirm()
+const { addToast } = useToast()
 const collections = ['help', 'kb'] as const
 const collection = computed<DocCollection>(() =>
   (route.params.collection ?? route.query.tab) === 'kb' ? 'kb' : 'help',
@@ -38,6 +47,8 @@ const collection = computed<DocCollection>(() =>
 const activeId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''))
 const editing = computed(() => route.name === 'admin-doc-edit' || route.name === 'admin-doc-create')
 const catalog = shallowRef<DocCatalog>()
+const activeEditor = useTemplateRef<InstanceType<typeof DocumentEditor>>('activeEditor')
+const deletingId = ref('')
 const activeFolder = computed(
   () =>
     catalog.value?.documents.find(({ id }) => id === activeId.value)?.folderId ??
@@ -55,11 +66,18 @@ const collapseButtonId = useId()
 const directoryTrigger = useTemplateRef<HTMLButtonElement>('directoryTrigger')
 const settingsTrigger = useTemplateRef<HTMLButtonElement>('settingsTrigger')
 const settingsOpen = ref(false)
+const folderDepthOptions = [
+  { value: 'active', label: '仅当前路径' },
+  { value: '1', label: '一级目录' },
+  { value: '2', label: '二级目录（全部）' },
+]
 const savedPreferences = getStorage<Partial<DocEditorPreferences>>(
   STORAGE_KEYS.DOCS_EDITOR_PREFERENCES,
 )
+const savedDepth = savedPreferences?.folderDepth
 const preferences = shallowRef<DocEditorPreferences>({
   defaultMode: savedPreferences?.defaultMode === 'source' ? 'source' : 'visual',
+  folderDepth: savedDepth === 'active' || savedDepth === '2' ? savedDepth : '1',
   hideTitle: savedPreferences?.hideTitle === true,
   hideModeSwitcher: savedPreferences?.hideModeSwitcher === true,
 })
@@ -152,11 +170,39 @@ function updateCatalog(doc: DocSummary) {
   catalog.value = { ...catalog.value, documents }
 }
 
-function removeFromCatalog(id: string) {
-  if (!catalog.value) return
-  catalog.value = {
-    ...catalog.value,
-    documents: catalog.value.documents.filter((document) => document.id !== id),
+async function removeDocument(doc: DocSummary) {
+  if (!authStore.isSuperAdmin || deletingId.value) return
+  const tab = collection.value
+  const isActive = () => collection.value === tab && activeId.value === doc.id
+  if (isActive() && activeEditor.value?.saving) return
+  const warning = isActive() ? '该文档如有未保存修改，也会一并丢失。' : ''
+  if (!(await confirm(`确定永久删除「${doc.title}」吗？${warning}`))) return
+  if (!authStore.isSuperAdmin || deletingId.value || (isActive() && activeEditor.value?.saving))
+    return
+
+  deletingId.value = doc.id
+  try {
+    await api.delete(`/api/docs/admin/${tab}/${encodeURIComponent(doc.id)}`, {
+      body: { version: doc.version },
+    })
+  } catch (cause) {
+    addToast('error', cause instanceof Error ? cause.message : '文档删除失败')
+    return
+  } finally {
+    deletingId.value = ''
+  }
+  if (collection.value === tab && catalog.value) {
+    catalog.value = {
+      ...catalog.value,
+      documents: catalog.value.documents.filter(({ id }) => id !== doc.id),
+    }
+  }
+  addToast('success', '文档已删除')
+  if (isActive()) {
+    activeEditor.value?.discardDeletedDocument()
+    sidebarOpen.value = false
+    await nextTick()
+    await router.replace({ name: 'admin-docs', query: { tab: tab === 'kb' ? 'kb' : undefined } })
   }
 }
 </script>
@@ -179,11 +225,42 @@ function removeFromCatalog(id: string) {
         <Settings :size="17" aria-hidden="true" /><span>设置</span>
       </button>
     </Teleport>
-    <DocumentEditorSettings
+    <MarkdownEditorSettings
       v-model="preferences"
       v-model:open="settingsOpen"
+      title="文档编辑设置"
       :return-focus="settingsTrigger"
-    />
+    >
+      <template #before="{ draft }">
+        <div class="editor-setting">
+          <strong>默认展开层级</strong>
+          <CustomSelect
+            :model-value="draft.folderDepth"
+            :options="folderDepthOptions"
+            aria-label="默认展开层级"
+            width="145px"
+            size="sm"
+            @change="draft.folderDepth = $event === 'active' || $event === '2' ? $event : '1'"
+          />
+        </div>
+        <div class="editor-setting">
+          <div>
+            <strong>隐藏文档标题栏</strong>
+            <small>新建文档时仍会显示标题输入框。</small>
+          </div>
+          <button
+            class="setting-switch"
+            type="button"
+            role="switch"
+            aria-label="隐藏文档标题栏"
+            :aria-checked="draft.hideTitle"
+            @click="draft.hideTitle = !draft.hideTitle"
+          >
+            <span aria-hidden="true"></span>
+          </button>
+        </div>
+      </template>
+    </MarkdownEditorSettings>
     <component
       :is="useDrawer ? Drawer : 'aside'"
       v-bind="useDrawer ? { ...drawerProps, open: sidebarOpen, returnFocus: directoryTrigger } : {}"
@@ -233,8 +310,12 @@ function removeFromCatalog(id: string) {
             :active-folder="activeFolder"
             :active-document="activeId"
             :search="query"
+            :default-depth="preferences.folderDepth"
+            :can-delete="authStore.isSuperAdmin"
+            :delete-pending="Boolean(deletingId)"
             @create="createDocument"
             @open="openDocument"
+            @delete="removeDocument"
           />
         </nav>
         <p v-else-if="loading" class="directory-message" role="status">正在加载目录</p>
@@ -261,11 +342,13 @@ function removeFromCatalog(id: string) {
           :is="Component"
           v-if="Component && catalog"
           :key="activeId || route.fullPath"
+          ref="activeEditor"
           :collection="collection"
           :catalog="catalog"
           :preferences="preferences"
+          :deleting="Boolean(deletingId) && deletingId === activeId"
           @saved="updateCatalog"
-          @deleted="removeFromCatalog"
+          @request-delete="removeDocument"
         >
           <template v-if="showDirectoryTrigger" #directory>
             <button

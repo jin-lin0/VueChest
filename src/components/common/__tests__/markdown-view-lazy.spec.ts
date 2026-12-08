@@ -89,7 +89,7 @@ describe('markdown 渲染栈的首屏归属', () => {
     const source = read('src/views/admin/QuestionManagement.vue')
     expect(source).not.toContain('MarkdownView')
     expect(source).not.toContain("from '@/lib/markdown'")
-    expect(source).not.toContain('QuestionMarkdownEditor')
+    expect(source).not.toContain('MarkdownEditor')
     expect(source).not.toContain('md-editor-v3')
   })
 })

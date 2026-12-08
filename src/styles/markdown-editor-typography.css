@@ -2,7 +2,7 @@
 :is(
   .docs-content,
   .visual-editor .milkdown .ProseMirror,
-  .document-source-editor .md-editor .md-editor-preview
+  .markdown-source-preview .md-editor .md-editor-preview
 ) {
   font-family: var(--font-sans);
   font-size: var(--font-size-body-lg);
@@ -122,7 +122,7 @@
   :is(
     .docs-content,
     .visual-editor .milkdown .ProseMirror,
-    .document-source-editor .md-editor .md-editor-preview
+    .markdown-source-preview .md-editor .md-editor-preview
   ) {
     font-size: var(--font-size-body);
   }

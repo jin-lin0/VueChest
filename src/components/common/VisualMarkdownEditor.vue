@@ -12,9 +12,9 @@ import { editorViewCtx, editorViewOptionsCtx, serializerCtx } from '@milkdown/ki
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/classic.css'
-import { isVisualMarkdownEquivalent } from '@/docs/visual-markdown'
+import { isVisualMarkdownEquivalent } from '@/lib/visual-markdown'
 
-const props = defineProps<{ readonly?: boolean }>()
+const props = defineProps<{ label: string; readonly?: boolean }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ unavailable: [message: string] }>()
 const root = useTemplateRef<HTMLElement>('root')
@@ -72,7 +72,7 @@ onMounted(async () => {
     instance.editor.config((ctx) => {
       ctx.update(editorViewOptionsCtx, (options) => ({
         ...options,
-        attributes: { role: 'textbox', 'aria-label': '文档正文', 'aria-multiline': 'true' },
+        attributes: { role: 'textbox', 'aria-label': props.label, 'aria-multiline': 'true' },
       }))
       // 文档图片用持久 URL，避免将浏览器的临时 blob 地址写入 Markdown。
       ctx.update(uploadConfig.key, (options) => ({ ...options, uploader: async () => [] }))
@@ -90,7 +90,7 @@ onMounted(async () => {
       ctx.get(serializerCtx)(ctx.get(editorViewCtx).state.doc),
     )
     if (initial && !isVisualMarkdownEquivalent(initial, roundTrip)) {
-      emit('unavailable', '可视化转换会改变这篇文档的部分格式，已切换到 Markdown 以保留原文。')
+      emit('unavailable', '可视化转换会改变部分格式，已切换到 Markdown 以保留原文。')
       return
     }
     instance.setReadonly(Boolean(props.readonly))
@@ -153,11 +153,12 @@ onUnmounted(() => {
 }
 .visual-editor :deep(.ProseMirror) {
   min-height: 350px;
-  padding: 24px 4px 100px;
+  padding-block: 24px 100px;
+  padding-inline: var(--visual-editor-padding-inline, 4px);
   overflow-wrap: anywhere;
 }
 .visual-editor :deep(.milkdown-top-bar) {
-  padding-inline: 0;
+  padding-inline: var(--visual-editor-toolbar-padding-inline, 0px);
 }
 @media (max-width: 540px) {
   .visual-editor :deep(.milkdown-top-bar .top-bar-divider) {

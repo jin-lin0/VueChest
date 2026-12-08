@@ -27,6 +27,7 @@ export const STORAGE_KEYS = {
   INTERVIEW_FAVORITES: 'interview_favorites',
   INTERVIEW_SHOW_ANSWER: 'interview_show_answer',
   INTERVIEW_CONTENT_WIDTH: 'interview_content_width',
+  QUESTION_ANSWER_EDITOR_PREFERENCES: 'interview:answer-editor-preferences',
   // api manager
   API_MANAGER_USER_APIS: 'api-manager:user-apis',
   API_MANAGER_PINNED_IDS: 'api-manager:pinned-ids',

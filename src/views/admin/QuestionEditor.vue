@@ -23,6 +23,18 @@
           </button>
         </div>
         <div class="save-actions">
+          <button
+            ref="settingsTrigger"
+            class="btn-secondary answer-settings-trigger"
+            type="button"
+            title="答案编辑设置"
+            aria-label="答案编辑设置"
+            aria-haspopup="dialog"
+            :disabled="saving"
+            @click="openSettings"
+          >
+            <Settings :size="16" aria-hidden="true" /><span>设置</span>
+          </button>
           <RouterLink
             v-if="loadedQuestionId && loadedQuestionId === questionId && !loadError"
             class="btn-secondary view-question"
@@ -53,6 +65,14 @@
         </div>
       </div>
     </Teleport>
+
+    <MarkdownEditorSettings
+      v-if="settingsVisited"
+      v-model="answerPreferences"
+      v-model:open="settingsOpen"
+      title="答案编辑设置"
+      :return-focus="settingsTrigger"
+    />
 
     <p v-if="saveError" role="alert" class="save-error">{{ saveError }}</p>
     <div class="editor-body">
@@ -132,11 +152,19 @@
             placeholder="粘贴题目中的代码"
           ></textarea>
         </div>
-        <QuestionMarkdownEditor
+        <MarkdownEditor
           v-if="!loading && !loadError && formReady"
           :key="loadedQuestionId ?? draftRevision"
+          ref="answerEditor"
           v-model="formData.answer"
+          class="answer-editor"
+          heading="参考答案"
+          label="参考答案正文"
+          placeholder="输入参考答案，支持 Markdown 和代码块"
+          :preferred-mode="answerPreferences.defaultMode"
+          :hide-mode-switcher="answerPreferences.hideModeSwitcher"
           :error="errors.answer"
+          :readonly="saving"
           :inert="loading || saving"
         />
       </section>
@@ -336,6 +364,7 @@ import {
   CodeXml,
   PencilLine,
   Plus,
+  Settings,
   X,
 } from '@lucide/vue'
 import {
@@ -345,7 +374,9 @@ import {
   onMounted,
   onUnmounted,
   ref,
+  shallowRef,
   useId,
+  useTemplateRef,
   watch,
   watchPostEffect,
 } from 'vue'
@@ -357,10 +388,15 @@ import {
 } from '@/apps/interview/question-metadata'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import MarkdownEditor, {
+  type MarkdownEditorPreferences,
+} from '@/components/common/MarkdownEditor.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
+import { STORAGE_KEYS } from '@/config/storage-keys'
 import type { Question, Category, Difficulty, QuestionWithNeighbors } from '@/types/interview'
 import { api } from '@/lib/request'
+import { getStorage, setStorage } from '@/lib/storage'
 import QuestionPicker from './QuestionPicker.vue'
 
 defineProps<{ actionsId: string }>()
@@ -369,7 +405,9 @@ const router = useRouter()
 const route = useRoute()
 const { confirm } = useConfirm()
 const { addToast } = useToast()
-const QuestionMarkdownEditor = defineAsyncComponent(() => import('./QuestionMarkdownEditor.vue'))
+const MarkdownEditorSettings = defineAsyncComponent(
+  () => import('@/components/common/MarkdownEditorSettings.vue'),
+)
 const QuestionCodeBlock = defineAsyncComponent(
   () => import('@/components/common/QuestionCodeBlock.vue'),
 )
@@ -377,6 +415,20 @@ const QuestionCodeBlock = defineAsyncComponent(
 const questionId = computed(() => route.params.id as string | undefined)
 const isEdit = computed(() => !!questionId.value)
 const titleInput = ref<HTMLInputElement | null>(null)
+const answerEditor = useTemplateRef<InstanceType<typeof MarkdownEditor>>('answerEditor')
+const settingsTrigger = useTemplateRef<HTMLButtonElement>('settingsTrigger')
+const settingsOpen = ref(false)
+const settingsVisited = ref(false)
+const savedPreferences = getStorage<Partial<MarkdownEditorPreferences>>(
+  STORAGE_KEYS.QUESTION_ANSWER_EDITOR_PREFERENCES,
+)
+const answerPreferences = shallowRef<MarkdownEditorPreferences>({
+  defaultMode: savedPreferences?.defaultMode === 'visual' ? 'visual' : 'source',
+  hideModeSwitcher: savedPreferences?.hideModeSwitcher === true,
+})
+watch(answerPreferences, (value) =>
+  setStorage(STORAGE_KEYS.QUESTION_ANSWER_EDITOR_PREFERENCES, value),
+)
 const titleFieldId = useId()
 const titleErrorId = useId()
 const codeInput = ref<HTMLTextAreaElement | null>(null)
@@ -389,6 +441,11 @@ const sidebarOpen = ref(true)
 const sidebarView = ref<'config' | 'questions'>('config')
 const questionListOpened = ref(false)
 const questionListRevision = ref(0)
+
+function openSettings() {
+  settingsVisited.value = true
+  settingsOpen.value = true
+}
 
 function showQuestionList() {
   questionListOpened.value = true
@@ -522,7 +579,7 @@ function onSaveShortcut(event: KeyboardEvent) {
 
   event.preventDefault()
   event.stopPropagation()
-  if (!event.repeat) void saveQuestion()
+  if (!event.repeat && !settingsOpen.value) void saveQuestion()
 }
 
 function commitTags() {
@@ -614,6 +671,7 @@ watch(
 
 function canSwitchQuestion() {
   if (saving.value) return false
+  answerEditor.value?.flush()
   if (!loading.value && !loadError.value && savedSnapshot !== formSnapshot.value) {
     return confirm('当前题目有未保存的修改，确定放弃修改并切换吗？')
   }
@@ -673,6 +731,7 @@ function validate(): boolean {
 
 async function saveQuestion(action: SaveAction = 'save') {
   if (saveDisabled.value) return
+  answerEditor.value?.flush()
   saveError.value = ''
   if (!validate()) return
   const sourcePath = route.fullPath
@@ -831,6 +890,11 @@ async function saveQuestion(action: SaveAction = 'save') {
   min-width: 0;
   flex-direction: column;
   gap: 32px;
+}
+
+.answer-editor {
+  --visual-editor-padding-inline: clamp(16px, 2.25vw, 28px);
+  --visual-editor-toolbar-padding-inline: clamp(4px, 1vw, 12px);
 }
 
 .editor-title-field,
@@ -1232,6 +1296,10 @@ async function saveQuestion(action: SaveAction = 'save') {
 
   .header-actions {
     gap: 8px;
+  }
+
+  .answer-settings-trigger span {
+    display: none;
   }
 
   .btn-secondary,

@@ -1,9 +1,6 @@
 <script setup lang="ts">
-import DOMPurify from 'dompurify'
 import {
   computed,
-  defineAsyncComponent,
-  defineComponent,
   nextTick,
   onMounted,
   onUnmounted,
@@ -14,12 +11,12 @@ import {
 } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ChevronDown, ExternalLink, FolderOpen, Pencil, Trash2 } from '@lucide/vue'
+import MarkdownEditor from '@/components/common/MarkdownEditor.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/lib/request'
 import { useAuthStore } from '@/stores/auth'
-import '@/styles/document-typography.css'
-import type { DocEditorMode, DocEditorPreferences } from '@/docs/types'
+import type { DocEditorPreferences } from '@/docs/types'
 import {
   docCollectionLabels,
   docLocation,
@@ -31,22 +28,13 @@ import {
 } from '@/docs/api'
 import DocumentFolderPicker from './docs/DocumentFolderPicker.vue'
 
-const MarkdownEditor = defineAsyncComponent(() => import('./QuestionMarkdownEditor.vue'))
-const VisualEditor = defineAsyncComponent({
-  loader: () => import('./docs/DocumentVisualEditor.vue'),
-  errorComponent: defineComponent({ render: () => null }),
-  onError(_error, _retry, fail) {
-    useSource('可视化编辑器加载失败，已打开 Markdown。')
-    fail()
-  },
-})
-const maxVisualLength = 80_000
 const props = defineProps<{
   collection: DocCollection
   catalog: DocCatalog
   preferences: DocEditorPreferences
+  deleting: boolean
 }>()
-const emit = defineEmits<{ saved: [doc: DocSummary]; deleted: [id: string] }>()
+const emit = defineEmits<{ saved: [doc: DocSummary]; 'request-delete': [doc: DocSummary] }>()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -56,7 +44,7 @@ const id = computed(() => (typeof route.params.id === 'string' ? route.params.id
 const startFolder = computed(() =>
   typeof route.query.folder === 'string' ? route.query.folder : '',
 )
-const visual = useTemplateRef<{ flush: () => void }>('visual')
+const bodyEditor = useTemplateRef<InstanceType<typeof MarkdownEditor>>('bodyEditor')
 const titleInput = useTemplateRef<HTMLInputElement>('titleInput')
 
 const form = ref({ folderId: '', title: '', markdown: '', version: 0 })
@@ -69,17 +57,13 @@ const dirty = computed(
       form.value.markdown !== original.value.markdown),
 )
 
-const mode = ref<DocEditorMode>(props.preferences.defaultMode)
-const visualAvailable = computed(() => form.value.markdown.length <= maxVisualLength)
 const titleRevealed = ref(false)
 const showTitleInput = computed(
   () => !props.preferences.hideTitle || !id.value || titleRevealed.value,
 )
-const sourceNotice = ref('')
 const loading = ref(true)
 const saving = ref(false)
-const deleting = ref(false)
-const busy = computed(() => saving.value || deleting.value)
+const busy = computed(() => saving.value || props.deleting)
 const pickingFolder = ref(false)
 const loadError = ref('')
 const showEditorControls = computed(() => !loading.value && !loadError.value)
@@ -105,7 +89,6 @@ watch(
     loading.value = true
     loadError.value = ''
     saveError.value = ''
-    sourceNotice.value = ''
     titleRevealed.value = false
     original.value = undefined
     try {
@@ -123,7 +106,6 @@ watch(
         form.value = { folderId: canWrite ? target.id : '', title: '', markdown: '', version: 0 }
       }
       original.value = { ...form.value }
-      applyPreferredMode()
     } catch (cause) {
       if (!controller.signal.aborted)
         loadError.value = cause instanceof Error ? cause.message : '文档加载失败'
@@ -135,23 +117,6 @@ watch(
     }
   },
   { immediate: true },
-)
-
-function applyPreferredMode() {
-  mode.value = visualAvailable.value ? props.preferences.defaultMode : 'source'
-  sourceNotice.value =
-    !visualAvailable.value && props.preferences.defaultMode === 'visual'
-      ? '长文档已在 Markdown 模式中打开。'
-      : ''
-}
-
-watch(
-  () => props.preferences.defaultMode,
-  () => {
-    if (!showEditorControls.value) return
-    visual.value?.flush()
-    applyPreferredMode()
-  },
 )
 
 watch(
@@ -171,21 +136,9 @@ function toggleTitle() {
   else focusTitle()
 }
 
-function useSource(notice = '') {
-  visual.value?.flush()
-  sourceNotice.value = notice
-  mode.value = 'source'
-}
-
-function useVisual() {
-  if (!visualAvailable.value) return
-  sourceNotice.value = ''
-  mode.value = 'visual'
-}
-
 async function save() {
   if (busy.value || loading.value || loadError.value) return
-  visual.value?.flush()
+  bodyEditor.value?.flush()
   if (!dirty.value) return
   saveError.value = ''
   const { folderId, markdown, version } = form.value
@@ -218,7 +171,12 @@ async function save() {
     form.value.title = data.title
     form.value.version = data.version
     original.value = { ...form.value }
-    emit('saved', { id: data.id, title: data.title, folderId: data.folderId })
+    emit('saved', {
+      id: data.id,
+      title: data.title,
+      folderId: data.folderId,
+      version: data.version,
+    })
     addToast('success', '文档已保存')
     if (!editId) {
       await router.replace({
@@ -233,41 +191,25 @@ async function save() {
   }
 }
 
-async function deleteDocument() {
-  const documentId = id.value
+function requestDelete() {
   const savedDocument = original.value
-  if (!authStore.isSuperAdmin || !documentId || !savedDocument || busy.value) return
-  if (
-    !(await confirm(`确定永久删除「${savedDocument.title}」吗？`)) ||
-    id.value !== documentId ||
-    busy.value
-  )
-    return
-
-  deleting.value = true
-  saveError.value = ''
-  try {
-    await api.delete(`/api/docs/admin/${props.collection}/${encodeURIComponent(documentId)}`, {
-      body: { version: savedDocument.version },
-    })
-  } catch (cause) {
-    saveError.value = cause instanceof Error ? cause.message : '文档删除失败'
-    return
-  } finally {
-    deleting.value = false
-  }
-  original.value = undefined
-  emit('deleted', documentId)
-  addToast('success', '文档已删除')
-  await router.replace({
-    name: 'admin-docs',
-    query: { tab: props.collection === 'kb' ? 'kb' : undefined },
+  if (!authStore.isSuperAdmin || !id.value || !savedDocument || busy.value) return
+  emit('request-delete', {
+    id: id.value,
+    title: savedDocument.title,
+    folderId: savedDocument.folderId,
+    version: savedDocument.version,
   })
 }
 
+function discardDeletedDocument() {
+  original.value = undefined
+}
+defineExpose({ saving, discardDeletedDocument })
+
 function confirmLeave() {
-  if (deleting.value) return false
-  visual.value?.flush()
+  if (props.deleting) return false
+  bodyEditor.value?.flush()
   if (!dirty.value) return true
   if (saving.value) return false
   return confirm('本次修改尚未保存。确定离开文档编辑吗？')
@@ -276,7 +218,7 @@ onBeforeRouteLeave(confirmLeave)
 onBeforeRouteUpdate(confirmLeave)
 
 function onBeforeUnload(event: BeforeUnloadEvent) {
-  visual.value?.flush()
+  bodyEditor.value?.flush()
   if (dirty.value) event.preventDefault()
 }
 function onShortcut(event: KeyboardEvent) {
@@ -293,10 +235,6 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onShortcut)
 })
-
-function sanitizePreview(html: string) {
-  return DOMPurify.sanitize(html, { USE_PROFILES: { html: true, svg: true } })
-}
 </script>
 
 <template>
@@ -354,7 +292,7 @@ function sanitizePreview(html: string) {
           title="删除文档"
           aria-label="删除文档"
           :disabled="busy"
-          @click="deleteDocument"
+          @click="requestDelete"
         >
           <Trash2 :size="16" aria-hidden="true" />
         </button>
@@ -385,47 +323,15 @@ function sanitizePreview(html: string) {
             maxlength="200"
             placeholder="输入文档标题"
           />
-          <div
-            v-if="!preferences.hideModeSwitcher"
-            class="writing-mode"
-            role="group"
-            aria-label="编辑模式"
-          >
-            <button
-              type="button"
-              :aria-pressed="mode === 'visual'"
-              :disabled="!visualAvailable"
-              @click="useVisual"
-            >
-              可视化
-            </button>
-            <button type="button" :aria-pressed="mode === 'source'" @click="useSource()">
-              Markdown
-            </button>
-          </div>
-          <p v-if="sourceNotice" class="source-notice" role="status">{{ sourceNotice }}</p>
           <p v-if="saveError" class="save-error" role="alert">{{ saveError }}</p>
-          <Suspense v-if="mode === 'visual'">
-            <VisualEditor
-              ref="visual"
-              v-model="form.markdown"
-              :readonly="busy"
-              @unavailable="useSource"
-            />
-            <template #fallback><p class="source-notice" role="status">正在加载编辑器</p></template>
-          </Suspense>
-          <Suspense v-else>
-            <MarkdownEditor
-              v-model="form.markdown"
-              class="document-source-editor"
-              heading="Markdown 正文"
-              placeholder="输入 Markdown 正文"
-              :sanitize="sanitizePreview"
-            />
-            <template #fallback
-              ><p class="source-notice" role="status">正在加载 Markdown 编辑器</p></template
-            >
-          </Suspense>
+          <MarkdownEditor
+            ref="bodyEditor"
+            v-model="form.markdown"
+            label="文档正文"
+            :preferred-mode="preferences.defaultMode"
+            :hide-mode-switcher="preferences.hideModeSwitcher"
+            :readonly="busy"
+          />
         </div>
       </div>
       <DocumentFolderPicker
@@ -543,39 +449,9 @@ function sanitizePreview(html: string) {
 .writing-title:focus {
   outline-offset: 5px;
 }
-.writing-mode {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--border-light);
-}
-.writing-mode button {
-  padding: 8px 2px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--font-size-small);
-  cursor: pointer;
-}
-.writing-mode button[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-.writing-mode button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.source-notice,
 .save-error {
   margin: 12px 0;
-  color: var(--text-muted);
   font-size: var(--font-size-small);
-}
-.save-error {
   color: var(--danger-text);
 }
 @media (max-width: 500px) {
