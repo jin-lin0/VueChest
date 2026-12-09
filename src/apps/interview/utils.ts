@@ -1,3 +1,8 @@
+export const QUESTION_SEARCH_SCOPE_OPTIONS = [
+  { value: '', label: '全部字段' },
+  { value: 'title', label: '仅题目' },
+]
+
 /**
  * 由键值对构造 URLSearchParams 查询串，自动忽略空值（'' / undefined / null），
  * 用于统一 interview 内多处分页 / 搜索请求的参数拼装，避免重复构造逻辑。

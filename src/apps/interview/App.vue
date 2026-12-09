@@ -69,20 +69,29 @@
 
     <main v-if="!showingQuestion" ref="catalogRef" class="catalog-shell">
       <div class="catalog-toolbar">
-        <label class="search-field">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-4-4" />
-          </svg>
-          <input
-            v-model="searchKeyword"
-            type="search"
-            aria-label="搜索题目、答案或标签"
-            placeholder="搜索题目、答案或标签"
-            @input="handleSearch"
-            @keydown.enter="applySearch"
+        <div class="catalog-search">
+          <label class="search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-4-4" />
+            </svg>
+            <input
+              v-model="searchKeyword"
+              type="search"
+              aria-label="搜索题目"
+              :placeholder="searchScope === 'title' ? '搜索题目标题' : '搜索题目、答案或标签'"
+              @input="handleSearch"
+              @keydown.enter="applySearch"
+            />
+          </label>
+          <CustomSelect
+            v-model="searchScope"
+            :options="QUESTION_SEARCH_SCOPE_OPTIONS"
+            aria-label="搜索范围"
+            block
+            @change="applySearch"
           />
-        </label>
+        </div>
         <div class="filter-row">
           <CustomSelect
             v-model="selectedCategory"
@@ -397,7 +406,7 @@ import type { Category, Question, QuestionWithNeighbors } from '@/types/intervie
 import { debounce } from '@/utils/common'
 import { QUESTION_PAGE_SIZE } from './config'
 import { MAX_QUESTION_HEAT, parseQuestionSourceUrl } from './question-metadata'
-import { buildQuery, readInterviewFavoriteIds } from './utils'
+import { buildQuery, QUESTION_SEARCH_SCOPE_OPTIONS, readInterviewFavoriteIds } from './utils'
 
 const QuestionCodeBlock = defineAsyncComponent(
   () => import('@/components/common/QuestionCodeBlock.vue'),
@@ -407,6 +416,7 @@ type QuestionFilters = {
   categoryId: string | number
   difficulty: string | number
   keyword: string
+  searchScope: string
   sort: string
 }
 
@@ -469,6 +479,7 @@ const catalogResults = ref<CatalogResults | null>(null)
 const favoriteIds = ref(loadFavoriteIds())
 const showFavorites = ref(false)
 const searchKeyword = ref('')
+const searchScope = ref('')
 const appliedKeyword = ref('')
 const selectedCategory = ref<string | number>('')
 const selectedDifficulty = ref<string | number>('')
@@ -477,6 +488,7 @@ const filters = computed<QuestionFilters>(() => ({
   categoryId: selectedCategory.value,
   difficulty: selectedDifficulty.value,
   keyword: appliedKeyword.value,
+  searchScope: appliedKeyword.value ? searchScope.value : '',
   sort: selectedSort.value,
 }))
 const hasFilters = computed(() =>

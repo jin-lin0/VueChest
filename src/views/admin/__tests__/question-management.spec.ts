@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   apiPut: vi.fn(),
   apiDelete: vi.fn(),
   confirm: vi.fn(),
+  storage: new Map<string, unknown>(),
 }))
 
 vi.mock('@/lib/request', () => ({
@@ -20,6 +21,12 @@ vi.mock('@/lib/request', () => ({
 vi.mock('@/composables/useConfirm', () => ({
   useConfirm: () => ({ confirm: mocks.confirm }),
   useConfirmController: () => ({ confirm: mocks.confirm }),
+}))
+
+vi.mock('@/lib/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/storage')>()),
+  getStorage: (key: string) => mocks.storage.get(key) ?? null,
+  setStorage: (key: string, value: unknown) => mocks.storage.set(key, value),
 }))
 
 import QuestionManagement from '../QuestionManagement.vue'
@@ -102,6 +109,7 @@ const categories = [
 ]
 
 beforeEach(() => {
+  mocks.storage.clear()
   mocks.apiGet.mockReset().mockImplementation((path: string) => {
     if (path === '/api/questions/categories') return Promise.resolve(categories)
     if (path.startsWith('/api/questions?')) {
@@ -247,6 +255,62 @@ async function setInput(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await flush()
 }
+
+it('重新进入题目管理时恢复筛选与页码，清除图标仅清掉关键词', async () => {
+  mocks.apiGet.mockImplementation((path: string) =>
+    Promise.resolve(
+      path === '/api/questions/categories' ? categories : { questions, total: 30, totalPages: 3 },
+    ),
+  )
+  const choose = async (field: string, option: string) => {
+    root.querySelector<HTMLElement>(`[role="combobox"][aria-label="${field}"]`)!.click()
+    await flush()
+    Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+      .find((item) => item.textContent?.trim() === option)!
+      .click()
+    await flush()
+  }
+  await mount()
+  await setInput(root.querySelector<HTMLInputElement>('input.search-input')!, '链表')
+  await choose('分类筛选', '前端')
+  await choose('难度筛选', '中等')
+  await choose('搜索范围', '仅题目')
+  button(root, '第 2 页').click()
+  await flush()
+
+  root.querySelector<HTMLAnchorElement>('a.row-body')!.click()
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/admin/questions/7/edit'))
+  app.unmount()
+  root.remove()
+  await mount()
+
+  const input = root.querySelector<HTMLInputElement>('input.search-input')!
+  expect(input.value).toBe('链表')
+  expect(root.querySelector('[aria-label="分类筛选"]')?.textContent).toContain('前端')
+  expect(root.querySelector('[aria-current="page"]')?.textContent?.trim()).toBe('2')
+  expect(mocks.apiGet).toHaveBeenLastCalledWith(
+    `/api/questions?${new URLSearchParams({
+      page: '2',
+      limit: '10',
+      categoryId: '1',
+      difficulty: 'medium',
+      keyword: '链表',
+      searchScope: 'title',
+    })}`,
+    expect.any(Object),
+  )
+  const clear = button(root, '清除搜索')
+  expect(clear.textContent?.trim()).toBe('')
+  expect(clear.querySelector('svg')).toBeTruthy()
+  clear.click()
+  await flush()
+  expect(input.value).toBe('')
+  expect(document.activeElement).toBe(input)
+  expect(mocks.apiGet).toHaveBeenLastCalledWith(
+    '/api/questions?page=1&limit=10&categoryId=1&difficulty=medium',
+    expect.any(Object),
+  )
+})
 
 describe('题目分类管理', () => {
   it('点击分类题数关闭弹窗并打开该分类的完整题目列表', async () => {

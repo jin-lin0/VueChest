@@ -1,7 +1,21 @@
 <template>
   <section class="question-picker" aria-label="选择要编辑的题目" :aria-busy="loading">
     <form class="question-search" role="search" @submit.prevent="applySearch">
-      <input v-model="searchInput" type="search" aria-label="搜索题目" placeholder="搜索题目" />
+      <input
+        v-model="searchInput"
+        type="search"
+        aria-label="搜索题目"
+        :placeholder="searchScope === 'title' ? '搜索题目标题' : '搜索题目'"
+      />
+      <CustomSelect
+        v-model="searchScope"
+        :options="QUESTION_SEARCH_SCOPE_OPTIONS"
+        aria-label="搜索范围"
+        size="sm"
+        width="94px"
+        :disabled="disabled"
+        @change="applySearch"
+      />
     </form>
 
     <p v-if="loading && !hasResults" class="picker-message" role="status">正在加载题目…</p>
@@ -39,8 +53,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { QUESTION_PAGE_SIZE } from '@/apps/interview/config'
-import { buildQuery } from '@/apps/interview/utils'
+import { buildQuery, QUESTION_SEARCH_SCOPE_OPTIONS } from '@/apps/interview/utils'
 import CustomPagination from '@/components/common/CustomPagination.vue'
+import CustomSelect from '@/components/common/CustomSelect.vue'
 import { api } from '@/lib/request'
 import type { Question } from '@/types/interview'
 
@@ -56,6 +71,7 @@ type QuestionSummary = Pick<Question, 'id' | 'title'>
 
 const searchInput = ref('')
 const keyword = ref('')
+const searchScope = ref('')
 const page = ref(1)
 const totalPages = ref(1)
 const questions = ref<QuestionSummary[]>([])
@@ -82,14 +98,19 @@ watch(searchInput, (_input, _previous, onCleanup) => {
 })
 
 watch(
-  [page, keyword, retryCount, () => props.refreshKey],
-  async ([currentPage, search], _previous, onCleanup) => {
+  [page, keyword, searchScope, retryCount, () => props.refreshKey],
+  async ([currentPage, search, scope], _previous, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     loading.value = true
     loadError.value = ''
     try {
-      const query = buildQuery({ page: currentPage, limit: QUESTION_PAGE_SIZE, keyword: search })
+      const query = buildQuery({
+        page: currentPage,
+        limit: QUESTION_PAGE_SIZE,
+        keyword: search,
+        searchScope: search ? scope : '',
+      })
       const result = await api.get<{ questions: QuestionSummary[]; totalPages: number }>(
         `/api/questions?${query}`,
         { auth: false, signal: controller.signal },
@@ -127,8 +148,16 @@ watch(
   font-size: var(--font-size-control);
 }
 
+.question-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
 .question-search input {
   width: 100%;
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--border-color);
   border-radius: 7px;

@@ -9,23 +9,32 @@
     </div>
 
     <div class="search-bar">
-      <div class="search-input-wrapper">
-        <Search class="search-icon" :size="16" aria-hidden="true" />
-        <input
-          v-model="searchKeyword"
-          aria-label="搜索题目"
-          placeholder="搜索题目…"
-          class="search-input"
+      <div class="search-group">
+        <div class="search-input-wrapper">
+          <Search class="search-icon" :size="16" aria-hidden="true" />
+          <input
+            ref="searchInput"
+            v-model="searchKeyword"
+            aria-label="搜索题目"
+            :placeholder="searchScope === 'title' ? '搜索题目标题…' : '搜索题目…'"
+            class="search-input"
+          />
+          <AdminIconButton
+            v-if="searchKeyword"
+            class="search-clear"
+            variant="quiet"
+            label="清除搜索"
+            @click="clearSearch"
+          >
+            <X :size="16" aria-hidden="true" />
+          </AdminIconButton>
+        </div>
+        <CustomSelect
+          v-model="searchScope"
+          :options="QUESTION_SEARCH_SCOPE_OPTIONS"
+          aria-label="搜索范围"
+          width="104px"
         />
-        <button
-          v-if="searchKeyword"
-          type="button"
-          class="list-action quiet search-clear"
-          aria-label="清除搜索"
-          @click="searchKeyword = ''"
-        >
-          清除
-        </button>
       </div>
       <div class="filter-controls">
         <div class="category-filter">
@@ -143,7 +152,7 @@
       :current-page="currentPage"
       :page-count="totalPages"
       :page-size="pageSize"
-      :page-sizes="[10, 20, 50, 100]"
+      :page-sizes="pageSizes"
       :total="total"
       :disabled="isLoading || isMoving"
       @update:current-page="changePage"
@@ -198,7 +207,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
+import { ref, watch, onMounted, onUnmounted, computed, useTemplateRef } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { Check, FileQuestionMark, Search, SearchX, Trash2, X } from '@lucide/vue'
 import Toast from '@/components/common/Toast.vue'
@@ -210,9 +219,11 @@ import Modal from '@/components/common/Modal.vue'
 import QuestionCategoryDialog from './QuestionCategoryDialog.vue'
 import AdminIconButton from './AdminIconButton.vue'
 import type { Question, Category } from '@/types/interview'
+import { STORAGE_KEYS } from '@/config/storage-keys'
 import { api } from '@/lib/request'
+import { getStorage, setStorage } from '@/lib/storage'
 import { useConfirm } from '@/composables/useConfirm'
-import { buildQuery } from '@/apps/interview/utils'
+import { buildQuery, QUESTION_SEARCH_SCOPE_OPTIONS } from '@/apps/interview/utils'
 
 const { confirm } = useConfirm()
 
@@ -222,9 +233,41 @@ function showToast(type: 'success' | 'error' | 'warning' | 'info', message: stri
   toastRef.value?.addToast(type, message)
 }
 
-const searchKeyword = ref('')
-const selectedCategory = ref<number | ''>('')
-const selectedDifficulty = ref<string>('')
+interface QuestionListPreferences {
+  keyword: string
+  searchScope: string
+  categoryId: number | ''
+  difficulty: string
+  page: number
+  pageSize: number
+}
+
+const defaultPageSize = 10
+const pageSizes = [defaultPageSize, 20, 50, 100]
+const difficultyFilterOptions: SelectOption[] = [
+  { value: '', label: '全部难度' },
+  { value: 'easy', label: '简单' },
+  { value: 'medium', label: '中等' },
+  { value: 'hard', label: '困难' },
+]
+const savedList = getStorage<Partial<QuestionListPreferences>>(
+  STORAGE_KEYS.QUESTION_LIST_PREFERENCES,
+)
+const savedCategory = savedList?.categoryId
+const savedDifficulty = savedList?.difficulty ?? ''
+const savedPage = savedList?.page ?? 1
+const savedPageSize = savedList?.pageSize ?? defaultPageSize
+const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
+const searchKeyword = ref(typeof savedList?.keyword === 'string' ? savedList.keyword : '')
+const searchScope = ref(savedList?.searchScope === 'title' ? 'title' : '')
+const selectedCategory = ref<number | ''>(
+  typeof savedCategory === 'number' && Number.isSafeInteger(savedCategory) && savedCategory > 0
+    ? savedCategory
+    : '',
+)
+const selectedDifficulty = ref(
+  difficultyFilterOptions.some(({ value }) => value === savedDifficulty) ? savedDifficulty : '',
+)
 const hasFilters = computed(
   () => !!(searchKeyword.value.trim() || selectedCategory.value || selectedDifficulty.value),
 )
@@ -234,8 +277,8 @@ const categories = ref<Category[]>([])
 const categoriesLoading = ref(true)
 const categoriesLoadFailed = ref(false)
 const categoryDialogOpen = ref(false)
-const currentPage = ref(1)
-const pageSize = ref(10)
+const currentPage = ref(Number.isSafeInteger(savedPage) && savedPage > 0 ? savedPage : 1)
+const pageSize = ref(pageSizes.includes(savedPageSize) ? savedPageSize : defaultPageSize)
 const total = ref(0)
 const totalPages = ref(1)
 const isLoading = ref(true)
@@ -255,23 +298,24 @@ const categoryFilterOptions = computed<SelectOption[]>(() => [
   ...categoryOptions.value,
 ])
 
-const difficultyFilterOptions: SelectOption[] = [
-  { value: '', label: '全部难度' },
-  { value: 'easy', label: '简单' },
-  { value: 'medium', label: '中等' },
-  { value: 'hard', label: '困难' },
-]
-
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let listRequest: AbortController | undefined
 let categoriesRequest: AbortController | undefined
 
 watch(
-  [searchKeyword, selectedCategory, selectedDifficulty],
-  ([, category, difficulty], [, previousCategory, previousDifficulty]) => {
+  [searchKeyword, searchScope, selectedCategory, selectedDifficulty],
+  (
+    [keyword, scope, category, difficulty],
+    [, previousScope, previousCategory, previousDifficulty],
+  ) => {
     clearTimeout(searchTimer)
     searchTimer = undefined
-    if (category !== previousCategory || difficulty !== previousDifficulty) {
+    if (
+      !keyword.trim() ||
+      scope !== previousScope ||
+      category !== previousCategory ||
+      difficulty !== previousDifficulty
+    ) {
       void fetchQuestions(1)
       return
     }
@@ -298,10 +342,24 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  // 离开列表前记下还在等待防抖的搜索。
+  if (searchTimer !== undefined) rememberList(1, pageSize.value)
   clearTimeout(searchTimer)
   listRequest?.abort()
   categoriesRequest?.abort()
 })
+
+function rememberList(page: number, limit: number) {
+  const preferences: QuestionListPreferences = {
+    keyword: searchKeyword.value,
+    searchScope: searchScope.value,
+    categoryId: selectedCategory.value,
+    difficulty: selectedDifficulty.value,
+    page,
+    pageSize: limit,
+  }
+  setStorage(STORAGE_KEYS.QUESTION_LIST_PREFERENCES, preferences)
+}
 
 async function fetchCategories() {
   categoriesRequest?.abort()
@@ -326,16 +384,19 @@ async function fetchCategories() {
 }
 
 async function fetchQuestions(page = currentPage.value, limit = pageSize.value) {
+  rememberList(page, limit)
   listRequest?.abort()
   const request = new AbortController()
   listRequest = request
   isLoading.value = true
+  const keyword = searchKeyword.value.trim()
   const query = buildQuery({
     page,
     limit,
     categoryId: selectedCategory.value,
     difficulty: selectedDifficulty.value,
-    keyword: searchKeyword.value.trim(),
+    keyword,
+    searchScope: keyword ? searchScope.value : '',
   })
   try {
     const data = await api.get<{ questions: Question[]; total: number; totalPages: number }>(
@@ -377,6 +438,11 @@ function difficultyText(difficulty: string) {
 
 function goCreate() {
   router.push('/admin/questions/create')
+}
+
+function clearSearch() {
+  searchKeyword.value = ''
+  searchInput.value?.focus()
 }
 
 function clearFilters() {
@@ -557,8 +623,15 @@ async function batchDelete() {
   margin-bottom: 16px;
 }
 
+.search-group {
+  display: flex;
+  flex: 1 1 310px;
+  gap: 8px;
+  min-width: 0;
+}
+
 .search-input-wrapper {
-  flex: 1 1 220px;
+  flex: 1;
   min-width: 0;
   position: relative;
   display: flex;
@@ -575,7 +648,7 @@ async function batchDelete() {
 .search-input {
   width: 100%;
   height: 38px;
-  padding: 0 52px 0 36px;
+  padding: 0 38px 0 36px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-body);
@@ -590,12 +663,9 @@ async function batchDelete() {
 }
 
 .search-clear {
+  --admin-icon-size: 30px;
   position: absolute;
   right: 4px;
-  min-height: 28px;
-  padding-inline: 6px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
 }
 
 .filter-controls,
@@ -821,7 +891,7 @@ async function batchDelete() {
 }
 
 @media (max-width: 640px) {
-  .search-input-wrapper,
+  .search-group,
   .filter-controls {
     flex-basis: 100%;
   }

@@ -184,6 +184,12 @@ button:disabled {
   margin-bottom: 16px;
 }
 
+.catalog-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  gap: 8px;
+}
+
 .search-field {
   display: flex;
   align-items: center;
@@ -222,6 +228,7 @@ button:disabled {
   gap: 8px;
 }
 
+.catalog-search :deep(.select-trigger),
 .filter-row :deep(.select-trigger) {
   min-height: 44px;
 }
