@@ -152,6 +152,7 @@
             placeholder="粘贴题目中的代码"
           ></textarea>
         </div>
+        <!-- 保存期间由 inert 锁定交互，避免只读模式隐藏可视化工具栏。 -->
         <MarkdownEditor
           v-if="!loading && !loadError && formReady"
           :key="loadedQuestionId ?? draftRevision"
@@ -164,8 +165,7 @@
           :preferred-mode="answerPreferences.defaultMode"
           :hide-mode-switcher="answerPreferences.hideModeSwitcher"
           :error="errors.answer"
-          :readonly="saving"
-          :inert="loading || saving"
+          :inert="saving"
         />
       </section>
 
