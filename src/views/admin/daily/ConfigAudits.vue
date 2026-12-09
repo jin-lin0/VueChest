@@ -1,115 +1,61 @@
-<template>
-  <section class="panel">
-    <div class="toolbar">
-      <div class="filter-group">
-        <label>站点</label>
-        <CustomSelect
-          v-model="taskFilter"
-          :options="taskOptions"
-          :searchable="taskOptions.length > 7"
-          width="190px"
-          aria-label="按站点筛选操作记录"
-          @change="reload"
-        />
-      </div>
-      <button class="btn-secondary" @click="reload">刷新</button>
-    </div>
-
-    <RunsTable
-      variant="audit"
-      :rows="items"
-      :task-names="taskNames"
-      :loading="loading"
-      :page="page"
-      :page-size="pageSize"
-      :total="total"
-      empty-icon="🗂️"
-      empty-title="暂无操作记录"
-      empty-description="保存或清除凭据后，这里会留下对应超管的操作审计。"
-      @page="loadPage"
-      @page-size="load(1, undefined, $event)"
-    />
-  </section>
-</template>
-
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, watch } from 'vue'
+import { RefreshCw } from '@lucide/vue'
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue'
-import RunsTable from './RunsTable.vue'
 import { usePagedRuns } from '@/composables/usePagedRuns'
-import type { LogRecord, TaskItem, ToastType } from './types'
+import RunsTable from './RunsTable.vue'
+import type { LogRecord, TaskItem } from './types'
 
 const props = defineProps<{ tasks: TaskItem[] }>()
-const emit = defineEmits<{ notify: [type: ToastType, message: string] }>()
-
 const taskFilter = defineModel<string>('taskFilter', { required: true })
 const taskOptions = computed<SelectOption[]>(() => [
-  { value: '', label: '全部站点' },
+  { value: '', label: '全部任务' },
   ...props.tasks.map((task) => ({ value: task.id, label: task.name })),
 ])
 const taskNames = computed(() =>
   Object.fromEntries(props.tasks.map((task) => [task.id, task.name])),
 )
-
-const { items, total, page, pageSize, loading, load } = usePagedRuns<LogRecord>(
+const { items, total, page, pageSize, loading, error, load } = usePagedRuns<LogRecord>(
   '/api/daily/admin/audits',
-  {
-    errorMessage: '加载操作记录失败',
-    onError: (message) => emit('notify', 'error', message),
-  },
+  { errorMessage: '加载操作记录失败' },
 )
 
-function reload() {
-  void load(1, { task: taskFilter.value })
+function reload(target = 1) {
+  void load(target, { task: taskFilter.value })
 }
 
-function loadPage(target: number) {
-  void load(target)
-}
-
-onMounted(reload)
+watch(taskFilter, () => reload(), { immediate: true })
 </script>
 
-<style scoped>
-.panel {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 16px;
-  padding: 18px;
-}
-
-.toolbar {
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
-}
-
-.filter-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 170px;
-}
-
-.filter-group label {
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-}
-
-.btn-secondary {
-  background: var(--bg-card);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  border-radius: 9px;
-  padding: 10px 18px;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-secondary:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-</style>
+<template>
+  <section class="admin-panel" aria-label="操作记录">
+    <div class="admin-toolbar">
+      <CustomSelect
+        v-model="taskFilter"
+        :options="taskOptions"
+        :searchable="taskOptions.length > 7"
+        aria-label="按任务筛选操作记录"
+      />
+      <button type="button" class="admin-button" :disabled="loading" @click="reload(page)">
+        <RefreshCw :size="15" aria-hidden="true" /> 刷新
+      </button>
+      <button v-if="taskFilter" type="button" class="admin-button quiet" @click="taskFilter = ''">
+        清除筛选
+      </button>
+    </div>
+    <RunsTable
+      variant="audit"
+      :rows="items"
+      :task-names="taskNames"
+      :loading="loading"
+      :error="error"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      :filtered="Boolean(taskFilter)"
+      @retry="reload(page)"
+      @page="load($event)"
+      @page-size="load(1, undefined, $event)"
+    />
+  </section>
+</template>

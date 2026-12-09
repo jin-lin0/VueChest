@@ -32,8 +32,8 @@ withDefaults(
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: var(--question-icon-size, 38px);
-  height: var(--question-icon-size, 38px);
+  width: var(--admin-icon-size, 38px);
+  height: var(--admin-icon-size, 38px);
   padding: 0;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);

@@ -11,7 +11,7 @@
     <template #header>
       <div class="category-header">
         <h2>{{ dialogTitle }}</h2>
-        <QuestionIconButton
+        <AdminIconButton
           v-if="!showForm"
           label="新建分类"
           variant="primary"
@@ -19,7 +19,7 @@
           @click="showEditor()"
         >
           <FolderPlus :size="19" aria-hidden="true" />
-        </QuestionIconButton>
+        </AdminIconButton>
       </div>
     </template>
 
@@ -49,9 +49,9 @@
     <p v-else-if="loading" class="category-state" role="status">正在加载分类…</p>
     <div v-else-if="loadFailed" class="category-state">
       <p>分类加载失败</p>
-      <QuestionIconButton label="重新加载分类" @click="emit('refresh')">
+      <AdminIconButton label="重新加载分类" @click="emit('refresh')">
         <RotateCw :size="18" aria-hidden="true" />
-      </QuestionIconButton>
+      </AdminIconButton>
     </div>
     <EmptyState v-else-if="!categories.length" :icon="FolderOpen" title="暂无分类" />
     <ul v-else class="category-list">
@@ -76,7 +76,7 @@
           </span>
         </button>
         <div class="category-actions">
-          <QuestionIconButton
+          <AdminIconButton
             :disabled="saving"
             :label="`编辑分类「${category.name}」`"
             hint="编辑分类"
@@ -84,8 +84,8 @@
             @click="showEditor(category)"
           >
             <Pencil :size="16" aria-hidden="true" />
-          </QuestionIconButton>
-          <QuestionIconButton
+          </AdminIconButton>
+          <AdminIconButton
             :disabled="saving || questionCount(category) > 0"
             :label="`删除分类「${category.name}」`"
             :hint="questionCount(category) > 0 ? '仅可删除空分类' : '删除分类'"
@@ -93,16 +93,16 @@
             @click="deleteCategory(category)"
           >
             <Trash2 :size="16" aria-hidden="true" />
-          </QuestionIconButton>
+          </AdminIconButton>
         </div>
       </li>
     </ul>
 
     <template v-if="showForm" #footer>
-      <QuestionIconButton label="返回分类列表" :disabled="saving" @click="showForm = false">
+      <AdminIconButton label="返回分类列表" :disabled="saving" @click="showForm = false">
         <ArrowLeft :size="18" aria-hidden="true" />
-      </QuestionIconButton>
-      <QuestionIconButton
+      </AdminIconButton>
+      <AdminIconButton
         type="submit"
         :label="saving ? '正在保存分类' : '保存分类'"
         variant="primary"
@@ -111,7 +111,7 @@
         :busy="saving"
       >
         <Check :size="19" aria-hidden="true" />
-      </QuestionIconButton>
+      </AdminIconButton>
     </template>
   </Modal>
 </template>
@@ -131,7 +131,7 @@ import {
 } from '@lucide/vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Modal from '@/components/common/Modal.vue'
-import QuestionIconButton from './QuestionIconButton.vue'
+import AdminIconButton from './AdminIconButton.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { api } from '@/lib/request'
 import type { Category } from '@/types/interview'
@@ -326,7 +326,7 @@ async function deleteCategory(category: Category) {
   display: flex;
   align-items: center;
   gap: 2px;
-  --question-icon-size: 34px;
+  --admin-icon-size: 34px;
 }
 
 .category-state {

@@ -30,6 +30,17 @@ export async function verifyBundleIntegrity(
   return actual
 }
 
+export async function fetchVerifiedBundle(fileUrl: string, expectedSha256?: string | null) {
+  const response = await fetch(fileUrl)
+  if (!response.ok) throw new Error(`应用包下载失败 (${response.status})`)
+  const content = await response.arrayBuffer()
+  if (content.byteLength === 0) throw new Error('应用包内容为空')
+  const sha256 = await verifyBundleIntegrity(content, expectedSha256)
+  const code = new TextDecoder().decode(content)
+  if (!code.trim()) throw new Error('应用包内容为空')
+  return { code, sha256 }
+}
+
 export function addedNetworkPermissions(previous?: string[], next?: string[]): string[] {
   const approved = new Set((previous || []).map((item) => item.trim().toLowerCase()))
   return [...new Set((next || []).map((item) => item.trim()).filter(Boolean))].filter(

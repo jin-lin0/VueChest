@@ -73,7 +73,7 @@ describe('后台仪表盘', () => {
     expect(root.textContent).not.toContain('快捷操作')
     expect(root.querySelector('.metrics')?.textContent).toContain('今日新增 4 题 · 8 个分类')
     expect(root.querySelector('.pending-panel')?.textContent).toContain('待处理举报')
-    expect(root.querySelector('a.task-link')?.getAttribute('href')).toBe('/admin/apps')
+    expect(root.querySelector('a.task-link')?.getAttribute('href')).toBe('/admin/apps?view=reviews')
     expect(root.querySelector('.trend-total strong')?.textContent).toBe('189')
     expect(root.querySelectorAll('.daily-table tbody tr')).toHaveLength(7)
 

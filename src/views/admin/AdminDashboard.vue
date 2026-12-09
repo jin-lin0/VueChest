@@ -183,7 +183,13 @@ onBeforeUnmount(() => request?.abort())
               <strong>{{ formatCount(task.count) }} {{ task.unit }}</strong>
             </li>
           </ul>
-          <RouterLink class="task-link" :to="{ name: 'admin-apps' }">
+          <RouterLink
+            class="task-link"
+            :to="{
+              name: 'admin-apps',
+              query: { view: dashboard.pendingVersions ? 'reviews' : 'reports' },
+            }"
+          >
             处理待办
             <ArrowRight :size="15" aria-hidden="true" />
           </RouterLink>

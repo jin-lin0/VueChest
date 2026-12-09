@@ -4,7 +4,12 @@ import { getStorage, setStorage, applyStoragePatch } from '@/lib/storage'
 import { api } from '@/lib/request'
 import { createLatestOnly } from '@/utils/common'
 import { useAuthStore } from '@/stores/auth'
-import { addedNetworkPermissions, sha256Hex, verifyBundleIntegrity } from '@/lib/bundle-integrity'
+import {
+  addedNetworkPermissions,
+  fetchVerifiedBundle,
+  sha256Hex,
+  verifyBundleIntegrity,
+} from '@/lib/bundle-integrity'
 import {
   addedPermissions,
   normalizePermissions,
@@ -118,17 +123,6 @@ export type MarketReportReason =
   | 'offensive'
   | 'copyright'
   | 'other'
-
-async function fetchVerifiedBundle(fileUrl: string, expectedSha256?: string | null) {
-  const response = await fetch(fileUrl)
-  if (!response.ok) throw new Error(`应用包下载失败 (${response.status})`)
-  const content = await response.arrayBuffer()
-  if (content.byteLength === 0) throw new Error('应用包内容为空')
-  const sha256 = await verifyBundleIntegrity(content, expectedSha256)
-  const code = new TextDecoder().decode(content)
-  if (!code.trim()) throw new Error('应用包内容为空')
-  return { code, sha256 }
-}
 
 function parseVersion(value: string) {
   const normalized = String(value || '0')

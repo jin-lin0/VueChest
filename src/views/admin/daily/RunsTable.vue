@@ -1,46 +1,60 @@
+<script setup lang="ts">
+import { ClipboardList, History } from '@lucide/vue'
+import CustomPagination from '@/components/common/CustomPagination.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import { formatRunTime } from './format'
+import type { LogRecord } from './types'
+
+defineProps<{
+  variant: 'execution' | 'audit'
+  rows: LogRecord[]
+  taskNames: Record<string, string>
+  loading: boolean
+  error: string
+  page: number
+  pageSize: number
+  total: number
+  filtered: boolean
+}>()
+
+const emit = defineEmits<{ page: [page: number]; pageSize: [size: number]; retry: [] }>()
+</script>
+
 <template>
-  <div v-if="loading && !rows.length" class="loading-state">
-    <div class="vc-loading-spinner"></div>
-    <span>加载中...</span>
+  <div v-if="error" class="admin-inline-state error" role="alert">
+    {{ error }}
+    <button type="button" class="admin-button" @click="emit('retry')">重试</button>
+  </div>
+  <div v-else-if="loading && !rows.length" class="admin-inline-state" role="status">
+    正在加载记录…
   </div>
   <EmptyState
-    v-else-if="rows.length === 0"
-    :icon="emptyIcon"
-    :title="emptyTitle"
-    :description="emptyDescription"
+    v-else-if="!rows.length"
+    :icon="variant === 'execution' ? History : ClipboardList"
+    :title="
+      filtered
+        ? '没有符合筛选条件的记录'
+        : variant === 'execution'
+          ? '暂无执行记录'
+          : '暂无操作记录'
+    "
   />
   <template v-else>
-    <div class="table-wrapper" :aria-busy="loading">
-      <table class="record-table">
-        <thead>
-          <tr>
-            <th>{{ dateLabel }}</th>
-            <th>站点</th>
-            <template v-if="variant === 'execution'">
-              <th>结果</th>
-              <th>耗时</th>
-              <th>摘要</th>
-            </template>
-            <th v-else>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="row in rows" :key="row.id">
-            <td class="col-date">{{ formatDate(row.createdAt) }}</td>
-            <td>{{ taskNames[row.task] || row.task }}</td>
-            <template v-if="variant === 'execution'">
-              <td>
-                <span class="badge" :class="row.success ? 'badge-success' : 'badge-danger'">
-                  {{ row.success ? '成功' : '失败' }}
-                </span>
-              </td>
-              <td class="col-duration">{{ row.durationMs }}ms</td>
-            </template>
-            <td class="detail-cell">{{ row.detail || '-' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <ol class="admin-rows records" :aria-busy="loading">
+      <li v-for="row in rows" :key="row.id" class="admin-row record-row">
+        <div class="record-title">
+          <strong>{{ taskNames[row.task] || row.task }}</strong>
+          <time :datetime="row.createdAt">{{ formatRunTime(row.createdAt) }}</time>
+        </div>
+        <p class="record-detail">{{ row.detail || '—' }}</p>
+        <div v-if="variant === 'execution'" class="run-result">
+          <span class="admin-pill" :class="row.success ? 'success' : 'danger'">{{
+            row.success ? '成功' : '失败'
+          }}</span>
+          <small>{{ row.durationMs }} ms</small>
+        </div>
+      </li>
+    </ol>
     <CustomPagination
       class="runs-pagination"
       :aria-label="variant === 'execution' ? '执行日志分页' : '操作记录分页'"
@@ -55,126 +69,59 @@
   </template>
 </template>
 
-<script setup lang="ts">
-import { computed } from 'vue'
-import CustomPagination from '@/components/common/CustomPagination.vue'
-import EmptyState from '@/components/common/EmptyState.vue'
-import type { LogRecord } from './types'
-
-const props = defineProps<{
-  variant: 'execution' | 'audit'
-  rows: LogRecord[]
-  taskNames: Record<string, string>
-  loading: boolean
-  page: number
-  pageSize: number
-  total: number
-  emptyIcon: string
-  emptyTitle: string
-  emptyDescription: string
-}>()
-
-const emit = defineEmits<{ page: [page: number]; pageSize: [size: number] }>()
-
-const dateLabel = computed(() => (props.variant === 'execution' ? '执行时间' : '操作时间'))
-
-function formatDate(value?: string | null) {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '-'
-  return date.toLocaleString('zh-CN', { hour12: false })
-}
-</script>
-
 <style scoped>
-.loading-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 48px 16px;
-  color: var(--text-secondary);
+.record-row {
+  display: grid;
+  grid-template-columns: minmax(135px, 1fr) minmax(0, 2fr) auto;
+  align-items: start;
+  gap: 8px 16px;
+  padding: 13px 16px;
 }
 
-.table-wrapper {
-  overflow-x: auto;
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-}
-
-.record-table {
-  width: 100%;
-  border-collapse: collapse;
+.record-title {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--font-size-body);
 }
 
-.record-table th,
-.record-table td {
-  padding: 12px 14px;
-  text-align: left;
-  border-bottom: 1px solid var(--border-color);
-  color: var(--text-primary);
-  vertical-align: top;
-}
-
-.record-table th {
-  background: var(--bg-hover);
+.record-detail {
+  margin: 0;
   color: var(--text-secondary);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.record-table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-.record-table tbody tr {
-  transition: background 0.15s ease;
-}
-
-.record-table tbody tr:hover {
-  background: var(--bg-hover);
-}
-
-.col-date {
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.col-duration {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.detail-cell {
-  max-width: 520px;
-  word-break: break-word;
+  font-size: var(--font-size-control);
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
-  color: var(--text-secondary);
 }
 
-.badge {
-  display: inline-flex;
+.run-result {
+  display: flex;
   align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  gap: 4px 8px;
 }
 
-.badge-success {
-  background: rgba(16, 185, 129, 0.14);
-  color: #059669;
-}
-
-.badge-danger {
-  background: var(--danger-bg);
-  color: var(--danger-text);
+.record-title time,
+.run-result small {
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
 }
 
 .runs-pagination {
-  margin-top: 16px;
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--border-light);
+}
+
+@container admin-page (max-width: 540px) {
+  .record-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: 12px;
+  }
+
+  .record-detail {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 </style>

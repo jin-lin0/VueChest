@@ -87,6 +87,7 @@
 </template>
 
 <script setup lang="ts">
+import '@/styles/admin-management.css'
 import { ref, computed, useId } from 'vue'
 import {
   BookOpenText,

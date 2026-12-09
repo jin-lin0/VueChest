@@ -1,419 +1,46 @@
-<template>
-  <div class="app-management">
-    <div class="page-header">
-      <div>
-        <h1>📱 应用管理</h1>
-        <p class="page-desc">管理市场应用，共 {{ totalApps }} 个应用</p>
-      </div>
-      <router-link :to="{ path: '/market/upload', query: { from: 'admin' } }" class="btn-primary">
-        <span class="btn-icon">+</span> 上传应用
-      </router-link>
-    </div>
-
-    <div class="stats-row">
-      <div class="stat-card">
-        <span class="stat-icon">📱</span>
-        <div class="stat-info">
-          <span class="stat-value">{{ stats.totalApps }}</span>
-          <span class="stat-label">应用总数</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <span class="stat-icon">📥</span>
-        <div class="stat-info">
-          <span class="stat-value">{{ stats.totalDownloads }}</span>
-          <span class="stat-label">总下载量</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <span class="stat-icon">📂</span>
-        <div class="stat-info">
-          <span class="stat-value">{{ stats.totalCategories }}</span>
-          <span class="stat-label">分类数</span>
-        </div>
-      </div>
-      <div class="stat-card">
-        <span class="stat-icon">👤</span>
-        <div class="stat-info">
-          <span class="stat-value">{{ stats.totalAuthors }}</span>
-          <span class="stat-label">开发者数</span>
-        </div>
-      </div>
-    </div>
-
-    <section v-if="pendingVersions.length" class="pending-panel">
-      <div class="pending-header">
-        <div>
-          <h2>待审核版本</h2>
-          <p>共 {{ pendingVersions.length }} 个版本等待审核</p>
-        </div>
-      </div>
-      <div class="pending-list">
-        <article v-for="version in pendingVersions" :key="version.id" class="pending-item">
-          <div class="pending-app">
-            <span>{{ version.app?.icon || '🧩' }}</span>
-            <div>
-              <strong>{{ version.app?.name || `应用 #${version.appId}` }}</strong>
-              <small>v{{ version.app?.version }} → v{{ version.version }}</small>
-            </div>
-          </div>
-          <p>{{ version.releaseNotes || '未填写更新说明' }}</p>
-          <time>{{ new Date(version.createdAt).toLocaleString() }}</time>
-          <div class="pending-actions">
-            <button
-              class="btn-approve"
-              :disabled="reviewingVersionId === version.id"
-              @click="approvePendingVersion(version)"
-            >
-              通过
-            </button>
-            <button
-              class="btn-reject"
-              :disabled="reviewingVersionId === version.id"
-              @click="openVersionReject(version)"
-            >
-              拒绝
-            </button>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <section v-if="reports.length" class="pending-panel report-panel">
-      <div class="pending-header">
-        <div>
-          <h2>待处理举报</h2>
-          <p>共 {{ reports.length }} 条安全或内容举报</p>
-        </div>
-      </div>
-      <div class="pending-list">
-        <article v-for="report in reports" :key="report.id" class="pending-item report-item">
-          <div class="pending-app">
-            <span>{{ report.app?.icon || '⚠️' }}</span>
-            <div>
-              <strong>{{ report.app?.name || `应用 #${report.appId}` }}</strong>
-              <small
-                >{{ reportReasonLabel[report.reason] }} ·
-                {{ report.reporter?.username || '用户' }}</small
-              >
-            </div>
-          </div>
-          <p>{{ report.details }}</p>
-          <time>{{ new Date(report.createdAt).toLocaleString() }}</time>
-          <div class="pending-actions">
-            <button class="btn-approve" @click="openReportReview(report, 'resolved')">
-              标记已处理
-            </button>
-            <button class="btn-secondary" @click="openReportReview(report, 'dismissed')">
-              驳回举报
-            </button>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <div class="toolbar">
-      <div class="search-box">
-        <span class="search-icon">🔍</span>
-        <input
-          v-model="searchKeyword"
-          class="search-input"
-          placeholder="搜索应用名称..."
-          @input="onSearchInput"
-        />
-      </div>
-      <div class="filter-group">
-        <CustomSelect
-          v-model="filterCategory"
-          :options="categoryOptions"
-          placeholder="全部分类"
-          width="200px"
-          @change="onFilterChange"
-        />
-      </div>
-    </div>
-
-    <div v-if="isLoading && !apps.length" class="loading-state">
-      <div class="vc-loading-spinner"></div>
-      <span>加载中...</span>
-    </div>
-
-    <EmptyState v-else-if="apps.length === 0" icon="📭" title="暂无应用数据" />
-
-    <div v-else class="table-wrapper" :aria-busy="isLoading" :inert="isLoading">
-      <table class="app-table">
-        <thead>
-          <tr>
-            <th class="col-icon">图标</th>
-            <th class="col-name">名称</th>
-            <th class="col-version">版本</th>
-            <th class="col-author">作者</th>
-            <th class="col-category">分类</th>
-            <th class="col-status">状态</th>
-            <th class="col-downloads">下载</th>
-            <th class="col-date">上传时间</th>
-            <th class="col-actions">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="app in apps" :key="app.id">
-            <td class="col-icon">
-              <span class="app-icon">{{ app.icon }}</span>
-            </td>
-            <td class="col-name">
-              <div class="app-name">{{ app.name }}</div>
-              <div v-if="app.description" class="app-desc">{{ truncate(app.description, 40) }}</div>
-            </td>
-            <td class="col-version">
-              <span class="version-badge">v{{ app.version }}</span>
-            </td>
-            <td class="col-author">{{ app.author || '-' }}</td>
-            <td class="col-category">
-              <span class="category-tag">{{ app.category || '-' }}</span>
-            </td>
-            <td class="col-status">
-              <span class="status-badge" :class="'status-' + (app.status || 'approved')">
-                {{ statusLabel(app.status) }}
-              </span>
-            </td>
-            <td class="col-downloads">{{ app.downloads }}</td>
-            <td class="col-date">{{ formatDate(app.createdAt) }}</td>
-            <td class="col-actions">
-              <template v-if="app.status === 'pending'">
-                <button
-                  class="btn-approve btn-sm"
-                  :disabled="reviewingId === app.id"
-                  @click="handleApprove(app)"
-                >
-                  ✅ 通过
-                </button>
-                <button
-                  class="btn-reject btn-sm"
-                  :disabled="reviewingId === app.id"
-                  @click="handleReject(app)"
-                >
-                  ❌ 拒绝
-                </button>
-              </template>
-              <button class="btn-secondary btn-sm" @click="openEditModal(app)">✏️ 编辑</button>
-              <button class="btn-danger btn-sm" @click="confirmDelete(app)">🗑️ 删除</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <CustomPagination
-      class="list-pagination"
-      aria-label="应用管理分页"
-      item-label="个"
-      :current-page="currentPage"
-      :page-count="totalPages"
-      :page-size="pageSize"
-      :page-sizes="[10, 20, 50]"
-      :total="totalApps"
-      :disabled="isLoading"
-      @update:current-page="goToPage"
-      @update:page-size="goToPage(1, $event)"
-    />
-
-    <Modal :open="showEditModal" :width="640" title="✏️ 编辑应用" @close="showEditModal = false">
-      <div class="form-row">
-        <div class="form-group">
-          <label>应用名称 <span class="required">*</span></label>
-          <input v-model="editForm.name" class="form-input" placeholder="应用名称" />
-        </div>
-        <div class="form-group">
-          <label>图标 <span class="required">*</span></label>
-          <input v-model="editForm.icon" class="form-input" placeholder="Emoji 或图标 URL" />
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label>版本</label>
-          <input v-model="editForm.version" class="form-input" placeholder="1.0.0" />
-        </div>
-        <div class="form-group">
-          <label>分类</label>
-          <input v-model="editForm.category" class="form-input" placeholder="工具/娱乐/..." />
-        </div>
-      </div>
-      <div class="form-group">
-        <label>描述</label>
-        <textarea
-          v-model="editForm.description"
-          class="form-textarea"
-          rows="2"
-          placeholder="应用描述"
-        ></textarea>
-      </div>
-      <div class="form-group">
-        <label>README</label>
-        <textarea
-          v-model="editForm.readme"
-          class="form-textarea"
-          rows="4"
-          placeholder="应用说明文档 (Markdown)"
-        ></textarea>
-      </div>
-      <div class="form-group">
-        <label>更新说明</label>
-        <textarea
-          v-model="editForm.releaseNotes"
-          class="form-textarea"
-          rows="3"
-          placeholder="本次版本的新增、调整或修复内容"
-        ></textarea>
-      </div>
-      <div class="form-group">
-        <label>联网域名白名单 <span class="label-optional">选填</span></label>
-        <textarea
-          v-model="editForm.allowNetwork"
-          class="form-textarea"
-          rows="2"
-          placeholder="应用需要访问的接口域名，逗号或换行分隔，如：api.example.com, *.example.com"
-        ></textarea>
-        <p class="form-hint">沙箱默认禁止联网，仅此处声明的域名会被放行（支持 *. 通配子域）。</p>
-      </div>
-      <div class="form-group">
-        <label class="toggle-label">
-          <span>官方应用</span>
-          <span class="toggle-hint">标记为官方出品，前端详情页与列表展示「官方」徽章</span>
-        </label>
-        <label class="switch">
-          <input v-model="editForm.isOfficial" type="checkbox" />
-          <span class="switch-slider"></span>
-        </label>
-      </div>
-
-      <template #footer>
-        <button class="btn-secondary" @click="showEditModal = false">取消</button>
-        <button class="btn-ghost" :disabled="!editingApp" @click="downloadJs(editingApp)">
-          📥 下载 JS
-        </button>
-        <button class="btn-primary" :disabled="saving" @click="saveEdit">
-          <span v-if="saving" class="vc-loading-spinner-sm"></span>
-          保存
-        </button>
-      </template>
-    </Modal>
-
-    <Modal
-      :open="!!rejectTarget"
-      title="填写拒绝原因"
-      width="min(520px, 94vw)"
-      @close="rejectTarget = null"
-    >
-      <div v-if="rejectTarget" class="reject-form">
-        <p>将拒绝：{{ rejectTarget.label }}</p>
-        <label>
-          <span>问题类型</span>
-          <select v-model="rejectCategory" class="form-input">
-            <option value="functionality">功能问题</option>
-            <option value="security">安全或权限问题</option>
-            <option value="metadata">描述或素材问题</option>
-            <option value="compatibility">兼容性问题</option>
-            <option value="other">其他问题</option>
-          </select>
-        </label>
-        <label>
-          <span>审核意见</span>
-          <textarea
-            v-model="rejectMessage"
-            class="form-textarea"
-            rows="5"
-            maxlength="1000"
-            placeholder="请明确说明问题和修改建议，开发者将看到这段内容"
-          ></textarea>
-          <small>{{ rejectMessage.length }}/1000</small>
-        </label>
-        <div class="reject-actions">
-          <button class="btn-secondary" @click="rejectTarget = null">取消</button>
-          <button
-            class="confirm-reject"
-            :disabled="rejecting || rejectMessage.trim().length < 2"
-            @click="submitReject"
-          >
-            {{ rejecting ? '提交中...' : '确认拒绝' }}
-          </button>
-        </div>
-      </div>
-    </Modal>
-
-    <Modal
-      :open="!!reportTarget"
-      :title="reportResolution === 'resolved' ? '处理举报' : '驳回举报'"
-      width="min(520px, 94vw)"
-      @close="reportTarget = null"
-    >
-      <div v-if="reportTarget" class="reject-form">
-        <p>
-          {{ reportTarget.app?.name || `应用 #${reportTarget.appId}` }} ·
-          {{ reportReasonLabel[reportTarget.reason] }}
-        </p>
-        <blockquote>{{ reportTarget.details }}</blockquote>
-        <label>
-          <span>处理说明</span>
-          <textarea
-            v-model="reportNote"
-            class="form-textarea"
-            rows="4"
-            maxlength="1000"
-            placeholder="记录核查结果和处理动作"
-          ></textarea>
-          <small>{{ reportNote.length }}/1000</small>
-        </label>
-        <div class="reject-actions">
-          <button class="btn-secondary" @click="reportTarget = null">取消</button>
-          <button
-            class="btn-primary"
-            :disabled="savingReport || reportNote.trim().length < 2"
-            @click="submitReportReview"
-          >
-            {{ savingReport ? '保存中...' : '确认' }}
-          </button>
-        </div>
-      </div>
-    </Modal>
-
-    <Toast ref="toastRef" />
-  </div>
-</template>
-
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
+import {
+  Check,
+  Download,
+  Flag,
+  LayoutGrid,
+  ListChecks,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from '@lucide/vue'
 import CustomPagination from '@/components/common/CustomPagination.vue'
-import type { SelectOption } from '@/components/common/CustomSelect.vue'
-import CustomSelect from '@/components/common/CustomSelect.vue'
+import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import Modal from '@/components/common/Modal.vue'
 import Toast from '@/components/common/Toast.vue'
-import EmptyState from '@/components/common/EmptyState.vue'
 import { api } from '@/lib/request'
+import { fetchVerifiedBundle } from '@/lib/bundle-integrity'
 import { useConfirm } from '@/composables/useConfirm'
+import { downloadFile } from '@/utils/common'
+import AdminIconButton from './AdminIconButton.vue'
 
-const { confirm } = useConfirm()
+type View = 'catalog' | 'reviews' | 'reports'
+type AppStatus = 'pending' | 'approved' | 'rejected'
 
 interface MarketAppItem {
   id: number
   name: string
   icon: string
-  description: string
+  description?: string
   version: string
-  author: string
-  category: string
-  size: number
+  author?: string
+  category?: string
   downloads: number
-  isOfficial: boolean
-  status: string
-  /** 允许访问的网络域名白名单（沙箱联网能力用） */
+  isOfficial?: boolean
+  isListed?: boolean
+  status?: AppStatus
   allowNetwork?: string[]
   createdAt: string
-  updatedAt: string
-}
-
-interface CategoryInfo {
-  name: string
-  count: number
 }
 
 interface PendingVersion {
@@ -422,7 +49,7 @@ interface PendingVersion {
   version: string
   releaseNotes?: string
   createdAt: string
-  app?: { id: number; name: string; icon: string; version: string; status: string }
+  app?: Pick<MarketAppItem, 'name' | 'icon' | 'version'>
 }
 
 interface AppReport {
@@ -430,61 +57,76 @@ interface AppReport {
   appId: number
   reason: 'malware' | 'privacy' | 'fraud' | 'offensive' | 'copyright' | 'other'
   details: string
-  status: 'open' | 'resolved' | 'dismissed'
   createdAt: string
-  app?: { id: number; name: string; icon: string; version: string; status: string } | null
-  reporter?: { id: number; username: string } | null
+  app?: Pick<MarketAppItem, 'name' | 'icon'> | null
+  reporter?: { username: string } | null
 }
 
+const views: { key: View; label: string }[] = [
+  { key: 'catalog', label: '应用列表' },
+  { key: 'reviews', label: '版本审核' },
+  { key: 'reports', label: '举报处理' },
+]
+const statusLabels: Record<AppStatus, string> = {
+  pending: '待审核',
+  approved: '已通过',
+  rejected: '已拒绝',
+}
+const statusOptions: SelectOption[] = [
+  { value: '', label: '全部状态' },
+  ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
+]
+const rejectOptions: SelectOption[] = [
+  { value: 'functionality', label: '功能问题' },
+  { value: 'security', label: '安全或权限问题' },
+  { value: 'metadata', label: '描述或素材问题' },
+  { value: 'compatibility', label: '兼容性问题' },
+  { value: 'other', label: '其他问题' },
+]
+const reportReasons: Record<AppReport['reason'], string> = {
+  malware: '恶意行为或病毒',
+  privacy: '隐私或越权访问',
+  fraud: '欺诈或误导',
+  offensive: '不当内容',
+  copyright: '版权问题',
+  other: '其他',
+}
+
+const route = useRoute()
+const { confirm } = useConfirm()
 const toastRef = ref<InstanceType<typeof Toast> | null>(null)
-
-function showToast(type: 'success' | 'error' | 'warning' | 'info', message: string) {
-  toastRef.value?.addToast(type, message)
-}
+const activeView = computed<View>(() => {
+  const view = route.query.view
+  return view === 'reviews' || view === 'reports' ? view : 'catalog'
+})
 
 const apps = ref<MarketAppItem[]>([])
 const pendingVersions = ref<PendingVersion[]>([])
-const reviewingVersionId = ref<number | null>(null)
 const reports = ref<AppReport[]>([])
-const reportTarget = ref<AppReport | null>(null)
-const reportResolution = ref<'resolved' | 'dismissed'>('resolved')
-const reportNote = ref('')
-const savingReport = ref(false)
-const rejectTarget = ref<{
-  kind: 'app' | 'version'
-  appId: number
-  versionId?: number
-  label: string
-} | null>(null)
-const rejectCategory = ref('functionality')
-const rejectMessage = ref('')
-const rejecting = ref(false)
-const categories = ref<CategoryInfo[]>([])
-const totalApps = ref(0)
-const totalPages = ref(0)
-const currentPage = ref(1)
-const pageSize = ref(20)
-const isLoading = ref(false)
-const reviewingId = ref<number | null>(null)
-
+const counts = reactive({ catalog: 0, reviews: 0, reports: 0 })
+const loaded = reactive({ catalog: false, reviews: false, reports: false })
+const loading = reactive({ catalog: true, reviews: true, reports: true })
+const errors = reactive({ catalog: '', reviews: '', reports: '' })
+const requests: Partial<Record<View, AbortController>> = {}
+const categories = ref<{ name: string }[]>([])
 const searchKeyword = ref('')
 const filterCategory = ref('')
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-let listRequestId = 0
-
+const filterStatus = ref('')
+const hasFilters = computed(() =>
+  Boolean(searchKeyword.value.trim() || filterCategory.value || filterStatus.value),
+)
 const categoryOptions = computed<SelectOption[]>(() => [
   { value: '', label: '全部分类' },
-  ...categories.value.map((c) => ({ value: c.name, label: c.name })),
+  ...categories.value.map(({ name }) => ({ value: name, label: name })),
 ])
+const currentPage = ref(1)
+const pageSize = ref(20)
+const totalPages = ref(0)
+let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-const stats = reactive({
-  totalApps: 0,
-  totalDownloads: 0,
-  totalCategories: 0,
-  totalAuthors: 0,
-})
-
-const showEditModal = ref(false)
+const reviewingApp = ref<number | null>(null)
+const reviewingVersion = ref<number | null>(null)
+const deletingApp = ref<number | null>(null)
 const editingApp = ref<MarketAppItem | null>(null)
 const editForm = reactive({
   name: '',
@@ -497,30 +139,208 @@ const editForm = reactive({
   allowNetwork: '',
   isOfficial: false,
 })
+const editDetailsLoading = ref(false)
+const editDetailsError = ref('')
 const saving = ref(false)
+const editDownloading = ref(false)
+let detailsRequest: AbortController | undefined
 
-onMounted(() => {
-  fetchCategories()
-  fetchApps()
-  fetchPendingVersions()
-  fetchReports()
+const rejectTarget = ref<{ appId: number; versionId?: number; label: string } | null>(null)
+const rejectCategory = ref('functionality')
+const rejectMessage = ref('')
+const rejecting = ref(false)
+const reportTarget = ref<AppReport | null>(null)
+const reportResolution = ref<'resolved' | 'dismissed'>('resolved')
+const reportNote = ref('')
+const savingReport = ref(false)
+
+const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+const time = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  hour12: false,
 })
+const formatCount = new Intl.NumberFormat('zh-CN').format
 
-const reportReasonLabel: Record<AppReport['reason'], string> = {
-  malware: '恶意行为或病毒',
-  privacy: '隐私或越权访问',
-  fraud: '欺诈或误导',
-  offensive: '不当内容',
-  copyright: '版权问题',
-  other: '其他',
+function formatDate(value: string, includeTime = false) {
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? '—' : (includeTime ? time : date).format(parsed)
 }
 
-async function fetchReports() {
+function isIconUrl(icon?: string) {
+  return /^https?:\/\//i.test(icon ?? '')
+}
+
+function statusOf(app: MarketAppItem) {
+  return app.status ?? 'approved'
+}
+
+function statusTone(app: MarketAppItem) {
+  return { pending: 'warning', approved: 'success', rejected: 'danger' }[statusOf(app)]
+}
+
+function notice(type: 'success' | 'error' | 'warning', message: string) {
+  toastRef.value?.addToast(type, message)
+}
+
+function errorText(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback
+}
+
+async function loadView(view: View, load: (signal: AbortSignal) => Promise<void>) {
+  requests[view]?.abort()
+  const request = new AbortController()
+  requests[view] = request
+  loading[view] = true
+  errors[view] = ''
   try {
-    const { data } = await api.get<{ data: AppReport[] }>('/api/market/admin/reports?status=open')
-    reports.value = data
+    await load(request.signal)
+    if (!request.signal.aborted) loaded[view] = true
   } catch (error) {
-    showToast('error', error instanceof Error ? error.message : '举报队列加载失败')
+    if (!request.signal.aborted) errors[view] = errorText(error, '加载失败，请重试')
+  } finally {
+    if (!request.signal.aborted) loading[view] = false
+  }
+}
+
+function fetchApps(page = currentPage.value, limit = pageSize.value): Promise<void> {
+  return loadView('catalog', async (signal) => {
+    const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+    if (searchKeyword.value.trim()) params.set('keyword', searchKeyword.value.trim())
+    if (filterCategory.value) params.set('category', filterCategory.value)
+    if (filterStatus.value) params.set('status', filterStatus.value)
+
+    const { data } = await api.get<{
+      data: { items: MarketAppItem[]; total: number; page: number; totalPages: number }
+    }>(`/api/market/apps?${params}`, { signal })
+    if (signal.aborted) return
+    const lastPage = Math.max(1, data.totalPages)
+    if (page > lastPage) return fetchApps(lastPage, limit)
+    apps.value = data.items
+    counts.catalog = data.total
+    totalPages.value = data.totalPages
+    currentPage.value = data.page
+    pageSize.value = limit
+  })
+}
+
+function fetchPendingVersions() {
+  return loadView('reviews', async (signal) => {
+    const { data } = await api.get<{ data: PendingVersion[] }>(
+      '/api/market/admin/pending-versions',
+      { signal },
+    )
+    if (signal.aborted) return
+    pendingVersions.value = data
+    counts.reviews = data.length
+  })
+}
+
+function fetchReports() {
+  return loadView('reports', async (signal) => {
+    const { data } = await api.get<{ data: AppReport[] }>('/api/market/admin/reports?status=open', {
+      signal,
+    })
+    if (signal.aborted) return
+    reports.value = data
+    counts.reports = data.length
+  })
+}
+
+async function fetchCategories() {
+  try {
+    const { data } = await api.get<{ data: { name: string }[] }>('/api/market/categories', {
+      auth: false,
+    })
+    categories.value = data
+  } catch {
+    // 分类接口不可用时仍可按名称和状态筛选。
+  }
+}
+
+function changePage(page: number, limit = pageSize.value) {
+  if (searchTimer !== undefined) {
+    clearTimeout(searchTimer)
+    searchTimer = undefined
+    page = 1
+  }
+  void fetchApps(page, limit)
+}
+
+function onSearchInput() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined
+    void fetchApps(1)
+  }, 350)
+}
+
+function clearFilters() {
+  searchKeyword.value = ''
+  filterCategory.value = ''
+  filterStatus.value = ''
+  changePage(1)
+}
+
+function refreshView() {
+  if (activeView.value === 'reviews') void fetchPendingVersions()
+  else if (activeView.value === 'reports') void fetchReports()
+  else changePage(currentPage.value)
+}
+
+async function approveApp(app: MarketAppItem) {
+  if (reviewingApp.value !== null) return
+  reviewingApp.value = app.id
+  try {
+    await api.post(`/api/market/apps/${app.id}/approve`)
+    notice('success', `应用「${app.name}」已通过审核`)
+    await Promise.all([fetchApps(), fetchPendingVersions()])
+  } catch (error) {
+    notice('error', errorText(error, '审核失败'))
+  } finally {
+    reviewingApp.value = null
+  }
+}
+
+async function approveVersion(version: PendingVersion) {
+  if (reviewingVersion.value !== null) return
+  reviewingVersion.value = version.id
+  try {
+    await api.post(`/api/market/apps/${version.appId}/versions/${version.id}/approve`)
+    notice('success', `版本 v${version.version} 已通过审核`)
+    await Promise.all([fetchPendingVersions(), fetchApps()])
+  } catch (error) {
+    notice('error', errorText(error, '审核失败'))
+  } finally {
+    reviewingVersion.value = null
+  }
+}
+
+function openReject(target: NonNullable<typeof rejectTarget.value>) {
+  rejectTarget.value = target
+  rejectCategory.value = 'functionality'
+  rejectMessage.value = ''
+}
+
+function closeReject() {
+  if (!rejecting.value) rejectTarget.value = null
+}
+
+async function submitReject() {
+  const target = rejectTarget.value
+  if (rejecting.value || !target || rejectMessage.value.trim().length < 2) return
+  rejecting.value = true
+  try {
+    const base = `/api/market/apps/${target.appId}`
+    const path = target.versionId ? `${base}/versions/${target.versionId}/reject` : `${base}/reject`
+    await api.post(path, { category: rejectCategory.value, message: rejectMessage.value.trim() })
+    rejectTarget.value = null
+    notice('success', '已拒绝并发送审核意见')
+    await Promise.all([fetchPendingVersions(), fetchApps()])
+  } catch (error) {
+    notice('error', errorText(error, '拒绝失败'))
+  } finally {
+    rejecting.value = false
   }
 }
 
@@ -530,909 +350,767 @@ function openReportReview(report: AppReport, resolution: 'resolved' | 'dismissed
   reportNote.value = ''
 }
 
+function closeReport() {
+  if (!savingReport.value) reportTarget.value = null
+}
+
 async function submitReportReview() {
-  if (!reportTarget.value || reportNote.value.trim().length < 2) return
+  const report = reportTarget.value
+  if (savingReport.value || !report || reportNote.value.trim().length < 2) return
   savingReport.value = true
   try {
-    await api.put(`/api/market/admin/reports/${reportTarget.value.id}`, {
+    await api.put(`/api/market/admin/reports/${report.id}`, {
       status: reportResolution.value,
       resolutionNote: reportNote.value.trim(),
     })
-    showToast('success', reportResolution.value === 'resolved' ? '举报已处理' : '举报已驳回')
+    notice('success', reportResolution.value === 'resolved' ? '举报已处理' : '举报已驳回')
     reportTarget.value = null
     await fetchReports()
   } catch (error) {
-    showToast('error', error instanceof Error ? error.message : '举报处理失败')
+    notice('error', errorText(error, '举报处理失败'))
   } finally {
     savingReport.value = false
   }
 }
 
-onUnmounted(() => {
-  clearTimeout(searchTimer)
-  listRequestId++
-})
-
-function truncate(text: string, max: number) {
-  return text.length > max ? text.slice(0, max) + '...' : text
-}
-
-function statusLabel(status?: string) {
-  const map: Record<string, string> = {
-    pending: '待审核',
-    approved: '已通过',
-    rejected: '已拒绝',
-  }
-  return map[status || 'approved'] || status || '已通过'
-}
-
-async function handleApprove(app: MarketAppItem) {
-  reviewingId.value = app.id
+async function fetchEditDetails(app: MarketAppItem) {
+  detailsRequest?.abort()
+  const request = new AbortController()
+  detailsRequest = request
+  editDetailsLoading.value = true
+  editDetailsError.value = ''
   try {
-    await api.post(`/api/market/apps/${app.id}/approve`)
-    showToast('success', `应用「${app.name}」已通过审核`)
-    await Promise.all([fetchApps(), fetchPendingVersions()])
-  } catch (e) {
-    showToast('error', e instanceof Error ? e.message : '操作失败')
-  } finally {
-    reviewingId.value = null
-  }
-}
-
-async function handleReject(app: MarketAppItem) {
-  rejectTarget.value = { kind: 'app', appId: app.id, label: `应用“${app.name}”` }
-  rejectCategory.value = 'functionality'
-  rejectMessage.value = ''
-}
-
-async function fetchPendingVersions() {
-  try {
-    const { data } = await api.get<{ data: PendingVersion[] }>('/api/market/admin/pending-versions')
-    pendingVersions.value = data
-  } catch (error) {
-    showToast('error', error instanceof Error ? error.message : '待审核版本加载失败')
-  }
-}
-
-async function approvePendingVersion(version: PendingVersion) {
-  reviewingVersionId.value = version.id
-  try {
-    await api.post(`/api/market/apps/${version.appId}/versions/${version.id}/approve`)
-    showToast('success', `版本 v${version.version} 已通过`)
-    await Promise.all([fetchPendingVersions(), fetchApps()])
-  } catch (error) {
-    showToast('error', error instanceof Error ? error.message : '审核失败')
-  } finally {
-    reviewingVersionId.value = null
-  }
-}
-
-function openVersionReject(version: PendingVersion) {
-  rejectTarget.value = {
-    kind: 'version',
-    appId: version.appId,
-    versionId: version.id,
-    label: `${version.app?.name || `应用 #${version.appId}`} v${version.version}`,
-  }
-  rejectCategory.value = 'functionality'
-  rejectMessage.value = ''
-}
-
-async function submitReject() {
-  const target = rejectTarget.value
-  if (!target || rejectMessage.value.trim().length < 2) return
-  rejecting.value = true
-  try {
-    const path =
-      target.kind === 'version'
-        ? `/api/market/apps/${target.appId}/versions/${target.versionId}/reject`
-        : `/api/market/apps/${target.appId}/reject`
-    await api.post(path, {
-      category: rejectCategory.value,
-      message: rejectMessage.value.trim(),
-    })
-    showToast('success', `${target.label} 已拒绝并发送审核意见`)
-    rejectTarget.value = null
-    await Promise.all([fetchPendingVersions(), fetchApps()])
-  } catch (error) {
-    showToast('error', error instanceof Error ? error.message : '拒绝失败')
-  } finally {
-    rejecting.value = false
-  }
-}
-
-function formatDate(dateStr: string) {
-  if (!dateStr) return '-'
-  const d = new Date(dateStr)
-  return d.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
-}
-
-async function fetchCategories() {
-  try {
-    const { data } = await api.get<{ data: { name: string; count: number }[] }>(
-      '/api/market/categories',
-      { auth: false },
+    const { data } = await api.get<{ data: { readme?: string; releaseNotes?: string } }>(
+      `/api/market/apps/${app.id}`,
+      { signal: request.signal },
     )
-    categories.value = data
-  } catch {
-    // ignore
-  }
-}
-
-async function fetchApps(page = currentPage.value, limit = pageSize.value) {
-  const requestId = ++listRequestId
-  isLoading.value = true
-  try {
-    const params = new URLSearchParams()
-    params.set('page', String(page))
-    params.set('limit', String(limit))
-    if (searchKeyword.value) params.set('keyword', searchKeyword.value)
-    if (filterCategory.value) params.set('category', filterCategory.value)
-
-    const { data } = await api.get<{
-      data: { items: MarketAppItem[]; total: number; page: number; totalPages: number }
-    }>(`/api/market/apps?${params}`)
-    if (requestId !== listRequestId) return
-    const lastPage = Math.max(1, data.totalPages)
-    if (page > lastPage) return fetchApps(lastPage, limit)
-    apps.value = data.items
-    totalApps.value = data.total
-    totalPages.value = data.totalPages
-    currentPage.value = data.page
-    pageSize.value = limit
-    updateStats()
-  } catch {
-    if (requestId === listRequestId) showToast('error', '获取应用列表失败')
+    if (request.signal.aborted) return
+    editForm.readme = data.readme ?? ''
+    editForm.releaseNotes = data.releaseNotes ?? ''
+  } catch (error) {
+    if (!request.signal.aborted) editDetailsError.value = errorText(error, '加载应用详情失败')
   } finally {
-    if (requestId === listRequestId) isLoading.value = false
+    if (!request.signal.aborted) editDetailsLoading.value = false
   }
-}
-
-function updateStats() {
-  let downloads = 0
-  const authorSet = new Set<string>()
-  for (const app of apps.value) {
-    downloads += app.downloads
-    if (app.author) authorSet.add(app.author)
-  }
-  stats.totalApps = totalApps.value
-  stats.totalDownloads = downloads
-  stats.totalCategories = categories.value.length
-  stats.totalAuthors = authorSet.size
-}
-
-function onSearchInput() {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    searchTimer = undefined
-    void fetchApps(1)
-  }, 400)
-}
-
-function onFilterChange() {
-  goToPage(1)
-}
-
-function goToPage(page: number, limit = pageSize.value) {
-  if (searchTimer !== undefined) {
-    clearTimeout(searchTimer)
-    searchTimer = undefined
-    page = 1
-  }
-  void fetchApps(page, limit)
 }
 
 function openEditModal(app: MarketAppItem) {
   editingApp.value = app
-  editForm.name = app.name
-  editForm.icon = app.icon
-  editForm.description = app.description || ''
-  editForm.version = app.version
-  editForm.category = app.category || ''
-  editForm.readme = ''
-  editForm.releaseNotes = ''
-  editForm.allowNetwork = (app.allowNetwork || []).join(', ')
-  editForm.isOfficial = !!app.isOfficial
-  showEditModal.value = true
+  Object.assign(editForm, {
+    name: app.name,
+    icon: app.icon,
+    description: app.description ?? '',
+    version: app.version,
+    category: app.category ?? '',
+    readme: '',
+    releaseNotes: '',
+    allowNetwork: (app.allowNetwork ?? []).join(', '),
+    isOfficial: Boolean(app.isOfficial),
+  })
+  void fetchEditDetails(app)
+}
 
-  api
-    .get<{ data: { readme?: string; releaseNotes?: string } }>(`/api/market/apps/${app.id}`, {
-      auth: false,
-    })
-    .then((res) => {
-      if (res.data?.readme) editForm.readme = res.data.readme
-      if (res.data?.releaseNotes) editForm.releaseNotes = res.data.releaseNotes
-    })
-    .catch(() => {})
+function closeEdit() {
+  if (saving.value) return
+  detailsRequest?.abort()
+  editingApp.value = null
 }
 
 async function saveEdit() {
-  if (!editForm.name.trim() || !editForm.icon.trim()) {
-    showToast('warning', '名称和图标不能为空')
+  const app = editingApp.value
+  if (!app || saving.value || editDetailsLoading.value || editDetailsError.value) return
+  const name = editForm.name.trim()
+  const icon = editForm.icon.trim()
+  if (!name || !icon) {
+    notice('warning', '名称和图标不能为空')
     return
   }
-  if (!editingApp.value) return
   saving.value = true
   try {
-    const body: Record<string, string | string[] | boolean> = {
-      name: editForm.name,
-      icon: editForm.icon,
-      description: editForm.description,
-      version: editForm.version || '1.0.0',
-      category: editForm.category,
-      isOfficial: editForm.isOfficial,
-    }
-    if (editForm.readme) body.readme = editForm.readme
-    if (editForm.releaseNotes) body.releaseNotes = editForm.releaseNotes
-    const allowNetwork = editForm.allowNetwork
-      .split(/[,\n\s]+/)
-      .map((s: string) => s.trim())
-      .filter(Boolean)
-    if (allowNetwork.length) body.allowNetwork = allowNetwork
-
-    await api.put(`/api/market/apps/${editingApp.value.id}`, body)
-    showToast('success', '应用已更新')
-    showEditModal.value = false
-    fetchApps()
-  } catch (e) {
-    showToast('error', e instanceof Error ? e.message : '更新失败')
+    await api.put(`/api/market/apps/${app.id}`, {
+      ...editForm,
+      name,
+      icon,
+      version: editForm.version.trim() || '1.0.0',
+      allowNetwork: editForm.allowNetwork.split(/[,\s]+/).filter(Boolean),
+    })
+    notice('success', '应用已更新')
+    editingApp.value = null
+    await fetchApps()
+  } catch (error) {
+    notice('error', errorText(error, '更新失败'))
   } finally {
     saving.value = false
   }
 }
 
-async function confirmDelete(app: MarketAppItem) {
-  const ok = await confirm(`确定要删除应用「${app.name}」吗？此操作无法撤销。`)
-  if (!ok) return
-  deleteApp(app)
+async function deleteApp(app: MarketAppItem) {
+  if (deletingApp.value !== null) return
+  if (!(await confirm(`确定删除应用「${app.name}」吗？此操作无法撤销。`))) return
+  deletingApp.value = app.id
+  try {
+    await api.delete(`/api/market/apps/${app.id}`)
+    notice('success', `应用「${app.name}」已删除`)
+    await Promise.all([fetchApps(), fetchPendingVersions(), fetchReports()])
+  } catch (error) {
+    notice('error', errorText(error, '删除失败'))
+  } finally {
+    deletingApp.value = null
+  }
 }
 
-async function downloadJs(app: MarketAppItem | null) {
-  if (!app) return
+async function downloadJs() {
+  const app = editingApp.value
+  if (!app || editDownloading.value) return
+  editDownloading.value = true
   try {
-    const { data } = await api.get<{ data: { fileContent: string } }>(
+    const { data } = await api.get<{ data: { fileUrl: string | null; sha256?: string | null } }>(
       `/api/market/apps/${app.id}/download`,
       { auth: false },
     )
-    const blob = new Blob([data.fileContent], { type: 'application/javascript' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${app.name}-v${app.version}.js`
-    a.click()
-    URL.revokeObjectURL(url)
-    showToast('success', 'JS 文件已下载')
-  } catch (e) {
-    showToast('error', e instanceof Error ? e.message : '下载失败')
+    if (!data.fileUrl) throw new Error('当前版本没有可下载的应用包')
+    const { code } = await fetchVerifiedBundle(data.fileUrl, data.sha256)
+    downloadFile(`${app.name}-v${app.version}.js`, code, 'application/javascript')
+    notice('success', 'JS 文件已下载')
+  } catch (error) {
+    notice('error', errorText(error, '下载失败'))
+  } finally {
+    editDownloading.value = false
   }
 }
 
-async function deleteApp(app: MarketAppItem) {
-  try {
-    await api.delete(`/api/market/apps/${app.id}`)
-    showToast('success', `应用「${app.name}」已删除`)
-    fetchApps()
-  } catch (e) {
-    showToast('error', e instanceof Error ? e.message : '删除失败')
-  }
-}
+onMounted(() => {
+  void fetchCategories()
+  void fetchApps()
+  void fetchPendingVersions()
+  void fetchReports()
+})
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  Object.values(requests).forEach((request) => request.abort())
+  detailsRequest?.abort()
+})
 </script>
 
+<template>
+  <div class="admin-page">
+    <header class="admin-page-header">
+      <h1>应用管理</h1>
+      <div class="admin-actions">
+        <button
+          type="button"
+          class="admin-button"
+          :disabled="loading[activeView]"
+          @click="refreshView"
+        >
+          <RefreshCw :size="15" aria-hidden="true" />
+          {{ loading[activeView] ? '刷新中' : '刷新' }}
+        </button>
+        <RouterLink
+          :to="{ path: '/market/upload', query: { from: 'admin' } }"
+          class="admin-button primary"
+        >
+          <Upload :size="16" aria-hidden="true" /> 上传应用
+        </RouterLink>
+      </div>
+    </header>
+
+    <nav class="admin-tabs" aria-label="应用管理视图">
+      <RouterLink
+        v-for="view in views"
+        :key="view.key"
+        custom
+        :to="{
+          name: 'admin-apps',
+          query: { ...route.query, view: view.key === 'catalog' ? undefined : view.key },
+        }"
+        v-slot="{ href, navigate }"
+      >
+        <a
+          :href="href"
+          class="admin-tab"
+          :aria-current="activeView === view.key ? 'page' : undefined"
+          @click="navigate"
+        >
+          {{ view.label }}
+          <span v-if="loaded[view.key]" class="admin-tab-count">{{
+            formatCount(counts[view.key])
+          }}</span>
+        </a>
+      </RouterLink>
+    </nav>
+
+    <section v-if="activeView === 'catalog'" class="admin-panel" aria-label="应用列表">
+      <form class="admin-toolbar catalog-toolbar" @submit.prevent="changePage(1)">
+        <label class="admin-search">
+          <Search :size="16" aria-hidden="true" />
+          <input
+            v-model="searchKeyword"
+            type="search"
+            class="admin-input"
+            aria-label="搜索应用"
+            placeholder="搜索应用名称或描述"
+            @input="onSearchInput"
+          />
+        </label>
+        <CustomSelect
+          v-model="filterCategory"
+          :options="categoryOptions"
+          aria-label="应用分类"
+          @change="changePage(1)"
+        />
+        <CustomSelect
+          v-model="filterStatus"
+          :options="statusOptions"
+          aria-label="审核状态"
+          @change="changePage(1)"
+        />
+        <button v-if="hasFilters" type="button" class="admin-button quiet" @click="clearFilters">
+          清除筛选
+        </button>
+      </form>
+
+      <div v-if="errors.catalog" class="admin-inline-state error" role="alert">
+        {{ errors.catalog }}
+        <button type="button" class="admin-button" @click="refreshView">重试</button>
+      </div>
+      <div v-else-if="loading.catalog && !loaded.catalog" class="admin-inline-state" role="status">
+        正在加载应用…
+      </div>
+      <EmptyState
+        v-else-if="!apps.length"
+        :icon="LayoutGrid"
+        :title="hasFilters ? '没有符合条件的应用' : '暂无应用'"
+      />
+      <ul v-else class="admin-rows" :aria-busy="loading.catalog" :inert="loading.catalog">
+        <li v-for="app in apps" :key="app.id" class="admin-row catalog-row">
+          <div class="admin-identity">
+            <span class="admin-entity-icon">
+              <img v-if="isIconUrl(app.icon)" :src="app.icon" alt="" loading="lazy" />
+              <template v-else>{{ app.icon || app.name.charAt(0) }}</template>
+            </span>
+            <div class="admin-identity-copy">
+              <strong>{{ app.name }}</strong>
+              <small
+                >v{{ app.version }} · {{ app.category || '未分类'
+                }}<template v-if="app.author"> · {{ app.author }}</template></small
+              >
+              <small v-if="app.description" class="app-description">{{ app.description }}</small>
+            </div>
+          </div>
+          <div class="app-status">
+            <span class="admin-pill" :class="statusTone(app)">{{
+              statusLabels[statusOf(app)]
+            }}</span>
+            <span v-if="app.isListed === false && statusOf(app) === 'approved'" class="admin-pill"
+              >已下架</span
+            >
+            <span v-if="app.isOfficial" class="admin-pill accent">官方</span>
+          </div>
+          <div class="row-facts">
+            <span>{{ formatCount(app.downloads) }} 次下载</span>
+            <time :datetime="app.createdAt">{{ formatDate(app.createdAt) }}</time>
+          </div>
+          <div class="admin-actions app-actions">
+            <template v-if="statusOf(app) === 'pending'">
+              <button
+                type="button"
+                class="admin-button small primary"
+                :disabled="reviewingApp !== null"
+                @click="approveApp(app)"
+              >
+                通过
+              </button>
+              <button
+                type="button"
+                class="admin-button small danger"
+                :disabled="reviewingApp !== null"
+                @click="openReject({ appId: app.id, label: app.name })"
+              >
+                拒绝
+              </button>
+            </template>
+            <button type="button" class="admin-button small" @click="openEditModal(app)">
+              编辑
+            </button>
+            <AdminIconButton
+              class="app-delete"
+              variant="danger"
+              :label="`删除应用 ${app.name}`"
+              hint="删除应用"
+              :disabled="deletingApp !== null"
+              @click="deleteApp(app)"
+            >
+              <Trash2 :size="16" aria-hidden="true" />
+            </AdminIconButton>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <CustomPagination
+      v-if="activeView === 'catalog' && loaded.catalog && counts.catalog > 0 && !errors.catalog"
+      class="admin-pagination"
+      aria-label="应用管理分页"
+      item-label="个"
+      :current-page="currentPage"
+      :page-count="totalPages"
+      :page-size="pageSize"
+      :page-sizes="[10, 20, 50]"
+      :total="counts.catalog"
+      :disabled="loading.catalog"
+      @update:current-page="changePage"
+      @update:page-size="changePage(1, $event)"
+    />
+
+    <section
+      v-if="activeView === 'reviews' || activeView === 'reports'"
+      class="admin-panel"
+      :aria-label="activeView === 'reviews' ? '待审核版本' : '待处理举报'"
+    >
+      <div v-if="errors[activeView]" class="admin-inline-state error" role="alert">
+        {{ errors[activeView] }}
+        <button type="button" class="admin-button" @click="refreshView">重试</button>
+      </div>
+      <div
+        v-else-if="loading[activeView] && !loaded[activeView]"
+        class="admin-inline-state"
+        role="status"
+      >
+        正在加载…
+      </div>
+      <EmptyState
+        v-else-if="!counts[activeView]"
+        :icon="activeView === 'reviews' ? ListChecks : Flag"
+        :title="activeView === 'reviews' ? '暂无待审核版本' : '暂无待处理举报'"
+      />
+
+      <ul
+        v-else-if="activeView === 'reviews'"
+        class="admin-rows"
+        :aria-busy="loading.reviews"
+        :inert="loading.reviews"
+      >
+        <li v-for="version in pendingVersions" :key="version.id" class="admin-row queue-row">
+          <header>
+            <div class="admin-identity">
+              <span class="admin-entity-icon">
+                <img
+                  v-if="isIconUrl(version.app?.icon)"
+                  :src="version.app?.icon"
+                  alt=""
+                  loading="lazy"
+                />
+                <template v-else>{{
+                  version.app?.icon || version.app?.name.charAt(0) || '#'
+                }}</template>
+              </span>
+              <div class="admin-identity-copy">
+                <strong>{{ version.app?.name || `应用 #${version.appId}` }}</strong>
+                <small
+                  ><template v-if="version.app?.version && version.app.version !== version.version"
+                    >v{{ version.app.version }} → </template
+                  >v{{ version.version }}</small
+                >
+              </div>
+            </div>
+            <time :datetime="version.createdAt">{{ formatDate(version.createdAt, true) }}</time>
+          </header>
+          <p>{{ version.releaseNotes || '未填写更新说明' }}</p>
+          <div class="admin-actions">
+            <button
+              type="button"
+              class="admin-button small primary"
+              :disabled="reviewingVersion !== null"
+              @click="approveVersion(version)"
+            >
+              {{ reviewingVersion === version.id ? '审核中' : '通过审核' }}
+            </button>
+            <button
+              type="button"
+              class="admin-button small danger"
+              :disabled="reviewingVersion !== null"
+              @click="
+                openReject({
+                  appId: version.appId,
+                  versionId: version.id,
+                  label: `${version.app?.name || `应用 #${version.appId}`} v${version.version}`,
+                })
+              "
+            >
+              拒绝
+            </button>
+          </div>
+        </li>
+      </ul>
+
+      <ul v-else class="admin-rows" :aria-busy="loading.reports" :inert="loading.reports">
+        <li v-for="report in reports" :key="report.id" class="admin-row queue-row">
+          <header>
+            <div class="admin-identity">
+              <span class="admin-entity-icon">
+                <Flag :size="16" aria-hidden="true" />
+              </span>
+              <div class="admin-identity-copy">
+                <strong>{{ report.app?.name || `应用 #${report.appId}` }}</strong>
+                <small
+                  >{{ reportReasons[report.reason] }} ·
+                  {{ report.reporter?.username || '用户' }}</small
+                >
+              </div>
+            </div>
+            <time :datetime="report.createdAt">{{ formatDate(report.createdAt, true) }}</time>
+          </header>
+          <p>{{ report.details }}</p>
+          <div class="admin-actions">
+            <button
+              type="button"
+              class="admin-button small primary"
+              @click="openReportReview(report, 'resolved')"
+            >
+              标记已处理
+            </button>
+            <button
+              type="button"
+              class="admin-button small"
+              @click="openReportReview(report, 'dismissed')"
+            >
+              驳回举报
+            </button>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <Modal
+      class="admin-modal"
+      :open="!!editingApp"
+      :width="620"
+      title="编辑应用"
+      :close-on-overlay="!saving"
+      :show-close="!saving"
+      @close="closeEdit"
+    >
+      <form id="admin-app-edit" class="admin-form" novalidate @submit.prevent="saveEdit">
+        <div class="admin-form-grid">
+          <label class="admin-field">
+            <span>应用名称</span>
+            <input v-model="editForm.name" class="admin-input" required />
+          </label>
+          <label class="admin-field">
+            <span>图标</span>
+            <input
+              v-model="editForm.icon"
+              class="admin-input"
+              placeholder="Emoji 或图标 URL"
+              required
+            />
+          </label>
+          <label class="admin-field">
+            <span>版本</span>
+            <input v-model="editForm.version" class="admin-input" placeholder="1.0.0" />
+          </label>
+          <label class="admin-field">
+            <span>分类</span>
+            <input v-model="editForm.category" class="admin-input" />
+          </label>
+        </div>
+        <label class="admin-field">
+          <span>描述</span>
+          <textarea v-model="editForm.description" class="admin-input" rows="2"></textarea>
+        </label>
+        <p v-if="editDetailsLoading" class="admin-field-help" role="status">正在加载应用说明…</p>
+        <div v-else-if="editDetailsError" class="admin-field-error" role="alert">
+          {{ editDetailsError }}
+          <button
+            v-if="editingApp"
+            type="button"
+            class="admin-button small"
+            @click="fetchEditDetails(editingApp)"
+          >
+            重试
+          </button>
+        </div>
+        <template v-else>
+          <label class="admin-field">
+            <span>应用说明（Markdown）</span>
+            <textarea v-model="editForm.readme" class="admin-input" rows="4"></textarea>
+          </label>
+          <label class="admin-field">
+            <span>更新说明</span>
+            <textarea v-model="editForm.releaseNotes" class="admin-input" rows="3"></textarea>
+          </label>
+        </template>
+        <label class="admin-field">
+          <span>联网域名白名单</span>
+          <textarea
+            v-model="editForm.allowNetwork"
+            class="admin-input"
+            rows="2"
+            placeholder="api.example.com, *.example.com"
+          ></textarea>
+          <small>沙箱仅允许访问这里列出的域名，支持 *. 通配子域。</small>
+        </label>
+        <label class="app-checkbox">
+          <input v-model="editForm.isOfficial" type="checkbox" />
+          标记为官方应用
+        </label>
+      </form>
+      <template #footer>
+        <AdminIconButton
+          v-if="editingApp && statusOf(editingApp) === 'approved'"
+          label="下载 JS"
+          :disabled="editDownloading"
+          :busy="editDownloading"
+          @click="downloadJs"
+        >
+          <Download :size="17" aria-hidden="true" />
+        </AdminIconButton>
+        <AdminIconButton label="取消编辑" :disabled="saving" @click="closeEdit"
+          ><X :size="18" aria-hidden="true"
+        /></AdminIconButton>
+        <AdminIconButton
+          label="保存应用"
+          variant="primary"
+          type="submit"
+          form="admin-app-edit"
+          :disabled="saving || editDetailsLoading || !!editDetailsError"
+          :busy="saving"
+        >
+          <Check :size="19" aria-hidden="true" />
+        </AdminIconButton>
+      </template>
+    </Modal>
+
+    <Modal
+      class="admin-modal"
+      :open="!!rejectTarget"
+      title="填写拒绝原因"
+      :width="490"
+      :close-on-overlay="!rejecting"
+      :show-close="!rejecting"
+      @close="closeReject"
+    >
+      <form
+        v-if="rejectTarget"
+        id="admin-app-reject"
+        class="admin-form"
+        @submit.prevent="submitReject"
+      >
+        <p class="modal-context">{{ rejectTarget.label }}</p>
+        <div class="admin-field">
+          <span>问题类型</span>
+          <CustomSelect
+            v-model="rejectCategory"
+            :options="rejectOptions"
+            aria-label="问题类型"
+            block
+          />
+        </div>
+        <label class="admin-field">
+          <span>审核意见</span>
+          <textarea
+            v-model="rejectMessage"
+            class="admin-input"
+            rows="4"
+            maxlength="1000"
+            placeholder="说明拒绝原因和修改建议，开发者可以看到"
+          ></textarea>
+          <small>{{ rejectMessage.length }} / 1000</small>
+        </label>
+      </form>
+      <template #footer>
+        <AdminIconButton label="取消拒绝" :disabled="rejecting" @click="closeReject"
+          ><X :size="18" aria-hidden="true"
+        /></AdminIconButton>
+        <AdminIconButton
+          label="确认拒绝"
+          variant="danger"
+          type="submit"
+          form="admin-app-reject"
+          :disabled="rejecting || rejectMessage.trim().length < 2"
+          :busy="rejecting"
+        >
+          <Check :size="19" aria-hidden="true" />
+        </AdminIconButton>
+      </template>
+    </Modal>
+
+    <Modal
+      class="admin-modal"
+      :open="!!reportTarget"
+      :title="reportResolution === 'resolved' ? '处理举报' : '驳回举报'"
+      :width="490"
+      :close-on-overlay="!savingReport"
+      :show-close="!savingReport"
+      @close="closeReport"
+    >
+      <form
+        v-if="reportTarget"
+        id="admin-app-report"
+        class="admin-form"
+        @submit.prevent="submitReportReview"
+      >
+        <p class="modal-context">
+          {{ reportTarget.app?.name || `应用 #${reportTarget.appId}` }} ·
+          {{ reportReasons[reportTarget.reason] }}
+        </p>
+        <blockquote class="report-context">{{ reportTarget.details }}</blockquote>
+        <label class="admin-field">
+          <span>处理说明</span>
+          <textarea
+            v-model="reportNote"
+            class="admin-input"
+            rows="4"
+            maxlength="1000"
+            placeholder="记录核查结果和处理动作"
+          ></textarea>
+          <small>{{ reportNote.length }} / 1000</small>
+        </label>
+      </form>
+      <template #footer>
+        <AdminIconButton label="取消处理" :disabled="savingReport" @click="closeReport"
+          ><X :size="18" aria-hidden="true"
+        /></AdminIconButton>
+        <AdminIconButton
+          label="确认处理结果"
+          variant="primary"
+          type="submit"
+          form="admin-app-report"
+          :disabled="savingReport || reportNote.trim().length < 2"
+          :busy="savingReport"
+        >
+          <Check :size="19" aria-hidden="true" />
+        </AdminIconButton>
+      </template>
+    </Modal>
+
+    <Toast ref="toastRef" />
+  </div>
+</template>
+
 <style scoped>
-.app-management {
-  max-width: 1200px;
-  margin: 0 auto;
+.catalog-toolbar :deep(.custom-select) {
+  min-width: 120px;
 }
 
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  margin-bottom: 24px;
-}
-
-.page-header h1 {
-  margin: 0;
-  font-size: var(--font-size-5xl);
-  color: var(--text-primary);
-}
-.page-desc {
-  margin: 4px 0 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-body);
-}
-.btn-icon {
-  font-size: var(--font-size-title-lg);
-  font-weight: 300;
-}
-.btn-sm {
-  padding: 8px 14px;
-  font-size: var(--font-size-control);
-}
-
-.btn-primary {
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  color: white;
-  border: none;
-  padding: 12px 24px;
-  border-radius: 10px;
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  text-decoration: none;
-}
-.btn-primary:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 14px rgba(102, 126, 234, 0.4);
-}
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-secondary {
-  background: var(--bg-card);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-  padding: 10px 18px;
-  border-radius: 8px;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-secondary:hover {
-  background: var(--bg-hover);
-  border-color: var(--text-muted);
-}
-
-.btn-ghost {
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  border: 1px solid var(--border-light);
-  padding: 10px 18px;
-  border-radius: 8px;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-ghost:hover:not(:disabled) {
-  background: var(--border-light);
-  border-color: var(--accent);
-}
-.btn-ghost:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.btn-danger {
-  background: var(--danger-bg);
-  color: var(--danger-text);
-  border: 1px solid var(--danger-bg);
-  padding: 10px 18px;
-  border-radius: 8px;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-danger:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-.btn-danger:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.btn-approve {
-  background: var(--success-bg);
-  color: var(--success-text);
-  border: 1px solid var(--success-bg);
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-size: var(--font-size-control);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-approve:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-.btn-approve:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.btn-reject {
-  background: var(--danger-bg);
-  color: var(--danger-text);
-  border: 1px solid var(--danger-bg);
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-size: var(--font-size-control);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-.btn-reject:hover:not(:disabled) {
-  filter: brightness(1.1);
-}
-.btn-reject:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.status-badge {
-  display: inline-block;
-  padding: 2px 10px;
-  border-radius: 6px;
-  font-size: var(--font-size-small);
-  font-weight: 500;
-}
-.status-pending {
-  background: var(--warning-bg);
-  color: var(--warning-text);
-}
-.status-approved {
-  background: var(--success-bg);
-  color: var(--success-text);
-}
-.status-rejected {
-  background: var(--danger-bg);
-  color: var(--danger-text);
-}
-
-.stats-row {
+.catalog-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.pending-panel {
-  margin-bottom: 24px;
-  padding: 18px;
-  border: 1px solid var(--warning-border, #f3d38a);
-  border-radius: 14px;
-  background: var(--warning-bg);
-}
-
-.report-panel {
-  border-color: rgba(239, 68, 68, 0.28);
-  background: var(--danger-bg);
-}
-
-.pending-header h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-title);
-}
-
-.pending-header p {
-  margin: 2px 0 12px;
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-}
-
-.pending-list {
-  display: grid;
-  gap: 8px;
-}
-
-.pending-item {
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) minmax(180px, 2fr) auto auto;
-  align-items: center;
+  grid-template-columns: minmax(170px, 1fr) 156px 102px 184px;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bg-card);
-}
-
-.pending-app {
-  display: flex;
   align-items: center;
-  gap: 8px;
+  padding: 13px 16px;
 }
 
-.pending-app > span {
-  font-size: var(--font-size-4xl);
-}
-
-.pending-app div {
-  display: flex;
-  flex-direction: column;
-}
-
-.pending-app small,
-.pending-item time,
-.pending-item p {
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-}
-
-.pending-item p {
+.app-description {
+  display: -webkit-box;
   overflow: hidden;
-  margin: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.pending-actions {
+.app-status,
+.row-facts {
   display: flex;
-  gap: 6px;
-}
-
-.pending-actions button {
-  padding: 5px 10px;
-  border-radius: 7px;
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.pending-actions .btn-approve {
-  border: 1px solid var(--success);
-  background: var(--success-bg);
-  color: var(--success-text);
-}
-
-.pending-actions .btn-reject {
-  border: 1px solid var(--danger);
-  background: var(--danger-bg);
-  color: var(--danger-text);
-}
-
-.reject-form {
-  display: grid;
-  gap: 14px;
-}
-
-.reject-form > p {
-  margin: 0;
-  color: var(--text-primary);
-}
-
-.reject-form blockquote {
-  margin: 0;
-  padding: 10px 12px;
-  border-left: 3px solid var(--danger);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-  line-height: 1.6;
-}
-
-.reject-form label {
-  display: grid;
-  gap: 6px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-}
-
-.reject-form small {
-  color: var(--text-muted);
-  text-align: right;
-}
-
-.reject-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.confirm-reject {
-  padding: 8px 14px;
-  border: 1px solid var(--danger);
-  border-radius: 8px;
-  background: var(--danger-bg);
-  color: var(--danger-text);
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.confirm-reject:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-@media (max-width: 900px) {
-  .pending-item {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 768px) {
-  .stats-row {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-.stat-card {
-  background: var(--bg-card);
-  padding: 20px;
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  box-shadow: var(--shadow-sm);
-}
-.stat-icon {
-  font-size: var(--font-size-5xl);
-  flex-shrink: 0;
-}
-.stat-info {
-  display: flex;
-  flex-direction: column;
-}
-.stat-value {
-  font-size: var(--font-size-4xl);
-  font-weight: 700;
-  color: var(--text-primary);
-  line-height: 1.2;
-}
-.stat-label {
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-  margin-top: 2px;
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 20px;
   flex-wrap: wrap;
-}
-.filter-group {
-  width: 200px;
-  flex-shrink: 0;
-}
-.search-box {
-  flex: 1;
-  min-width: 200px;
-  position: relative;
-}
-.search-icon {
-  position: absolute;
-  left: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: var(--font-size-title);
-  pointer-events: none;
-}
-.search-input {
-  width: 100%;
-  padding: 10px 14px 10px 38px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  font-size: var(--font-size-body);
-  outline: none;
-  background: var(--bg-input);
-  color: var(--text-primary);
-  transition: all 0.2s;
-  box-sizing: border-box;
-}
-.search-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  gap: 4px;
 }
 
-.loading-state {
-  display: flex;
+.row-facts {
   flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  padding: 64px 0;
   color: var(--text-secondary);
-}
-.table-wrapper {
-  background: var(--bg-card);
-  border-radius: 14px;
-  box-shadow: var(--shadow-sm);
-  overflow-x: auto;
-}
-.app-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--font-size-body);
-  color: var(--text-primary);
-}
-.app-table thead {
-  background: var(--bg-hover);
-}
-.app-table th {
-  text-align: left;
-  padding: 14px 16px;
-  color: var(--text-secondary);
-  font-weight: 600;
-  font-size: var(--font-size-control);
-  white-space: nowrap;
-  border-bottom: 1px solid var(--border-light);
-}
-.app-table td {
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-light);
-  vertical-align: middle;
-}
-.app-table tbody tr:hover {
-  background: var(--bg-hover);
-}
-.app-table tbody tr:last-child td {
-  border-bottom: none;
-}
-.col-icon {
-  width: 50px;
-}
-.app-icon {
-  font-size: var(--font-size-5xl);
-  line-height: 1;
-  display: inline-block;
-}
-.app-name {
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 2px;
-}
-.app-desc {
   font-size: var(--font-size-small);
-  color: var(--text-muted);
-}
-.version-badge {
-  background: var(--tag-bg);
-  color: var(--text-secondary);
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: var(--font-size-small);
-  font-family: monospace;
-}
-.category-tag {
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  padding: 2px 10px;
-  border-radius: 6px;
-  font-size: var(--font-size-small);
-}
-.col-actions {
-  display: flex;
-  gap: 8px;
-  white-space: nowrap;
-}
-.col-downloads {
   font-variant-numeric: tabular-nums;
 }
-.col-date {
+
+.app-actions {
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.app-delete {
+  --admin-icon-size: 32px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .catalog-row:not(:hover):not(:focus-within) .app-delete {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.queue-row {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+
+.queue-row header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+
+.queue-row time {
   color: var(--text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.queue-row p,
+.modal-context,
+.report-context {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.report-context {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.app-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: var(--font-size-control);
 }
 
-.list-pagination {
-  margin-top: 24px;
-}
+@container admin-page (max-width: 750px) {
+  .catalog-row {
+    grid-template-columns: minmax(134px, 1fr) auto;
+  }
 
-.form-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-@media (max-width: 480px) {
-  .form-row {
-    grid-template-columns: 1fr;
+  .app-status {
+    justify-self: end;
+  }
+
+  .row-facts {
+    flex-direction: row;
+    gap: 4px 9px;
   }
 }
-.form-group {
-  margin-bottom: 20px;
-}
-.form-group label {
-  display: block;
-  margin-bottom: 6px;
-  font-weight: 500;
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
-}
-.required {
-  color: var(--danger-text);
-}
-.label-optional {
-  font-weight: 400;
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-}
-.form-hint {
-  margin: 6px 0 0;
-  font-size: var(--font-size-small);
-  color: var(--text-muted);
-  line-height: 1.4;
-}
 
-.toggle-label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 8px;
-}
+@container admin-page (max-width: 450px) {
+  .catalog-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding-inline: 12px;
+  }
 
-.toggle-hint {
-  font-weight: 400;
-  font-size: var(--font-size-small);
-  color: var(--text-muted);
-}
+  .app-status,
+  .app-actions {
+    justify-self: start;
+  }
 
-.switch {
-  position: relative;
-  display: inline-block;
-  width: 46px;
-  height: 26px;
-}
-
-.switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.switch-slider {
-  position: absolute;
-  cursor: pointer;
-  inset: 0;
-  background: var(--border-color);
-  border-radius: 26px;
-  transition: background 0.2s;
-}
-
-.switch-slider::before {
-  content: '';
-  position: absolute;
-  height: 20px;
-  width: 20px;
-  left: 3px;
-  top: 3px;
-  background: #fff;
-  border-radius: 50%;
-  transition: transform 0.2s;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-}
-
-.switch input:checked + .switch-slider {
-  background: var(--accent);
-}
-
-.switch input:checked + .switch-slider::before {
-  transform: translateX(20px);
-}
-.form-input {
-  width: 100%;
-  padding: 10px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  font-size: var(--font-size-body);
-  outline: none;
-  transition: all 0.2s;
-  background: var(--bg-input);
-  color: var(--text-primary);
-  box-sizing: border-box;
-}
-.form-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
-}
-.form-textarea {
-  width: 100%;
-  padding: 10px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  font-size: var(--font-size-body);
-  font-family: inherit;
-  resize: vertical;
-  outline: none;
-  transition: all 0.2s;
-  background: var(--bg-input);
-  color: var(--text-primary);
-  box-sizing: border-box;
-}
-.form-textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  .catalog-toolbar :deep(.custom-select) {
+    flex: 1 1 102px;
+    min-width: 0;
+  }
 }
 </style>

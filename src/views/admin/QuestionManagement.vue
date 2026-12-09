@@ -124,7 +124,7 @@
             </span>
           </span>
         </RouterLink>
-        <QuestionIconButton
+        <AdminIconButton
           class="row-delete"
           :label="`删除题目 ${question.title}`"
           hint="删除题目"
@@ -132,7 +132,7 @@
           @click="confirmDelete(question)"
         >
           <Trash2 :size="16" aria-hidden="true" />
-        </QuestionIconButton>
+        </AdminIconButton>
       </div>
     </div>
 
@@ -178,10 +178,10 @@
         block
       />
       <template #footer>
-        <QuestionIconButton label="取消移动" :disabled="isMoving" @click="closeMoveDialog">
+        <AdminIconButton label="取消移动" :disabled="isMoving" @click="closeMoveDialog">
           <X :size="18" aria-hidden="true" />
-        </QuestionIconButton>
-        <QuestionIconButton
+        </AdminIconButton>
+        <AdminIconButton
           :label="isMoving ? '正在移动题目' : '确认移动'"
           variant="primary"
           :disabled="isMoving || !moveCategory"
@@ -189,7 +189,7 @@
           @click="moveQuestions"
         >
           <Check :size="19" aria-hidden="true" />
-        </QuestionIconButton>
+        </AdminIconButton>
       </template>
     </Modal>
 
@@ -208,7 +208,7 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Modal from '@/components/common/Modal.vue'
 import QuestionCategoryDialog from './QuestionCategoryDialog.vue'
-import QuestionIconButton from './QuestionIconButton.vue'
+import AdminIconButton from './AdminIconButton.vue'
 import type { Question, Category } from '@/types/interview'
 import { api } from '@/lib/request'
 import { useConfirm } from '@/composables/useConfirm'
@@ -801,7 +801,7 @@ async function batchDelete() {
 }
 
 .row-delete {
-  --question-icon-size: 34px;
+  --admin-icon-size: 34px;
 }
 
 @media (hover: hover) and (pointer: fine) {
