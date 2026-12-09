@@ -91,7 +91,6 @@ import { ref, computed, useId } from 'vue'
 import {
   BookOpenText,
   ChartNoAxesColumn,
-  Folder,
   House,
   LayoutGrid,
   Layers,
@@ -156,7 +155,6 @@ const menuItems = computed(() => {
   const items = [
     { path: '/admin', name: '仪表盘', icon: ChartNoAxesColumn },
     { path: '/admin/questions', name: '题目管理', icon: Layers },
-    { path: '/admin/categories', name: '分类管理', icon: Folder },
     { path: '/admin/docs', name: '文档管理', icon: BookOpenText },
     { path: '/admin/apps', name: '应用管理', icon: LayoutGrid },
   ]

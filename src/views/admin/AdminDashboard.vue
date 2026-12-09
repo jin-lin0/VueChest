@@ -34,12 +34,7 @@
           <router-link to="/admin/questions" class="action-card">
             <span class="action-icon">📚</span>
             <span class="action-title">管理题目</span>
-            <span class="action-desc">新增、编辑、删除面试题目</span>
-          </router-link>
-          <router-link to="/admin/categories" class="action-card">
-            <span class="action-icon">📂</span>
-            <span class="action-title">管理分类</span>
-            <span class="action-desc">管理题目分类标签</span>
+            <span class="action-desc">管理面试题目和题目分类</span>
           </router-link>
           <router-link to="/admin/apps" class="action-card">
             <span class="action-icon">📱</span>

@@ -2,39 +2,75 @@
   <div class="question-management">
     <div class="page-header">
       <div>
-        <h1>📚 题目管理</h1>
+        <h1>题目管理</h1>
         <p class="page-desc">共 {{ total }} 道题目</p>
       </div>
-      <button class="btn-primary" @click="goCreate">
-        <span class="btn-icon">+</span> 新建题目
-      </button>
+      <button type="button" class="list-action primary" @click="goCreate">新建题目</button>
     </div>
 
     <div class="search-bar">
       <div class="search-input-wrapper">
-        <span class="search-icon">🔍</span>
-        <input v-model="searchKeyword" placeholder="搜索题目..." class="search-input" />
-        <button v-if="searchKeyword" class="search-clear" @click="searchKeyword = ''">
-          &times;
+        <Search class="search-icon" :size="16" aria-hidden="true" />
+        <input
+          v-model="searchKeyword"
+          aria-label="搜索题目"
+          placeholder="搜索题目…"
+          class="search-input"
+        />
+        <button
+          v-if="searchKeyword"
+          type="button"
+          class="list-action quiet search-clear"
+          aria-label="清除搜索"
+          @click="searchKeyword = ''"
+        >
+          清除
         </button>
       </div>
-      <CustomSelect
-        v-model="selectedCategory"
-        :options="categoryFilterOptions"
-        placeholder="全部类别"
-      />
-      <CustomSelect
-        v-model="selectedDifficulty"
-        :options="difficultyFilterOptions"
-        placeholder="全部难度"
-      />
+      <div class="filter-controls">
+        <div class="category-filter">
+          <CustomSelect
+            v-model="selectedCategory"
+            class="category-select"
+            :options="categoryFilterOptions"
+            aria-label="分类筛选"
+            placeholder="全部分类"
+          />
+          <button
+            type="button"
+            class="list-action"
+            aria-haspopup="dialog"
+            @click="categoryDialogOpen = true"
+          >
+            管理分类
+          </button>
+        </div>
+        <CustomSelect
+          v-model="selectedDifficulty"
+          class="difficulty-select"
+          :options="difficultyFilterOptions"
+          aria-label="难度筛选"
+          placeholder="全部难度"
+        />
+      </div>
     </div>
 
     <!-- 批量操作 -->
-    <div v-if="selectedIds.length > 0" class="batch-bar" :inert="isLoading">
-      <span class="batch-info">已选 {{ selectedIds.length }} 项</span>
-      <button class="btn-danger btn-sm" @click="batchDelete">🗑️ 批量删除</button>
-      <button class="btn-secondary btn-sm" @click="selectedIds = []">取消选择</button>
+    <div v-if="selectedIds.length > 0" class="batch-bar" :inert="isLoading || isMoving">
+      <span class="batch-info">已选 {{ selectedIds.length }} 道题</span>
+      <div class="batch-actions" role="group" aria-label="题目批量操作">
+        <button
+          type="button"
+          class="list-action primary"
+          :disabled="categoriesLoading || !categories.length"
+          aria-haspopup="dialog"
+          @click="openMoveDialog"
+        >
+          移动到分类
+        </button>
+        <button type="button" class="list-action danger" @click="batchDelete">批量删除</button>
+        <button type="button" class="list-action quiet" @click="selectedIds = []">取消选择</button>
+      </div>
     </div>
 
     <!-- 加载态 -->
@@ -44,12 +80,19 @@
     </div>
 
     <!-- 空状态 -->
-    <EmptyState v-else-if="questions.length === 0" icon="📭" title="暂无题目">
-      <button class="btn-primary" @click="goCreate">创建第一道题目</button>
+    <EmptyState
+      v-else-if="questions.length === 0"
+      :icon="hasFilters ? SearchX : FileQuestionMark"
+      :title="hasFilters ? '没有符合条件的题目' : '暂无题目'"
+    >
+      <button v-if="hasFilters" type="button" class="list-action" @click="clearFilters">
+        清除筛选
+      </button>
+      <button v-else type="button" class="list-action primary" @click="goCreate">新建题目</button>
     </EmptyState>
 
     <!-- 题目列表（紧凑） -->
-    <div v-else class="question-list" :aria-busy="isLoading" :inert="isLoading">
+    <div v-else class="question-list" :aria-busy="isLoading" :inert="isLoading || isMoving">
       <div v-for="question in questions" :key="question.id" class="question-row">
         <div class="row-check">
           <input
@@ -81,15 +124,15 @@
             </span>
           </span>
         </RouterLink>
-        <button
-          class="btn-text-danger"
-          type="button"
-          :aria-label="`删除题目 ${question.title}`"
-          title="删除题目"
+        <QuestionIconButton
+          class="row-delete"
+          :label="`删除题目 ${question.title}`"
+          hint="删除题目"
+          variant="danger"
           @click="confirmDelete(question)"
         >
-          🗑️
-        </button>
+          <Trash2 :size="16" aria-hidden="true" />
+        </QuestionIconButton>
       </div>
     </div>
 
@@ -102,10 +145,53 @@
       :page-size="pageSize"
       :page-sizes="[10, 20, 50, 100]"
       :total="total"
-      :disabled="isLoading"
+      :disabled="isLoading || isMoving"
       @update:current-page="changePage"
       @update:page-size="changePage(1, $event)"
     />
+
+    <QuestionCategoryDialog
+      v-model:open="categoryDialogOpen"
+      :categories="categories"
+      :loading="categoriesLoading"
+      :load-failed="categoriesLoadFailed"
+      @refresh="fetchCategories"
+      @view="viewCategory"
+      @notice="showToast"
+    />
+
+    <Modal
+      :open="moveIds.length > 0"
+      title="移动到分类"
+      :close-on-overlay="!isMoving"
+      :show-close="!isMoving"
+      :width="420"
+      @close="closeMoveDialog"
+    >
+      <p class="move-summary">已选 {{ moveIds.length }} 道题</p>
+      <CustomSelect
+        v-model="moveCategoryId"
+        :options="categoryOptions"
+        :disabled="isMoving"
+        aria-label="目标分类"
+        placeholder="请选择目标分类"
+        block
+      />
+      <template #footer>
+        <QuestionIconButton label="取消移动" :disabled="isMoving" @click="closeMoveDialog">
+          <X :size="18" aria-hidden="true" />
+        </QuestionIconButton>
+        <QuestionIconButton
+          :label="isMoving ? '正在移动题目' : '确认移动'"
+          variant="primary"
+          :disabled="isMoving || !moveCategory"
+          :busy="isMoving"
+          @click="moveQuestions"
+        >
+          <Check :size="19" aria-hidden="true" />
+        </QuestionIconButton>
+      </template>
+    </Modal>
 
     <Toast ref="toastRef" />
   </div>
@@ -114,11 +200,15 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { Check, FileQuestionMark, Search, SearchX, Trash2, X } from '@lucide/vue'
 import Toast from '@/components/common/Toast.vue'
 import CustomPagination from '@/components/common/CustomPagination.vue'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import Modal from '@/components/common/Modal.vue'
+import QuestionCategoryDialog from './QuestionCategoryDialog.vue'
+import QuestionIconButton from './QuestionIconButton.vue'
 import type { Question, Category } from '@/types/interview'
 import { api } from '@/lib/request'
 import { useConfirm } from '@/composables/useConfirm'
@@ -135,9 +225,15 @@ function showToast(type: 'success' | 'error' | 'warning' | 'info', message: stri
 const searchKeyword = ref('')
 const selectedCategory = ref<number | ''>('')
 const selectedDifficulty = ref<string>('')
+const hasFilters = computed(
+  () => !!(searchKeyword.value.trim() || selectedCategory.value || selectedDifficulty.value),
+)
 
 const questions = ref<Question[]>([])
 const categories = ref<Category[]>([])
+const categoriesLoading = ref(true)
+const categoriesLoadFailed = ref(false)
+const categoryDialogOpen = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -146,10 +242,17 @@ const isLoading = ref(true)
 const hasLoadedPage = ref(false)
 
 const selectedIds = ref<number[]>([])
+const moveIds = ref<number[]>([])
+const moveCategoryId = ref<number | null>(null)
+const isMoving = ref(false)
+const moveCategory = computed(() => categories.value.find(({ id }) => id === moveCategoryId.value))
 
+const categoryOptions = computed<SelectOption[]>(() =>
+  categories.value.map(({ id, name }) => ({ value: id, label: name })),
+)
 const categoryFilterOptions = computed<SelectOption[]>(() => [
-  { value: '', label: '全部类别' },
-  ...categories.value.map((c) => ({ value: c.id, label: c.name })),
+  { value: '', label: '全部分类' },
+  ...categoryOptions.value,
 ])
 
 const difficultyFilterOptions: SelectOption[] = [
@@ -161,14 +264,23 @@ const difficultyFilterOptions: SelectOption[] = [
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let listRequest: AbortController | undefined
+let categoriesRequest: AbortController | undefined
 
-watch([searchKeyword, selectedCategory, selectedDifficulty], () => {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
+watch(
+  [searchKeyword, selectedCategory, selectedDifficulty],
+  ([, category, difficulty], [, previousCategory, previousDifficulty]) => {
+    clearTimeout(searchTimer)
     searchTimer = undefined
-    void fetchQuestions(1)
-  }, 400)
-})
+    if (category !== previousCategory || difficulty !== previousDifficulty) {
+      void fetchQuestions(1)
+      return
+    }
+    searchTimer = setTimeout(() => {
+      searchTimer = undefined
+      void fetchQuestions(1)
+    }, 400)
+  },
+)
 
 function changePage(page: number, limit = pageSize.value) {
   if (isLoading.value || page < 1 || page > totalPages.value) return
@@ -188,13 +300,28 @@ onMounted(async () => {
 onUnmounted(() => {
   clearTimeout(searchTimer)
   listRequest?.abort()
+  categoriesRequest?.abort()
 })
 
 async function fetchCategories() {
+  categoriesRequest?.abort()
+  const request = new AbortController()
+  categoriesRequest = request
+  categoriesLoading.value = true
+  categoriesLoadFailed.value = false
   try {
-    categories.value = await api.get<Category[]>('/api/questions/categories')
+    const data = await api.get<Category[]>('/api/questions/categories', { signal: request.signal })
+    if (request.signal.aborted) return
+    categories.value = data
+    if (selectedCategory.value && !data.some(({ id }) => id === selectedCategory.value)) {
+      selectedCategory.value = ''
+    }
   } catch {
+    if (request.signal.aborted) return
+    categoriesLoadFailed.value = true
     showToast('error', '获取分类失败')
+  } finally {
+    if (!request.signal.aborted) categoriesLoading.value = false
   }
 }
 
@@ -252,6 +379,55 @@ function goCreate() {
   router.push('/admin/questions/create')
 }
 
+function clearFilters() {
+  searchKeyword.value = ''
+  selectedDifficulty.value = ''
+  selectedCategory.value = ''
+}
+
+function viewCategory(id: number) {
+  categoryDialogOpen.value = false
+  if (selectedCategory.value === id && !selectedDifficulty.value && !searchKeyword.value) {
+    void fetchQuestions(1)
+    return
+  }
+  searchKeyword.value = ''
+  selectedDifficulty.value = ''
+  selectedCategory.value = id
+}
+
+function openMoveDialog() {
+  moveCategoryId.value = null
+  moveIds.value = [...selectedIds.value]
+}
+
+function closeMoveDialog() {
+  if (!isMoving.value) moveIds.value = []
+}
+
+async function moveQuestions() {
+  const category = moveCategory.value
+  if (!category || !moveIds.value.length || isMoving.value) return
+
+  isMoving.value = true
+  try {
+    const { data } = await api.post<{ data: { requested: number; moved: number } }>(
+      '/api/questions/batch-category',
+      { ids: moveIds.value, categoryId: category.id },
+    )
+    moveIds.value = []
+    selectedIds.value = []
+    const message = `已将 ${data.moved} 道题目移动到「${category.name}」`
+    if (data.moved === data.requested) showToast('success', message)
+    else showToast('warning', `${message}，其余题目已在目标分类或已不存在`)
+  } catch (error) {
+    showToast('error', error instanceof Error ? error.message : '移动题目失败')
+  } finally {
+    await Promise.all([fetchQuestions(), fetchCategories()])
+    isMoving.value = false
+  }
+}
+
 async function confirmDelete(question: Question) {
   const ok = await confirm(`确定删除「${question.title}」？`)
   if (!ok) return
@@ -262,7 +438,7 @@ async function deleteQuestion(id: number) {
   try {
     await api.delete(`/api/questions/${id}`)
     showToast('success', '已删除')
-    await fetchQuestions()
+    await Promise.all([fetchQuestions(), fetchCategories()])
   } catch (e) {
     showToast('error', e instanceof Error ? e.message : '删除失败')
   }
@@ -286,7 +462,7 @@ async function batchDelete() {
     // 失败也要刷新：服务端可能已经删掉了一部分，界面必须回到真实状态
     showToast('error', e instanceof Error ? e.message : '批量删除失败')
   } finally {
-    await fetchQuestions()
+    await Promise.all([fetchQuestions(), fetchCategories()])
   }
 }
 </script>
@@ -300,7 +476,8 @@ async function batchDelete() {
 .page-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: center;
+  gap: 12px;
   margin-bottom: 20px;
 }
 
@@ -316,21 +493,73 @@ async function batchDelete() {
   font-size: var(--font-size-control);
 }
 
-.btn-icon {
-  font-size: var(--font-size-title-lg);
-  font-weight: 300;
+.list-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-control);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.list-action:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.list-action.primary {
+  border-color: transparent;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.list-action.primary:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.list-action.quiet {
+  border-color: transparent;
+  background: transparent;
+}
+
+.list-action.danger {
+  color: var(--danger-text);
+}
+
+.list-action.danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+.list-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.list-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .search-bar {
   display: flex;
-  gap: 10px;
-  margin-bottom: 16px;
   flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
 }
 
 .search-input-wrapper {
-  flex: 1;
-  min-width: 200px;
+  flex: 1 1 220px;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -339,100 +568,95 @@ async function batchDelete() {
 .search-icon {
   position: absolute;
   left: 12px;
-  font-size: var(--font-size-body);
-  opacity: 0.4;
+  color: var(--text-muted);
+  pointer-events: none;
 }
 
 .search-input {
   width: 100%;
-  padding: 9px 34px 9px 34px;
+  height: 38px;
+  padding: 0 52px 0 36px;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
-  font-size: var(--font-size-control);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-body);
   outline: none;
-  transition: all 0.2s;
   background: var(--bg-input);
   color: var(--text-primary);
 }
 
 .search-input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.14);
 }
 
 .search-clear {
   position: absolute;
-  right: 8px;
-  background: none;
-  border: none;
-  font-size: var(--font-size-title-lg);
-  cursor: pointer;
-  color: var(--text-muted);
-  line-height: 1;
+  right: 4px;
+  min-height: 28px;
+  padding-inline: 6px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.filter-controls,
+.category-filter {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.filter-controls {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.category-filter {
+  gap: 4px;
+}
+
+.filter-controls .category-select {
+  width: 148px;
+  min-width: 0;
+}
+
+.filter-controls .difficulty-select {
+  width: 116px;
+  min-width: 0;
 }
 
 .batch-bar {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  background: var(--accent-bg);
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  background: var(--bg-subtle);
   border: 1px solid var(--border-light);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   margin-bottom: 12px;
 }
 
 .batch-info {
   font-size: var(--font-size-control);
-  font-weight: 500;
-  color: var(--accent-text);
-  flex: 1;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
-.btn-primary {
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  color: white;
-  border: none;
-  padding: 10px 22px;
-  border-radius: 8px;
-  font-size: var(--font-size-control);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-  display: inline-flex;
-  align-items: center;
+.batch-actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
-.btn-primary:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(102, 126, 234, 0.4);
+.batch-actions .list-action {
+  min-height: 34px;
+  padding-inline: 9px;
 }
 
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-danger {
-  background: var(--danger-bg);
-  color: var(--danger-text);
-  border: 1px solid var(--danger-bg);
-  padding: 8px 16px;
-  border-radius: 6px;
-  font-size: var(--font-size-control);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-danger:hover {
-  background: var(--danger-bg);
-  filter: brightness(0.9);
-}
-
-.btn-sm {
-  padding: 6px 12px;
-  font-size: var(--font-size-small);
+.move-summary {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
 }
 
 .loading-state {
@@ -463,7 +687,7 @@ async function batchDelete() {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 7px 10px 7px 14px;
   background: var(--bg-card);
   border-radius: 8px;
   box-shadow: var(--shadow-sm);
@@ -498,6 +722,7 @@ async function batchDelete() {
 }
 
 .row-title {
+  min-width: 0;
   font-size: var(--font-size-body);
   font-weight: 500;
   color: var(--text-primary);
@@ -516,9 +741,12 @@ async function batchDelete() {
   gap: 4px;
   align-items: center;
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 55%;
 }
 
 .diff-badge {
+  flex: none;
   padding: 1px 7px;
   border-radius: 10px;
   font-size: var(--font-size-meta);
@@ -538,6 +766,8 @@ async function batchDelete() {
 }
 
 .cat-tag {
+  flex: none;
+  max-width: min(140px, 55%);
   padding: 1px 7px;
   border-radius: 10px;
   background: var(--accent-bg);
@@ -548,6 +778,7 @@ async function batchDelete() {
 .row-tags {
   display: flex;
   gap: 3px;
+  min-width: 0;
 }
 .row-tag {
   padding: 1px 6px;
@@ -557,27 +788,75 @@ async function batchDelete() {
   font-size: var(--font-size-caption);
 }
 .row-tag-more {
+  flex: none;
   font-size: var(--font-size-caption);
   color: var(--text-muted);
 }
 
-.btn-text-danger {
-  background: none;
-  border: none;
-  font-size: var(--font-size-body-lg);
-  cursor: pointer;
-  padding: 4px 6px;
-  border-radius: 4px;
-  opacity: 0.5;
-  transition: all 0.15s;
+.cat-tag,
+.row-tag {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.btn-text-danger:hover {
-  opacity: 1;
-  background: var(--danger-bg);
+.row-delete {
+  --question-icon-size: 34px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row-delete {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .question-row:is(:hover, :focus-within) .row-delete {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .question-pagination {
   margin-top: 20px;
+}
+
+@media (max-width: 640px) {
+  .search-input-wrapper,
+  .filter-controls {
+    flex-basis: 100%;
+  }
+
+  .category-filter {
+    flex: 1 1 155px;
+  }
+
+  .filter-controls .category-select {
+    flex: 1;
+    width: auto;
+  }
+
+  .filter-controls .difficulty-select {
+    flex: 1 1 90px;
+    width: auto;
+  }
+
+  .row-title-row {
+    display: grid;
+    gap: 4px;
+  }
+
+  .row-meta {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  .filter-controls .difficulty-select {
+    flex-basis: 84px;
+  }
+
+  .filter-controls :deep(.select-trigger) {
+    padding-inline: 6px;
+  }
 }
 </style>

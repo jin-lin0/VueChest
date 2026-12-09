@@ -218,12 +218,6 @@ const router = createRouter({
           meta: { title: '编辑题目' },
         },
         {
-          path: 'categories',
-          name: 'admin-categories',
-          component: () => import('../views/admin/CategoryManagement.vue'),
-          meta: { title: '分类管理' },
-        },
-        {
           path: 'docs',
           name: 'admin-docs',
           component: () => import('../views/admin/DocumentManagement.vue'),
