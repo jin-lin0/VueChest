@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
-import { Check, ChevronRight, FileText, Folder, FolderOpen, Plus, Trash2 } from '@lucide/vue'
+import { Check, ChevronRight, Folder, FolderOpen, Plus, Trash2 } from '@lucide/vue'
 import type { DocCatalog, DocCollection, DocFolder, DocSummary } from '@/docs/api'
 import type { DocFolderDepth } from '@/docs/types'
 
@@ -148,7 +148,7 @@ function openFolder(folder: DocFolder) {
             :title="doc.title"
             @click="emit('open', doc.id)"
           >
-            <FileText :size="15" aria-hidden="true" /><span>{{ doc.title }}</span>
+            <span>{{ doc.title }}</span>
           </button>
           <button
             v-if="canDelete"
@@ -204,7 +204,7 @@ function openFolder(folder: DocFolder) {
   font-weight: 600;
 }
 .document-label {
-  padding-inline-start: calc(11px + var(--depth) * 16px);
+  padding-inline-start: calc(34px + var(--depth) * 16px);
 }
 .tree-label span {
   overflow: hidden;
