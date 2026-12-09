@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { languages } from '@codemirror/language-data'
+import { oneDark } from '@codemirror/theme-one-dark'
 import { CrepeBuilder } from '@milkdown/crepe/builder'
 import { blockEdit } from '@milkdown/crepe/feature/block-edit'
-import { codeMirror } from '@milkdown/crepe/feature/code-mirror'
+import { codeMirror, setCodeMirrorTheme } from '@milkdown/crepe/feature/code-mirror'
 import { linkTooltip } from '@milkdown/crepe/feature/link-tooltip'
 import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
@@ -12,12 +14,14 @@ import { editorViewCtx, editorViewOptionsCtx, serializerCtx } from '@milkdown/ki
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/classic.css'
+import { useTheme } from '@/composables/useTheme'
 import { isVisualMarkdownEquivalent } from '@/lib/visual-markdown'
 
 const props = defineProps<{ label: string; readonly?: boolean }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ unavailable: [message: string] }>()
 const root = useTemplateRef<HTMLElement>('root')
+const { isDark } = useTheme()
 const ready = ref(false)
 let editor: CrepeBuilder | undefined
 let disposed = false
@@ -66,7 +70,12 @@ onMounted(async () => {
       .addFeature(placeholder, { text: '输入正文，键入 / 插入内容', mode: 'block' })
       .addFeature(listItem)
       .addFeature(table)
-      .addFeature(codeMirror)
+      .addFeature(codeMirror, {
+        languages: [...languages],
+        searchPlaceholder: '搜索语言',
+        noResultText: '未找到匹配的语言',
+        copyText: '复制',
+      })
       .addFeature(linkTooltip, { inputPlaceholder: '输入链接' })
 
     instance.editor.config((ctx) => {
@@ -107,6 +116,10 @@ watch(
     if (ready.value) editor?.setReadonly(Boolean(readonly))
   },
 )
+
+watch([isDark, ready], ([dark, active]) => {
+  if (active) editor?.editor.action(setCodeMirrorTheme(dark ? oneDark : []))
+})
 
 onUnmounted(() => {
   disposed = true
@@ -159,6 +172,38 @@ onUnmounted(() => {
 }
 .visual-editor :deep(.milkdown-top-bar) {
   padding-inline: var(--visual-editor-toolbar-padding-inline, 0px);
+}
+.visual-editor :deep(.milkdown-code-block) {
+  --crepe-color-surface: var(--bg-subtle);
+  margin-block: var(--space-4);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+.visual-editor :deep(.milkdown-code-block .tools) {
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+.visual-editor :deep(.milkdown-code-block .tools .language-button),
+.visual-editor :deep(.milkdown-code-block .tools-button-group > button) {
+  margin: 0;
+  background: var(--bg-card);
+  opacity: 1;
+}
+.visual-editor :deep(.milkdown-code-block :is(.cm-activeLine, .cm-activeLineGutter)) {
+  background-color: rgba(var(--accent-rgb), 0.1);
+}
+.visual-editor :deep(.milkdown-code-block .list-wrapper) {
+  overflow: hidden;
+  width: min(240px, calc(100vw - 64px));
+  border: 1px solid var(--border-light);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+}
+.visual-editor :deep(.milkdown-code-block .language-list) {
+  height: auto;
+  max-height: min(216px, 35vh);
+  padding-bottom: var(--space-2);
 }
 @media (max-width: 540px) {
   .visual-editor :deep(.milkdown-top-bar .top-bar-divider) {

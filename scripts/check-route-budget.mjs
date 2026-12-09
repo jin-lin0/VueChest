@@ -114,7 +114,8 @@ const routeBudgets = [
   },
   {
     name: '题目编辑器（可视化）',
-    budget: 400 * 1024,
+    // 编辑器加载语言索引，各语言语法包按需加载。
+    budget: 450 * 1024,
     resolveKey: questionEditorEntry,
     eagerDynamic: [{ name: 'VisualMarkdownEditor' }],
   },

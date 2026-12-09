@@ -33,6 +33,8 @@
     "kb:publish": "node scripts/knowledge/kb-sync-raw.mjs --push && node scripts/knowledge/build-knowledge.mjs"
   },
   "dependencies": {
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/theme-one-dark": "6.1.3",
     "@lucide/vue": "1.33.0",
     "@milkdown/crepe": "7.24.0",
     "@milkdown/kit": "7.24.0",
