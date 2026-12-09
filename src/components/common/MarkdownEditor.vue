@@ -9,7 +9,7 @@ export interface MarkdownEditorPreferences {
 
 <script setup lang="ts">
 import DOMPurify from 'dompurify'
-import { computed, defineAsyncComponent, defineComponent, ref, useTemplateRef, watch } from 'vue'
+import { defineAsyncComponent, defineComponent, ref, useTemplateRef, watch } from 'vue'
 import '@/styles/markdown-editor-typography.css'
 
 const props = withDefaults(
@@ -36,8 +36,6 @@ const VisualMarkdownEditor = defineAsyncComponent({
   },
 })
 const visual = useTemplateRef<{ flush: () => void }>('visual')
-const maxVisualLength = 80_000
-const visualAvailable = computed(() => model.value.length <= maxVisualLength)
 const mode = ref<MarkdownEditorMode>('source')
 const sourceNotice = ref('')
 
@@ -53,7 +51,6 @@ function useSource(notice = '') {
 }
 
 function useVisual() {
-  if (!visualAvailable.value) return
   mode.value = 'visual'
   sourceNotice.value = ''
 }
@@ -62,8 +59,8 @@ watch(
   [() => props.preferredMode, () => props.hideModeSwitcher],
   ([preferred, hidden], [previousMode]) => {
     if (!hidden && preferred === previousMode) return
-    if (preferred === 'visual' && visualAvailable.value) useVisual()
-    else useSource(preferred === 'visual' ? '内容较长，已在 Markdown 模式中打开。' : '')
+    if (preferred === 'visual') useVisual()
+    else useSource()
   },
   { immediate: true },
 )
@@ -81,7 +78,7 @@ function sanitizePreview(html: string) {
         <button
           type="button"
           :aria-pressed="mode === 'visual'"
-          :disabled="readonly || !visualAvailable"
+          :disabled="readonly"
           @click="useVisual"
         >
           可视化

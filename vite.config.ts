@@ -10,6 +10,15 @@ export default defineConfig({
   server: {
     open: true,
   },
+  optimizeDeps: {
+    // 两种按需加载的编辑器共用 CodeMirror 的状态和扩展类型。
+    include: [
+      'md-editor-v3',
+      '@milkdown/crepe/feature/code-mirror',
+      '@codemirror/language-data',
+      '@codemirror/theme-one-dark',
+    ],
+  },
   resolve: {
     alias: [
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
