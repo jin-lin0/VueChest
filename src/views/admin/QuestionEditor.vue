@@ -117,7 +117,14 @@
           :inert="saving"
         >
           <div class="editor-field-heading">
-            <label :for="codeFieldId">题目代码 <span class="hint">可选</span></label>
+            <button
+              type="button"
+              class="code-field-label"
+              :aria-controls="codeFieldId"
+              @click="focusCodeEditor"
+            >
+              题目代码 <span class="hint">可选</span>
+            </button>
             <div class="code-controls">
               <CustomSelect
                 v-model="formData.codeLanguage"
@@ -139,18 +146,17 @@
             v-if="codeOpen && codePreview"
             :snippet="{ source: formData.codeSource, language: formData.codeLanguage }"
           />
-          <textarea
+          <CodeEditor
             v-show="!codePreview"
+            :key="loadedQuestionId ?? draftRevision"
             :id="codeFieldId"
             ref="codeInput"
             v-model="formData.codeSource"
-            rows="7"
-            wrap="off"
-            spellcheck="false"
-            autocapitalize="off"
-            autocorrect="off"
+            :language="formData.codeLanguage"
+            label="题目代码"
             placeholder="粘贴题目中的代码"
-          ></textarea>
+            :disabled="saving"
+          />
         </div>
         <!-- 保存期间由 inert 锁定交互，避免只读模式隐藏可视化工具栏。 -->
         <MarkdownEditor
@@ -388,6 +394,7 @@ import {
 } from '@/apps/interview/question-metadata'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
+import CodeEditor from '@/components/common/CodeEditor.vue'
 import MarkdownEditor, {
   type MarkdownEditorPreferences,
 } from '@/components/common/MarkdownEditor.vue'
@@ -431,7 +438,7 @@ watch(answerPreferences, (value) =>
 )
 const titleFieldId = useId()
 const titleErrorId = useId()
-const codeInput = ref<HTMLTextAreaElement | null>(null)
+const codeInput = useTemplateRef<InstanceType<typeof CodeEditor>>('codeInput')
 const codeFieldId = useId()
 const codePanelId = useId()
 const codeOpen = ref(false)
@@ -502,13 +509,15 @@ const codeLanguageOptions = computed(() => {
     : [...availableCodeLanguages, { value: language, label: language }]
 })
 
-async function toggleCodeEditor() {
+function toggleCodeEditor() {
   codeOpen.value = !codeOpen.value
+  if (codeOpen.value) void focusCodeEditor()
+}
+
+async function focusCodeEditor() {
   codePreview.value = false
-  if (codeOpen.value) {
-    await nextTick()
-    codeInput.value?.focus()
-  }
+  await nextTick()
+  codeInput.value?.focus()
 }
 
 const tagsInput = ref('')
@@ -917,33 +926,29 @@ async function saveQuestion(action: SaveAction = 'save') {
 }
 
 .editor-field-heading label,
+.code-field-label,
 .field-label {
   color: var(--text-primary);
   font-size: var(--font-size-control);
   font-weight: 600;
 }
 
+.code-field-label {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.code-field-label:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .code-action {
   min-height: 34px;
   padding: 4px 9px;
   font-size: var(--font-size-small);
-}
-
-.editor-code-field textarea {
-  width: 100%;
-  min-width: 0;
-  min-height: 110px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 9px;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: var(--font-size-control);
-  line-height: 1.6;
-  tab-size: 4;
-  white-space: pre;
-  resize: vertical;
 }
 
 .editor-title-input {
@@ -970,7 +975,6 @@ async function saveQuestion(action: SaveAction = 'save') {
 }
 
 .editor-title-input:focus,
-.editor-code-field textarea:focus,
 .tag-field:focus-within,
 .sidebar-input:focus,
 .form-group textarea:focus {
