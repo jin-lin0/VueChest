@@ -207,9 +207,7 @@ async function handleRegister() {
 
     if (!result.success) return
 
-    // 把本地已安装的 App 补给服务端是后台任务，不阻塞进入主界面
-    const add = marketStore.installedApps.map((app) => app.id)
-    if (add.length) void marketStore.syncToServer({ add })
+    void marketStore.syncWithServer()
     await router.push('/')
   } finally {
     submitting.value = false

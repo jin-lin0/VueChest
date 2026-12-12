@@ -70,7 +70,7 @@ export interface MarketAppVersion {
   updatedAt: string
 }
 
-const INSTALLED_KEY = 'market_installed_apps'
+const APP_CACHE_KEY = 'market_installed_apps'
 const BUNDLE_KEY_PREFIX = 'market-bundle-'
 const ROLLBACK_BUNDLE_KEY_PREFIX = 'market-rollback-bundle-'
 const ROLLBACK_META_KEY_PREFIX = 'market-rollback-meta-'
@@ -196,6 +196,10 @@ interface InstalledAppsChange {
   remove?: number[]
 }
 
+interface InstalledAppsState {
+  data: number[]
+}
+
 /** 用户取消权限确认；调用方应与安装失败区分，不显示错误提示。 */
 export class PermissionCancelledError extends Error {
   constructor(action: 'install' | 'update') {
@@ -205,12 +209,21 @@ export class PermissionCancelledError extends Error {
 }
 
 export const useMarketStore = defineStore('market', () => {
+  const auth = useAuthStore()
   const availableApps = ref<MarketAppItem[]>([])
   const ranking = ref<MarketRankingItem[]>([])
   const isLoading = ref(false)
   const fetchError = ref('')
 
-  const installedApps = ref<InstalledApp[]>([])
+  // 本机记录保存包的版本和授权信息，也用作游客的安装列表。
+  const cachedApps = ref<InstalledApp[]>([])
+  const cloudInstallation = ref<{ token: string; ids: Set<number> } | null>(null)
+  const installedApps = computed(() => {
+    if (!auth.token || !auth.user) return cachedApps.value
+    const cloud = cloudInstallation.value
+    if (cloud?.token !== auth.token) return []
+    return cachedApps.value.filter((app) => cloud.ids.has(app.id))
+  })
   const latestApps = ref<Record<number, MarketAppItem>>({})
   const isCheckingUpdates = ref(false)
   const updatingIds = ref<number[]>([])
@@ -256,7 +269,7 @@ export const useMarketStore = defineStore('market', () => {
   async function declinePermissionInstall() {
     const request = activeConsent
     if (request?.details.action !== 'install') return
-    await queueInstalledAppsChange({ remove: [request.details.appId] }, request.ownerToken)
+    await updateCloudInstallation({ remove: [request.details.appId] }, request.ownerToken)
     if (activeConsent === request) resolvePermissionConsent(false)
   }
 
@@ -392,18 +405,17 @@ export const useMarketStore = defineStore('market', () => {
     previous: InstalledApp | null,
   ) {
     return commit(async () => {
-      const index = installedApps.value.findIndex((item) => item.id === download.entry.id)
+      const index = cachedApps.value.findIndex((item) => item.id === download.entry.id)
       if (previous && index < 0) throw new Error('应用已被卸载，已取消更新')
-      if (!previous && index >= 0) return installedApps.value[index]
       const entry = {
         ...download.entry,
         ...(previous ? { installedAt: previous.installedAt, updatedAt: Date.now() } : {}),
       }
-      const next = [...installedApps.value]
+      const next = [...cachedApps.value]
       if (index >= 0) next.splice(index, 1, entry)
       else next.push(entry)
       const patch: Record<string, unknown> = {
-        [INSTALLED_KEY]: next,
+        [APP_CACHE_KEY]: next,
         [`${BUNDLE_KEY_PREFIX}${entry.id}`]: download.code,
       }
       const oldBundle = getStorage<string>(`${BUNDLE_KEY_PREFIX}${entry.id}`, '')
@@ -412,14 +424,17 @@ export const useMarketStore = defineStore('market', () => {
         patch[`${ROLLBACK_META_KEY_PREFIX}${entry.id}`] = { entry: previous, savedAt: Date.now() }
       }
       await applyStoragePatch(patch)
-      installedApps.value = next
+      cachedApps.value = next
       return entry
     })
   }
 
   function initInstalledApps() {
-    const saved = getStorage<InstalledApp[]>(INSTALLED_KEY, [])
-    installedApps.value = saved || []
+    cachedApps.value = getStorage<InstalledApp[]>(APP_CACHE_KEY, []) || []
+  }
+
+  function getCachedApp(appId: number) {
+    return cachedApps.value.find((app) => app.id === appId)
   }
 
   async function fetchApps(params?: {
@@ -495,7 +510,7 @@ export const useMarketStore = defineStore('market', () => {
   async function ensureBundle(appId: number): Promise<string | null> {
     const cached = getStorage<string>(`${BUNDLE_KEY_PREFIX}${appId}`, '')
     if (cached) return cached
-    const installed = installedApps.value.find((item) => item.id === appId)
+    const installed = getCachedApp(appId)
     try {
       let path = `/api/market/apps/${appId}/download`
       if (installed) {
@@ -513,7 +528,7 @@ export const useMarketStore = defineStore('market', () => {
       const bundle = await fetchVerifiedBundle(downloadRes.data.fileUrl, downloadRes.data.sha256)
       return await commit(async () => {
         // 下载期间可能发生更新或卸载，不能把过期下载重新写回缓存。
-        const current = installedApps.value.find((item) => item.id === appId)
+        const current = getCachedApp(appId)
         if (installed && !current) return null
         const newer = getStorage<string>(`${BUNDLE_KEY_PREFIX}${appId}`, '')
         if (newer) return newer
@@ -524,13 +539,6 @@ export const useMarketStore = defineStore('market', () => {
     } catch {
       return null
     }
-  }
-
-  // 安装/卸载会改变本地已安装列表，同步刷新 auth_user_info 里的 installedApps，
-  // 否则下次启动 syncFromServer 会以陈旧的 auth_user_info 为准把已卸载应用拉回来。
-  function syncAuthInstalled() {
-    const auth = useAuthStore()
-    auth.setInstalledApps(installedApps.value.map((a) => a.id))
   }
 
   const pendingInstalls = new Map<number, Promise<void>>()
@@ -544,19 +552,16 @@ export const useMarketStore = defineStore('market', () => {
 
   async function performInstall(appId: number) {
     if (installedApps.value.some((item) => item.id === appId) || isUpdating(appId)) return
-    const auth = useAuthStore()
-    const ownerToken = auth.token
+    const ownerToken = auth.user ? auth.token : null
     updatingIds.value = [...updatingIds.value, appId]
     try {
       // 权限确认通过后再下载应用包。
       const meta = await fetchInstallMeta(appId)
       await ensureConsent(appId, meta, 'install', null, 'ask', ownerToken)
       const download = await fetchBundleAndEntry(appId, meta)
+      if (ownerToken && auth.token !== ownerToken) throw new Error('登录状态已变化，请重试')
       await commitDownload(download, null)
-      if (auth.token === ownerToken) {
-        syncAuthInstalled()
-        void syncToServer({ add: [appId] })
-      }
+      await updateCloudInstallation({ add: [appId] }, ownerToken)
     } finally {
       updatingIds.value = updatingIds.value.filter((id) => id !== appId)
     }
@@ -564,27 +569,23 @@ export const useMarketStore = defineStore('market', () => {
 
   async function uninstallApp(appId: number) {
     if (isUpdating(appId)) throw new Error('应用正在安装或更新，请稍后再卸载')
-    const auth = useAuthStore()
-    const ownerToken = auth.token
+    const ownerToken = auth.user ? auth.token : null
     updatingIds.value = [...updatingIds.value, appId]
     try {
+      await updateCloudInstallation({ remove: [appId] }, ownerToken)
       await commit(async () => {
-        const next = installedApps.value.filter((item) => item.id !== appId)
+        const next = cachedApps.value.filter((item) => item.id !== appId)
         await applyStoragePatch({
-          [INSTALLED_KEY]: next,
+          [APP_CACHE_KEY]: next,
           [`${BUNDLE_KEY_PREFIX}${appId}`]: null,
           [`${ROLLBACK_BUNDLE_KEY_PREFIX}${appId}`]: null,
           [`${ROLLBACK_META_KEY_PREFIX}${appId}`]: null,
         })
-        installedApps.value = next
+        cachedApps.value = next
       })
       const nextLatest = { ...latestApps.value }
       delete nextLatest[appId]
       latestApps.value = nextLatest
-      if (auth.token === ownerToken) {
-        syncAuthInstalled()
-        void syncToServer({ remove: [appId] })
-      }
     } finally {
       updatingIds.value = updatingIds.value.filter((id) => id !== appId)
     }
@@ -700,27 +701,38 @@ export const useMarketStore = defineStore('market', () => {
     await api.post(`/api/market/apps/${appId}/reports`, payload)
   }
 
-  let serverSyncQueue = Promise.resolve()
+  let cloudRequestQueue = Promise.resolve()
 
-  // 逐项同步应用变更，避免覆盖其他设备或尚未恢复的应用。
-  function queueInstalledAppsChange(change: InstalledAppsChange, ownerToken: string | null) {
-    const auth = useAuthStore()
-    if (!ownerToken || !auth.user) return Promise.resolve()
-    const pending = serverSyncQueue.then(async () => {
-      if (auth.token !== ownerToken) return
-      await api.patch('/api/auth/installed-apps', change, { timeoutMs: 10_000 })
+  // 安装列表的读取和写入按顺序应用，防止旧的读取结果覆盖刚保存的改动。
+  function requestCloudInstallation(
+    ownerToken: string,
+    request: () => Promise<InstalledAppsState>,
+  ) {
+    const pending = cloudRequestQueue.then(async () => {
+      if (auth.token !== ownerToken) throw new Error('登录状态已变化，请重试')
+      const { data } = await request()
+      if (auth.token !== ownerToken) throw new Error('登录状态已变化，请重试')
+      const ids = new Set(data)
+      cloudInstallation.value = { token: ownerToken, ids }
+      return ids
     })
-    serverSyncQueue = pending.catch(() => {})
+    cloudRequestQueue = pending.then(
+      () => {},
+      () => {},
+    )
     return pending
   }
 
-  function syncToServer(change: InstalledAppsChange) {
-    const auth = useAuthStore()
-    const ownerToken = auth.token
-    return queueInstalledAppsChange(change, ownerToken).catch(() => {
-      if (auth.token === ownerToken)
-        updateCheckError.value = '本机改动已保存，安装列表暂未同步到云端'
-    })
+  async function updateCloudInstallation(change: InstalledAppsChange, ownerToken: string | null) {
+    if (!ownerToken) return
+    const ids = await requestCloudInstallation(ownerToken, () =>
+      api.patch<InstalledAppsState>('/api/auth/installed-apps', change, {
+        timeoutMs: 10_000,
+      }),
+    )
+    if (change.add?.some((id) => !ids.has(id)) || change.remove?.some((id) => ids.has(id))) {
+      throw new Error('云端安装列表更新失败，请重试')
+    }
   }
 
   async function refreshInstalledMeta() {
@@ -796,8 +808,7 @@ export const useMarketStore = defineStore('market', () => {
     const oldEntry = previous ? { ...previous } : null
     updatingIds.value = [...updatingIds.value, appId]
     updateErrors.value = { ...updateErrors.value, [appId]: '' }
-    const auth = useAuthStore()
-    const ownerToken = auth.token
+    const ownerToken = auth.user ? auth.token : null
     try {
       const meta = await fetchInstallMeta(appId, versionId)
       await ensureConsent(
@@ -811,11 +822,9 @@ export const useMarketStore = defineStore('market', () => {
       if (!versionId && oldEntry && compareVersions(meta.version, oldEntry.version) <= 0)
         return oldEntry
       const download = await fetchBundleAndEntry(appId, meta)
+      if (ownerToken && auth.token !== ownerToken) throw new Error('登录状态已变化，请重试')
       const entry = await commitDownload(download, oldEntry)
-      if (!oldEntry && auth.token === ownerToken) {
-        syncAuthInstalled()
-        void syncToServer({ add: [appId] })
-      }
+      if (!oldEntry) await updateCloudInstallation({ add: [appId] }, ownerToken)
       return entry
     } catch (error) {
       // 用户主动取消不算失败：不留下错误条，否则「应用更新」页会红一片。
@@ -917,7 +926,7 @@ export const useMarketStore = defineStore('market', () => {
       lastUpdateCheckAt.value = now
       try {
         await commit(async () => {
-          const next = installedApps.value.map((installed) => {
+          const next = cachedApps.value.map((installed) => {
             const detail = nextLatest[installed.id]
             if (
               !detail ||
@@ -933,9 +942,9 @@ export const useMarketStore = defineStore('market', () => {
               description: detail.description,
             }
           })
-          if (next.every((item, index) => item === installedApps.value[index])) return
-          await applyStoragePatch({ [INSTALLED_KEY]: next })
-          installedApps.value = next
+          if (next.every((item, index) => item === cachedApps.value[index])) return
+          await applyStoragePatch({ [APP_CACHE_KEY]: next })
+          cachedApps.value = next
         })
       } catch (error) {
         updateCheckError.value = error instanceof Error ? error.message : '应用信息保存失败'
@@ -958,23 +967,21 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   /** 并发恢复缺失应用；仍需在当前设备逐个确认权限。 */
-  async function syncFromServer(serverAppIds: number[]) {
-    const auth = useAuthStore()
-    const ownerToken = auth.token
-    const missing = [...new Set(serverAppIds)].filter(
-      (id) => !installedApps.value.some((item) => item.id === id) && !isUpdating(id),
-    )
+  async function syncFromServer(serverAppIds: Set<number>, ownerToken: string) {
+    const missing = [...serverAppIds].filter((id) => !isInstalled(id) && !isUpdating(id))
     if (!missing.length) return
     const results = await Promise.allSettled(
       missing.map(async (id) => {
+        const stillInstalledInCloud = () =>
+          auth.token === ownerToken && cloudInstallation.value?.ids.has(id)
         updatingIds.value = [...updatingIds.value, id]
         try {
           const meta = await fetchInstallMeta(id)
-          if (auth.token !== ownerToken) return
+          if (!stillInstalledInCloud()) return
           await ensureConsent(id, meta, 'install', null, 'ask', ownerToken)
-          if (auth.token !== ownerToken) return
+          if (!stillInstalledInCloud()) return
           const download = await fetchBundleAndEntry(id, meta)
-          if (auth.token !== ownerToken) return
+          if (!stillInstalledInCloud()) return
           await commitDownload(download, null)
         } finally {
           updatingIds.value = updatingIds.value.filter((item) => item !== id)
@@ -984,26 +991,20 @@ export const useMarketStore = defineStore('market', () => {
     const failed = results.filter(
       (item) => item.status === 'rejected' && !(item.reason instanceof PermissionCancelledError),
     ).length
-    if (failed) updateCheckError.value = `有 ${failed} 个应用未能恢复到本机，请稍后重试同步`
-    if (auth.token === ownerToken) syncAuthInstalled()
+    if (failed && auth.token === ownerToken)
+      updateCheckError.value = `有 ${failed} 个应用未能恢复到本机，请稍后重试同步`
   }
 
   // 以服务端安装列表为准同步差异；失败时跳过，避免阻塞启动。
   async function syncWithServer() {
-    const auth = useAuthStore()
-    if (!auth.token || !auth.user) return
+    const ownerToken = auth.token
+    if (!ownerToken || !auth.user) return
     try {
-      const ownerToken = auth.token
-      const { data: serverIds } = await api.get<{ data: number[] }>('/api/auth/installed-apps')
+      const serverIds = await requestCloudInstallation(ownerToken, () =>
+        api.get<InstalledAppsState>('/api/auth/installed-apps', { timeoutMs: 10_000 }),
+      )
       if (auth.token !== ownerToken) return
-      const serverIdSet = new Set(serverIds)
-      const localOnlyIds = installedApps.value
-        .map((app) => app.id)
-        .filter((id) => !serverIdSet.has(id))
-      await syncFromServer(serverIds)
-      if (auth.token !== ownerToken) return
-      const add = localOnlyIds.filter(isInstalled)
-      if (add.length) await syncToServer({ add })
+      await syncFromServer(serverIds, ownerToken)
     } catch {
       // 拉取失败则跳过跨设备同步
     }
@@ -1024,6 +1025,7 @@ export const useMarketStore = defineStore('market', () => {
     installApp,
     uninstallApp,
     ensureBundle,
+    getCachedApp,
     uploadApp,
     isInstalled,
     hasUpdate,
@@ -1052,8 +1054,6 @@ export const useMarketStore = defineStore('market', () => {
     deleteComment,
     reportApp,
     refreshInstalledMeta,
-    syncFromServer,
-    syncToServer,
     syncWithServer,
   }
 })

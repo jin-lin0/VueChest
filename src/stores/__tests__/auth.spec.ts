@@ -20,7 +20,6 @@ const user: UserInfo = {
   username: 'tester',
   role: 'user',
   isActive: true,
-  installedApps: [],
 }
 
 beforeEach(() => {

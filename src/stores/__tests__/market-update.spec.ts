@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   auth: {
     token: null as string | null,
     user: null as { id: number } | null,
-    setInstalledApps: vi.fn(),
   },
 }))
 
@@ -31,9 +30,11 @@ vi.mock('@/lib/request', () => ({
   },
 }))
 
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => mocks.auth,
-}))
+vi.mock('@/stores/auth', async () => {
+  const { reactive } = await import('vue')
+  mocks.auth = reactive(mocks.auth)
+  return { useAuthStore: () => mocks.auth }
+})
 
 import type { MarketAppItem } from '../market'
 import { PermissionCancelledError, useMarketStore } from '../market'
@@ -248,27 +249,38 @@ describe('market app updates', () => {
     expect(mocks.storage.has('market-bundle-1')).toBe(false)
   })
 
-  it('uploads installation changes in order and ignores queued work after switching accounts', async () => {
+  it('saves explicit uninstalls in order and discards queued work after switching accounts', async () => {
     mocks.auth.token = 'account-one'
     mocks.auth.user = { id: 1 }
+    mocks.storage.set('market_installed_apps', [installed, { ...installed, id: 2 }])
+    mocks.apiGet.mockResolvedValueOnce({ data: [1, 2] })
     const store = useMarketStore()
-    let finish!: () => void
+    store.initInstalledApps()
+    await store.syncWithServer()
+    let finish!: (result: { data: number[] }) => void
     mocks.apiPatch.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
+        new Promise<{ data: number[] }>((resolve) => {
           finish = resolve
         }),
     )
-    const first = store.syncToServer({ add: [1] })
+    const first = store.uninstallApp(1)
     await vi.waitFor(() => expect(mocks.apiPatch).toHaveBeenCalledTimes(1))
-    const second = store.syncToServer({ remove: [1] })
+    const second = store.uninstallApp(2)
     expect(mocks.apiPatch).toHaveBeenCalledTimes(1)
-    finish()
+    mocks.apiPatch.mockResolvedValueOnce({ data: [] })
+    finish({ data: [2] })
     await Promise.all([first, second])
-    expect(mocks.apiPatch.mock.calls[1][1]).toEqual({ remove: [1] })
-    const obsolete = store.syncToServer({ add: [3] })
+    expect(mocks.apiPatch.mock.calls.map(([, change]) => change)).toEqual([
+      { remove: [1] },
+      { remove: [2] },
+    ])
+    expect(store.installedApps).toEqual([])
+
+    const obsolete = store.uninstallApp(3)
+    const discarded = expect(obsolete).rejects.toThrow('登录状态已变化')
     mocks.auth.token = 'account-two'
-    await obsolete
+    await discarded
     expect(mocks.apiPatch).toHaveBeenCalledTimes(2)
   })
 
@@ -281,8 +293,9 @@ describe('market app updates', () => {
     mocks.apiGet.mockImplementation((path: string) =>
       path === '/api/auth/installed-apps' ? Promise.resolve({ data: serverIds }) : marketApi(path),
     )
-    mocks.apiPatch.mockImplementation(async (_path, { add = [], remove = [] }) => {
-      serverIds = [...new Set([...serverIds, ...add])].filter((id) => !remove.includes(id))
+    mocks.apiPatch.mockImplementation(async (_path, { remove }) => {
+      serverIds = serverIds.filter((id) => !remove.includes(id))
+      return { data: serverIds }
     })
     const fetchBundle = vi.fn(() => Promise.resolve(new Response('bundle')))
     vi.stubGlobal('fetch', fetchBundle)
@@ -300,10 +313,14 @@ describe('market app updates', () => {
 
     await store.declinePermissionInstall()
     expect(serverIds).toEqual([3])
+    expect(mocks.apiPatch.mock.calls.map(([, change]) => change)).toEqual([
+      { remove: [2] },
+      { remove: [2] },
+    ])
     expect(store.pendingPermissionConsent?.appId).toBe(3)
     store.resolvePermissionConsent(true)
     await sync
-    expect(serverIds).toEqual([3, 1])
+    expect(serverIds).toEqual([3])
     expect(store.updateCheckError).toBe('')
     expect(fetchBundle).toHaveBeenCalledTimes(1)
 
@@ -313,6 +330,53 @@ describe('market app updates', () => {
     expect(reloaded.pendingPermissionConsent).toBeNull()
     expect(reloaded.isInstalled(2)).toBe(false)
     expect(reloaded.isInstalled(3)).toBe(true)
+  })
+
+  it('keeps local packages out of the cloud list until an explicit install succeeds', async () => {
+    mocks.auth.token = 'account-one'
+    mocks.auth.user = { id: 1 }
+    mocks.storage.set('market_installed_apps', [installed, { ...installed, id: 2 }])
+    mocks.storage.set('market-bundle-2', 'cached bundle')
+    declarePermissions({ permissions: ['cloud'] })
+    const marketApi = mocks.apiGet.getMockImplementation()!
+    mocks.apiGet.mockImplementation((path: string) =>
+      path === '/api/auth/installed-apps' ? Promise.resolve({ data: [1] }) : marketApi(path),
+    )
+
+    const otherDevice = useMarketStore()
+    otherDevice.initInstalledApps()
+    expect(otherDevice.installedApps).toEqual([])
+    await otherDevice.syncWithServer()
+    expect(mocks.apiPatch).not.toHaveBeenCalled()
+    expect(otherDevice.installedApps.map((app) => app.id)).toEqual([1])
+    expect(otherDevice.pendingPermissionConsent).toBeNull()
+    expect(mocks.storage.get('market-bundle-2')).toBe('cached bundle')
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response('bundle'))),
+    )
+    mocks.apiPatch.mockRejectedValueOnce(new Error('暂时无法同步'))
+    const failedInstall = otherDevice.installApp(2)
+    const rejected = expect(failedInstall).rejects.toThrow('暂时无法同步')
+    await vi.waitFor(() => expect(otherDevice.pendingPermissionConsent?.appId).toBe(2))
+    otherDevice.resolvePermissionConsent(true)
+    await rejected
+    expect(otherDevice.isInstalled(2)).toBe(false)
+
+    mocks.apiPatch.mockResolvedValueOnce({ data: [1, 2] })
+    const install = otherDevice.installApp(2)
+    await vi.waitFor(() => expect(otherDevice.pendingPermissionConsent?.appId).toBe(2))
+    otherDevice.resolvePermissionConsent(true)
+    await install
+    expect(mocks.apiPatch).toHaveBeenLastCalledWith(
+      '/api/auth/installed-apps',
+      { add: [2] },
+      {
+        timeoutMs: 10_000,
+      },
+    )
+    expect(otherDevice.isInstalled(2)).toBe(true)
   })
 
   it('replaces the bundle only after a successful download', async () => {

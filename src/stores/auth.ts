@@ -12,7 +12,6 @@ export interface UserInfo {
   avatar?: string
   role: 'user' | 'admin' | 'super_admin'
   isActive: boolean
-  installedApps: number[]
   createdAt?: string
   lastLoginAt?: string
 }
@@ -258,15 +257,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  // 安装/卸载会改变本地已安装列表，同步刷新 auth_user_info 缓存里的 installedApps，
-  // 否则下次启动 syncFromServer 会以陈旧的 auth_user_info 为准把已卸载应用拉回来。
-  function setInstalledApps(ids: number[]) {
-    if (!user.value) return
-    profileRevision++
-    user.value.installedApps = ids
-    localStorage.setItem(USER_INFO_KEY, JSON.stringify(user.value))
-  }
-
   function clearAuth() {
     authRevision++
     profileRevision++
@@ -330,7 +320,6 @@ export const useAuthStore = defineStore('auth', () => {
     resetPassword,
     fetchUserInfo,
     updateProfile,
-    setInstalledApps,
     fetchSessions,
     revokeSession,
     revokeOtherSessions,

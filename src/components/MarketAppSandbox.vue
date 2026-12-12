@@ -71,9 +71,9 @@ async function bootstrap() {
   bootstrapped = true
 
   try {
-    // 解析联网白名单与能力权限：优先取本地已安装记录（离线可用），缺项时实时拉详情。
+    // 优先读取本机应用包对应的联网白名单和能力权限，缺项时实时拉详情。
     // 这两份都来自服务端 app 元数据（上传/审核时声明），是受信任真源，非 bundle 自声明。
-    const entry = market.installedApps.find((a) => a.id === Number(props.appId))
+    const entry = market.getCachedApp(Number(props.appId))
     let allowNetwork: string[] = entry?.allowNetwork || []
     let permissions: SandboxPermission[] = normalizePermissions(entry?.permissions)
     // 空权限数组也是有效配置；只有字段缺失时才回源。

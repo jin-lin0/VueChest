@@ -27,9 +27,12 @@ vi.mock('@/lib/sandbox-bridge', () => ({
 
 vi.mock('@/stores/market', () => ({
   useMarketStore: () => ({
-    installedApps: [
-      { id: 42, name: '演示应用', allowNetwork: ['api.example.com'], permissions: [] },
-    ],
+    getCachedApp: () => ({
+      id: 42,
+      name: '演示应用',
+      allowNetwork: ['api.example.com'],
+      permissions: [],
+    }),
     fetchAppDetail: mocks.fetchAppDetail,
     ensureBundle: mocks.ensureBundle,
   }),

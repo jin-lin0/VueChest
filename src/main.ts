@@ -134,7 +134,7 @@ async function bootstrap() {
   })
 
   void (async () => {
-    // 跨设备同步：以服务端实时列表为唯一真源对账，不再信任 auth_user_info 缓存里的 installedApps
+    // 读取账号安装列表，并恢复本机缺少的应用。
     await marketStore.syncWithServer()
     // 检查市场应用更新；仅在用户开启自动更新时下载新版本。
     await marketStore.checkForUpdates({ autoApply: true })
