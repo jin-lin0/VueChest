@@ -48,7 +48,7 @@ beforeEach(() => {
   setActivePinia(pinia)
   const auth = useAuthStore()
   auth.token = 'test-token'
-  auth.user = { id: 1, username: 'tester', role: 'user', isActive: true, installedApps: [] }
+  auth.user = { id: 1, username: 'tester', role: 'user', isActive: true }
   router = createRouter({
     history: createMemoryHistory(),
     routes: [

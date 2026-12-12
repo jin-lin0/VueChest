@@ -116,7 +116,7 @@ beforeEach(() => {
   // 只有真实响应式对象才能在测试里模拟「登出 → 重新登录」的切换。
   auth = useAuthStore()
   auth.token = 'test-token'
-  auth.user = { id: 1, username: 'tester', role: 'user', isActive: true, installedApps: [] }
+  auth.user = { id: 1, username: 'tester', role: 'user', isActive: true }
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
