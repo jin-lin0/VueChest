@@ -7,6 +7,8 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   plugins: [vue()],
   resolve: {
+    // 市场应用可能装有独立依赖，测试时共享宿主的 Vue 和 Pinia 实例。
+    dedupe: ['vue', 'pinia'],
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },

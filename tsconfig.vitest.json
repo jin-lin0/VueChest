@@ -22,7 +22,10 @@
     "types": ["node", "vitest/globals"],
 
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      // 宿主和市场应用的测试共用根目录的 Vue / Pinia 类型。
+      "vue": ["./node_modules/vue"],
+      "pinia": ["./node_modules/pinia"]
     }
   }
 }
