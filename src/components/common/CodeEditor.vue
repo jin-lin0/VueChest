@@ -16,6 +16,7 @@ const props = withDefaults(
     label?: string
     id?: string
     disabled?: boolean
+    wrap?: boolean
   }>(),
   {
     language: 'plaintext',
@@ -23,6 +24,7 @@ const props = withDefaults(
     label: '代码编辑区',
     id: undefined,
     disabled: false,
+    wrap: false,
   },
 )
 
@@ -107,6 +109,7 @@ onMounted(() => {
       doc: props.modelValue,
       extensions: [
         basicSetup,
+        props.wrap ? EditorView.lineWrapping : [],
         keymap.of([indentWithTab]),
         cmPlaceholder(props.placeholder),
         languageCompartment.of([]),
@@ -162,7 +165,16 @@ watch([() => props.disabled, isDark], () => {
 })
 
 defineExpose({
-  focus: () => view?.focus(),
+  focus(offset?: number) {
+    if (!view) return
+    if (offset !== undefined) {
+      view.dispatch({
+        selection: { anchor: Math.max(0, Math.min(offset, view.state.doc.length)) },
+        scrollIntoView: true,
+      })
+    }
+    view.focus()
+  },
 })
 </script>
 
@@ -181,9 +193,13 @@ defineExpose({
 }
 
 .code-editor-hint {
-  margin: 5px 0 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .code-editor {

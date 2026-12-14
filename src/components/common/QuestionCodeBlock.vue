@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { highlightCode } from '@/lib/markdown'
 import type { QuestionCodeSnippet } from '@/types/interview'
 
-const props = defineProps<{ snippet: QuestionCodeSnippet }>()
+const props = defineProps<{ snippet: QuestionCodeSnippet; label?: string }>()
 const highlighted = computed(() => highlightCode(props.snippet.source, props.snippet.language))
 </script>
 
@@ -12,7 +12,7 @@ const highlighted = computed(() => highlightCode(props.snippet.source, props.sni
     <pre
       tabindex="0"
       role="region"
-      aria-label="题目代码"
+      :aria-label="label ?? '题目代码'"
     ><code class="markdown-code" v-html="highlighted"></code></pre>
   </div>
 </template>

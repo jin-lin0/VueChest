@@ -123,7 +123,7 @@
               :aria-controls="codeFieldId"
               @click="focusCodeEditor"
             >
-              题目代码 <span class="hint">可选</span>
+              题目代码
             </button>
             <div class="code-controls">
               <CustomSelect
@@ -167,7 +167,7 @@
           class="answer-editor"
           heading="参考答案"
           label="参考答案正文"
-          placeholder="输入参考答案，支持 Markdown 和代码块"
+          placeholder="输入参考答案"
           :preferred-mode="answerPreferences.defaultMode"
           :hide-mode-switcher="answerPreferences.hideModeSwitcher"
           :error="errors.answer"
@@ -266,6 +266,13 @@
             />
           </div>
 
+          <QuestionTraining
+            ref="training"
+            :key="loadedQuestionId ?? draftRevision"
+            v-model:follow-ups="formData.followUps"
+            v-model:practice="formData.practice"
+            :id="questionId"
+          />
           <div class="form-group" role="group" :aria-labelledby="sidebarId + '-sources-label'">
             <p :id="sidebarId + '-sources-label'" class="field-label">原始面试链接</p>
             <div class="source-fields">
@@ -405,6 +412,8 @@ import type { Question, Category, Difficulty, QuestionWithNeighbors } from '@/ty
 import { api } from '@/lib/request'
 import { getStorage, setStorage } from '@/lib/storage'
 import QuestionPicker from './QuestionPicker.vue'
+import QuestionTraining from './QuestionTraining.vue'
+import type { CodePractice, QuestionLink } from '@/types/interview'
 
 defineProps<{ actionsId: string }>()
 
@@ -424,6 +433,7 @@ const isEdit = computed(() => !!questionId.value)
 const titleInput = ref<HTMLInputElement | null>(null)
 const answerEditor = useTemplateRef<InstanceType<typeof MarkdownEditor>>('answerEditor')
 const settingsTrigger = useTemplateRef<HTMLButtonElement>('settingsTrigger')
+const training = useTemplateRef<InstanceType<typeof QuestionTraining>>('training')
 const settingsOpen = ref(false)
 const settingsVisited = ref(false)
 const savedPreferences = getStorage<Partial<MarkdownEditorPreferences>>(
@@ -487,7 +497,11 @@ const emptyForm = {
   difficulty: 'medium' as Difficulty,
   categoryId: null as number | null,
 }
-const formData = ref({ ...emptyForm, sourceUrls: [''] })
+const trainingDefaults = () => ({
+  followUps: [] as QuestionLink[],
+  practice: null as CodePractice | null,
+})
+const formData = ref({ ...emptyForm, ...trainingDefaults(), sourceUrls: [''] })
 const hasCode = computed(() => !!formData.value.codeSource.trim())
 
 const availableCodeLanguages: SelectOption[] = [
@@ -588,7 +602,7 @@ function onSaveShortcut(event: KeyboardEvent) {
 
   event.preventDefault()
   event.stopPropagation()
-  if (!event.repeat && !settingsOpen.value) void saveQuestion()
+  if (!event.repeat && !settingsOpen.value && !training.value?.isOpen) void saveQuestion()
 }
 
 function commitTags() {
@@ -615,7 +629,7 @@ type DraftDefaults = Pick<typeof emptyForm, 'categoryId' | 'difficulty'>
 function resetDraft(defaults?: DraftDefaults) {
   createdQuestionId = null
   loadedQuestionId.value = null
-  formData.value = { ...emptyForm, ...defaults, sourceUrls: [''] }
+  formData.value = { ...emptyForm, ...trainingDefaults(), ...defaults, sourceUrls: [''] }
   codeOpen.value = false
   codePreview.value = false
   questionType.value = 'text'
@@ -649,6 +663,8 @@ watch(
       if (controller.signal.aborted) return
       formData.value = {
         title: q.title,
+        followUps: q.followUps ?? [],
+        practice: q.practice ?? null,
         codeSource: q.codeSnippet?.source ?? '',
         codeLanguage: q.codeSnippet?.language ?? emptyForm.codeLanguage,
         answer: q.answer,
@@ -751,6 +767,8 @@ async function saveQuestion(action: SaveAction = 'save') {
   saveAction.value = action
   const data: Record<string, unknown> = {
     title: formData.value.title,
+    practice: formData.value.practice,
+    followUpIds: formData.value.followUps.map((q) => q.id),
     codeSnippet: hasCode.value
       ? { source: formData.value.codeSource, language: formData.value.codeLanguage }
       : null,
@@ -904,6 +922,11 @@ async function saveQuestion(action: SaveAction = 'save') {
 .answer-editor {
   --visual-editor-padding-inline: clamp(16px, 2.25vw, 28px);
   --visual-editor-toolbar-padding-inline: clamp(4px, 1vw, 12px);
+}
+
+/* 将 Markdown 预览的悬浮代码工具栏限制在预览区内。 */
+.answer-editor :deep(.md-editor-preview-wrapper) {
+  isolation: isolate;
 }
 
 .editor-title-field,

@@ -159,12 +159,6 @@ button:disabled {
   border-top: 1px solid var(--border-light);
 }
 
-.settings-row small {
-  display: block;
-  margin-top: 5px;
-  color: var(--text-secondary);
-}
-
 .answer-setting,
 .answer-setting input {
   cursor: pointer;
@@ -246,8 +240,7 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 6px 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border-light);
+  padding-bottom: 16px;
 }
 
 .catalog-views {
@@ -255,6 +248,7 @@ button:disabled {
   flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
+  border: 1px solid var(--border-light);
   border-radius: 9px;
   background: var(--bg-subtle);
 }
@@ -263,7 +257,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 11px;
   border: 0;
   border-radius: 7px;
@@ -540,6 +534,7 @@ button:disabled {
 .detail-card > h1 {
   margin: 12px 0 0;
   color: var(--text-primary);
+  text-wrap: balance;
   font-size: clamp(20px, 2.5vw, 26px);
   font-weight: 700;
   line-height: 1.45;
@@ -763,10 +758,6 @@ button:disabled {
     padding-inline: 8px;
   }
 
-  .catalog-heading {
-    padding-inline: 10px;
-  }
-
   .question-row {
     padding-right: 6px;
   }
@@ -783,14 +774,64 @@ button:disabled {
   }
 
   .question-navigation {
-    top: auto;
-    bottom: var(--quiz-navigation-inset);
-    align-self: flex-end;
-    width: 98px;
+    position: static;
+    flex-direction: row;
+    width: 100%;
     margin-top: auto;
   }
 
   .question-navigation button {
+    flex: 1;
     min-height: 48px;
+  }
+}
+
+.session-label,
+.trail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+  white-space: nowrap;
+  min-width: 0;
+}
+.session-label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.trail {
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+}
+.mode-tag {
+  color: var(--accent-text);
+  font-weight: 650;
+}
+@media (max-width: 600px) {
+  .catalog-views {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    gap: 1px;
+  }
+  .catalog-views button {
+    justify-content: center;
+    padding: 0 2px;
+    font-size: var(--font-size-small);
+    white-space: nowrap;
+  }
+  .catalog-views svg {
+    display: none;
+  }
+  .catalog-heading {
+    gap: 8px;
+    padding-bottom: 10px;
+  }
+  .catalog-heading .catalog-count {
+    display: none;
   }
 }

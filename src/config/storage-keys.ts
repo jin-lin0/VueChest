@@ -24,6 +24,7 @@ export const STORAGE_KEYS = {
   BILI_ANALYSIS_CACHE: 'bili-analysis-cache',
   BILI_SUBTITLE_SETTINGS: 'bili-subtitle-settings',
   // interview
+  INTERVIEW_PRACTICE_PREFIX: 'interview:practice:',
   INTERVIEW_FAVORITES: 'interview_favorites',
   INTERVIEW_SHOW_ANSWER: 'interview_show_answer',
   INTERVIEW_CONTENT_WIDTH: 'interview_content_width',

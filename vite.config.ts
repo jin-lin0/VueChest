@@ -7,6 +7,8 @@ import { runtimeCompilerGuard } from './scripts/runtime-compiler-guard'
 
 export default defineConfig({
   plugins: [vue(), vueDevTools({ launchEditor: 'code' }), runtimeCompilerGuard()],
+  // 手写练习的 Worker 通过动态导入加载 QuickJS 和 WASM。
+  worker: { format: 'es' },
   server: {
     open: true,
   },

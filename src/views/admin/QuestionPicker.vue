@@ -1,9 +1,14 @@
 <template>
-  <section class="question-picker" aria-label="选择要编辑的题目" :aria-busy="loading">
+  <section
+    class="question-picker"
+    :aria-label="selectedIds ? '选择追问题目' : '选择要编辑的题目'"
+    :aria-busy="loading"
+  >
     <form class="question-search" role="search" @submit.prevent="applySearch">
       <input
         v-model="searchInput"
         type="search"
+        :autofocus="!!selectedIds"
         aria-label="搜索题目"
         :placeholder="searchScope === 'title' ? '搜索题目标题' : '搜索题目'"
       />
@@ -27,15 +32,44 @@
       没有符合条件的题目
     </p>
     <ul v-else-if="questions.length" ref="itemsRef" class="picker-items" :inert="loading">
-      <li v-for="question in questions" :key="question.id">
+      <li
+        v-for="question in questions"
+        :key="question.id"
+        :class="{ candidate: selectedIds, linked: selectedIds?.includes(question.id) }"
+      >
         <button
+          class="question-title"
           type="button"
           :aria-current="String(question.id) === currentQuestionId ? 'true' : undefined"
+          :aria-pressed="selectedIds ? previewId === question.id : undefined"
           :disabled="disabled"
-          @click="emit('select', question.id)"
+          @click="
+            selectedIds
+              ? emit('preview', question, $event.currentTarget as HTMLElement)
+              : emit('select', question.id)
+          "
         >
           {{ question.title }}
         </button>
+        <template v-if="selectedIds">
+          <span
+            v-if="selectedIds.includes(question.id)"
+            class="linked-mark"
+            role="img"
+            aria-label="已关联"
+          >
+            <Check :size="17" aria-hidden="true" />
+          </span>
+          <AdminIconButton
+            v-else
+            variant="quiet"
+            :label="'添加追问 ' + question.title"
+            :disabled="disabled || selectedIds.length >= 30"
+            @click="emit('pick', { id: question.id, title: question.title })"
+          >
+            <Plus :size="17" aria-hidden="true" />
+          </AdminIconButton>
+        </template>
       </li>
     </ul>
 
@@ -52,29 +86,36 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { Check, Plus } from '@lucide/vue'
 import { QUESTION_PAGE_SIZE } from '@/apps/interview/config'
 import { buildQuery, QUESTION_SEARCH_SCOPE_OPTIONS } from '@/apps/interview/utils'
 import CustomPagination from '@/components/common/CustomPagination.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import { api } from '@/lib/request'
-import type { Question } from '@/types/interview'
+import type { Question, QuestionLink } from '@/types/interview'
+import AdminIconButton from './AdminIconButton.vue'
 
 const props = defineProps<{
   currentQuestionId?: string
+  selectedIds?: number[]
+  previewId?: number
+  excludeId?: string
   disabled: boolean
   refreshKey: number
 }>()
 
-const emit = defineEmits<{ select: [id: number] }>()
-
-type QuestionSummary = Pick<Question, 'id' | 'title'>
+const emit = defineEmits<{
+  select: [id: number]
+  pick: [item: QuestionLink]
+  preview: [question: Question, trigger: HTMLElement]
+}>()
 
 const searchInput = ref('')
 const keyword = ref('')
 const searchScope = ref('')
 const page = ref(1)
 const totalPages = ref(1)
-const questions = ref<QuestionSummary[]>([])
+const questions = ref<Question[]>([])
 const itemsRef = ref<HTMLUListElement | null>(null)
 const hasResults = ref(false)
 const displayedPage = ref(1)
@@ -111,7 +152,7 @@ watch(
         keyword: search,
         searchScope: search ? scope : '',
       })
-      const result = await api.get<{ questions: QuestionSummary[]; totalPages: number }>(
+      const result = await api.get<{ questions: Question[]; totalPages: number }>(
         `/api/questions?${query}`,
         { auth: false, signal: controller.signal },
       )
@@ -122,7 +163,7 @@ watch(
         return
       }
       totalPages.value = lastPage
-      questions.value = result.questions
+      questions.value = result.questions.filter((item) => String(item.id) !== props.excludeId)
       displayedPage.value = currentPage
       hasResults.value = true
       if (itemsRef.value) itemsRef.value.scrollTop = 0
@@ -177,7 +218,7 @@ watch(
   list-style: none;
 }
 
-.picker-items button {
+.question-title {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid transparent;
@@ -191,7 +232,33 @@ watch(
   text-align: left;
 }
 
-.picker-items button[aria-current='true'] {
+.candidate {
+  --admin-icon-size: 34px;
+  display: flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.candidate .question-title {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+}
+.candidate:hover {
+  background: var(--bg-hover);
+}
+.candidate.linked,
+.candidate.linked .question-title {
+  color: var(--accent-text);
+}
+.linked-mark {
+  display: grid;
+  width: var(--admin-icon-size);
+  flex-shrink: 0;
+  place-items: center;
+}
+.candidate:has(.question-title[aria-pressed='true']),
+.question-title[aria-current='true'] {
   border-color: var(--accent-light);
   background: var(--accent-bg);
   color: var(--accent-text);
@@ -222,7 +289,7 @@ watch(
 }
 
 @media (hover: hover) {
-  .picker-items button:not([aria-current='true']):hover:not(:disabled) {
+  .question-title:not([aria-current='true'], [aria-pressed='true']):hover:not(:disabled) {
     background: var(--bg-hover);
     color: var(--accent-text);
   }
@@ -233,12 +300,12 @@ watch(
     color: var(--accent-text);
   }
 
-  .picker-items button[aria-current='true']:hover:not(:disabled) {
+  .question-title[aria-current='true']:hover:not(:disabled) {
     border-color: var(--accent);
   }
 }
 
-.picker-items button:focus-visible,
+.question-title:focus-visible,
 .picker-control:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;

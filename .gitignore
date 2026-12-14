@@ -36,7 +36,6 @@ coverage
 *.sw?
 
 *.tsbuildinfo
-AGENTS.md
 design-qa.md
 
 # 候选文件
