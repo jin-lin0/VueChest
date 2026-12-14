@@ -5,7 +5,7 @@ import { APP_MODULES } from '@/config'
 import RouteLoadingBar from '@/components/common/RouteLoadingBar.vue'
 import Toast from '@/components/common/Toast.vue'
 import CommandPalette from '@/components/business/CommandPalette.vue'
-import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import { useConfirmController } from '@/composables/useConfirm'
 import { registerToastHost } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { useCloudSyncStore } from '@/stores/cloudSync'
@@ -13,6 +13,8 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { recordGameLaunchFromRoute } from '@/apps/game-center/profile'
 
 const router = useRouter()
+const { state: confirmState } = useConfirmController()
+const ConfirmDialog = defineAsyncComponent(() => import('@/components/common/ConfirmDialog.vue'))
 const MusicPlayer = defineAsyncComponent(() => import('@/components/business/MusicPlayer.vue'))
 /**
  * 安装 / 更新权限确认弹窗。权限闸门在 market store 里，这里只是它的渲染出口，
@@ -129,7 +131,7 @@ router.afterEach((to) => {
     </main>
     <MusicPlayer />
     <CommandPalette />
-    <ConfirmDialog />
+    <ConfirmDialog v-if="confirmState.visible" />
     <MarketPermissionDialog />
   </div>
 </template>

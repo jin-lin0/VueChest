@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
+  useId,
   nextTick,
   onActivated,
   onDeactivated,
@@ -54,6 +56,13 @@ interface WorkspaceContextMenuState {
   workspaceId: string
 }
 
+const WorkspaceSettings = defineAsyncComponent(
+  () => import('@/components/business/WorkspaceSettings.vue'),
+)
+const DataManagerDialog = defineAsyncComponent(
+  () => import('@/components/business/DataManagerDialog.vue'),
+)
+const workspaceFormId = useId()
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
@@ -63,19 +72,8 @@ const workspaceStore = useWorkspaceStore()
 const { isDark, toggleTheme } = useTheme()
 const { confirm } = useConfirm()
 
-// 数据管理的导出/导入/重置逻辑与状态都在 useDataManager 里（可直接单测那三条整表覆盖路径）
-const {
-  showDataManager,
-  importText,
-  importStatus,
-  importOk,
-  busy: dataBusy,
-  openDataManager,
-  handleExport,
-  handleImport,
-  handleFileImport,
-  handleReset,
-} = useDataManager({ confirm })
+const dataManager = useDataManager({ confirm })
+const { showDataManager, openDataManager } = dataManager
 
 workspaceStore.init()
 
@@ -283,10 +281,6 @@ const openSyncSettings = () => {
   }
 }
 
-const selectWorkspaceFromSettings = (event: Event) => {
-  workspaceStore.setActiveWorkspace((event.target as HTMLSelectElement).value)
-}
-
 const openRequestedPanel = (panel: unknown) => {
   let handled = true
   if (panel === 'settings') showGlobalSettings.value = true
@@ -333,6 +327,10 @@ onActivated(() => {
 })
 
 onDeactivated(() => {
+  showGlobalSettings.value = false
+  showAppManager.value = false
+  showWorkspaceEditor.value = false
+  showDataManager.value = false
   closeContextMenu()
   detachDocumentClickListener()
 })
@@ -380,6 +378,7 @@ onUnmounted(detachDocumentClickListener)
           class="icon-action"
           title="全局设置"
           aria-label="全局设置"
+          aria-haspopup="dialog"
           @click="showGlobalSettings = true"
         >
           <Settings :size="18" aria-hidden="true" />
@@ -564,109 +563,15 @@ onUnmounted(detachDocumentClickListener)
       </button>
     </div>
 
-    <Modal v-model:open="showGlobalSettings" title="全局设置" width="min(480px, 94vw)">
-      <div class="global-settings">
-        <div class="setting-row">
-          <div class="setting-copy">
-            <strong>显示工作区栏</strong>
-            <small>关闭后首页直接显示当前工作区的应用。</small>
-          </div>
-          <button
-            class="setting-switch"
-            :class="{ active: workspaceStore.config.preferences.showWorkspaceBar }"
-            type="button"
-            role="switch"
-            :aria-checked="workspaceStore.config.preferences.showWorkspaceBar"
-            @click="
-              workspaceStore.updatePreferences({
-                showWorkspaceBar: !workspaceStore.config.preferences.showWorkspaceBar,
-              })
-            "
-          >
-            <span></span>
-          </button>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-copy">
-            <strong>显示应用描述</strong>
-            <small>关闭后卡片只保留图标和应用名称。</small>
-          </div>
-          <button
-            class="setting-switch"
-            :class="{ active: workspaceStore.config.preferences.showAppDescriptions }"
-            type="button"
-            role="switch"
-            :aria-checked="workspaceStore.config.preferences.showAppDescriptions"
-            @click="
-              workspaceStore.updatePreferences({
-                showAppDescriptions: !workspaceStore.config.preferences.showAppDescriptions,
-              })
-            "
-          >
-            <span></span>
-          </button>
-        </div>
-
-        <div class="setting-row">
-          <div class="setting-copy">
-            <strong>卡片密度</strong>
-            <small>紧凑模式可以在首屏显示更多应用。</small>
-          </div>
-          <div class="density-options" role="group" aria-label="卡片密度">
-            <button
-              type="button"
-              :class="{ active: workspaceStore.config.preferences.cardDensity === 'standard' }"
-              @click="workspaceStore.updatePreferences({ cardDensity: 'standard' })"
-            >
-              标准
-            </button>
-            <button
-              type="button"
-              :class="{ active: workspaceStore.config.preferences.cardDensity === 'compact' }"
-              @click="workspaceStore.updatePreferences({ cardDensity: 'compact' })"
-            >
-              紧凑
-            </button>
-          </div>
-        </div>
-
-        <label v-if="workspaceStore.config.workspaces.length > 1" class="setting-row">
-          <span class="setting-copy">
-            <strong>当前工作区</strong>
-            <small>隐藏工作区栏后仍可在这里切换。</small>
-          </span>
-          <select
-            :value="workspaceStore.config.activeWorkspaceId"
-            @change="selectWorkspaceFromSettings"
-          >
-            <option
-              v-for="space in workspaceStore.config.workspaces"
-              :key="space.id"
-              :value="space.id"
-              :label="space.name"
-            >
-              {{ space.name }}
-            </option>
-          </select>
-        </label>
-
-        <div class="settings-links">
-          <button @click="openSettingsPage('/workspace/templates')">工作区模板</button>
-          <button @click="openSettingsPage('/market/installed')">已安装应用</button>
-          <button v-if="authStore.isAuthenticated" @click="openSettingsPage('/settings/account')">
-            设备与云端
-          </button>
-        </div>
-      </div>
-    </Modal>
+    <WorkspaceSettings
+      v-if="showGlobalSettings"
+      v-model:open="showGlobalSettings"
+      @navigate="openSettingsPage"
+    />
 
     <Modal v-model:open="showAppManager" title="整理当前工作区" width="min(720px, 94vw)">
       <div class="manager-toolbar">
-        <div>
-          <strong>{{ workspaceStore.activeWorkspace?.name }}</strong>
-          <small>选择要显示在这个工作区的应用</small>
-        </div>
+        <strong>{{ workspaceStore.activeWorkspace?.name }}</strong>
         <input v-model="appManagerQuery" type="search" placeholder="搜索已安装应用" />
       </div>
       <div class="manager-list">
@@ -675,6 +580,7 @@ onUnmounted(detachDocumentClickListener)
           :key="app.appKey"
           class="manager-item"
           :class="{ selected: workspaceStore.hasApp(app.appKey) }"
+          :aria-pressed="workspaceStore.hasApp(app.appKey)"
           @click="workspaceStore.toggleApp(app.appKey)"
         >
           <span class="manager-icon">{{ app.icon }}</span>
@@ -695,10 +601,11 @@ onUnmounted(detachDocumentClickListener)
 
     <Modal
       v-model:open="showWorkspaceEditor"
+      :icon="workspaceEditorMode === 'create' ? Plus : Settings"
       :title="workspaceEditorMode === 'create' ? '新建工作区' : '工作区设置'"
       width="min(460px, 94vw)"
     >
-      <form class="workspace-form" @submit.prevent="saveWorkspace">
+      <form :id="workspaceFormId" class="workspace-form" @submit.prevent="saveWorkspace">
         <label class="name-field">
           <span>名称</span>
           <input
@@ -709,89 +616,31 @@ onUnmounted(detachDocumentClickListener)
             autofocus
           />
         </label>
-        <div class="workspace-form-actions">
-          <button
-            v-if="workspaceEditorMode === 'edit' && workspaceStore.config.workspaces.length > 1"
-            class="modal-delete-button"
-            type="button"
-            @click="deleteCurrentWorkspace"
-          >
-            删除工作区
-          </button>
-          <button class="modal-cancel-button" type="button" @click="showWorkspaceEditor = false">
-            取消
-          </button>
-          <button class="modal-confirm-button" type="submit" :disabled="!workspaceName.trim()">
-            {{ workspaceEditorMode === 'create' ? '确认创建' : '保存修改' }}
-          </button>
-        </div>
       </form>
-    </Modal>
-
-    <Modal
-      v-model:open="showDataManager"
-      title="数据管理"
-      :width="520"
-      :style="{
-        '--vc-modal-z': '2000',
-        '--vc-modal-overlay': 'rgba(0, 0, 0, 0.5)',
-        '--vc-modal-overlay-blur': 'none',
-        '--vc-modal-radius': '16px',
-        '--vc-modal-shadow': '0 20px 60px rgba(0, 0, 0, 0.3)',
-        '--vc-modal-max-h': '80vh',
-        '--vc-modal-body-pad': '1.5rem',
-        '--vc-modal-header-pad': '1.2rem 1.5rem',
-        '--vc-modal-title-size': '1.15rem',
-      }"
-    >
-      <div class="backdoor-section">
-        <h4>导出数据</h4>
-        <p class="backdoor-desc">将所有应用数据导出为 JSON 文件</p>
-        <button class="backdoor-btn export-btn" @click="handleExport">导出全部数据</button>
-      </div>
-
-      <div class="backdoor-divider"></div>
-
-      <div class="backdoor-section">
-        <h4>导入数据</h4>
-        <p class="backdoor-desc">从 JSON 文件或粘贴 JSON 文本导入数据</p>
-        <div class="backdoor-import-actions">
-          <label class="backdoor-btn import-file-btn">
-            选择文件导入
-            <input type="file" accept=".json" hidden @change="handleFileImport" />
-          </label>
-        </div>
-        <textarea
-          v-model="importText"
-          class="backdoor-textarea"
-          placeholder="或粘贴 JSON 数据到这里..."
-          rows="6"
-        ></textarea>
+      <template #footer>
         <button
-          class="backdoor-btn import-btn"
-          :disabled="dataBusy || !importText.trim()"
-          @click="handleImport"
+          v-if="workspaceEditorMode === 'edit' && workspaceStore.config.workspaces.length > 1"
+          class="vc-modal-action danger modal-delete-button"
+          type="button"
+          @click="deleteCurrentWorkspace"
         >
-          导入数据
+          删除工作区
         </button>
-      </div>
-
-      <div class="backdoor-divider"></div>
-
-      <div class="backdoor-section">
-        <h4>重置应用</h4>
-        <p class="backdoor-desc">清空所有本地数据（应用配置、缓存等），此操作不可恢复</p>
-        <button class="backdoor-btn reset-btn" :disabled="dataBusy" @click="handleReset">
-          重置应用
+        <button class="vc-modal-action" type="button" @click="showWorkspaceEditor = false">
+          取消
         </button>
-      </div>
-
-      <!-- 导入与重置共用一条状态行：原先它挂在「导入数据」区块里，重置失败的信息
-           会显示在导入标题下面，读起来以为是在说导入。 -->
-      <p v-if="importStatus" class="backdoor-status" :class="{ success: importOk }" role="status">
-        {{ importStatus }}
-      </p>
+        <button
+          class="vc-modal-action primary"
+          type="submit"
+          :form="workspaceFormId"
+          :disabled="!workspaceName.trim()"
+        >
+          {{ workspaceEditorMode === 'create' ? '确认创建' : '保存修改' }}
+        </button>
+      </template>
     </Modal>
+
+    <DataManagerDialog v-if="showDataManager" :manager="dataManager" />
   </div>
 </template>
 
@@ -1487,129 +1336,6 @@ kbd {
   color: #d84a4a;
 }
 
-.global-settings {
-  display: grid;
-  gap: 0;
-}
-
-.setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1.25rem;
-  padding: 1rem 0;
-  border-bottom: 1px solid var(--border-light);
-}
-
-.setting-row:last-child {
-  border-bottom: 0;
-}
-
-.setting-copy {
-  min-width: 0;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-
-.setting-copy strong {
-  color: var(--text-primary);
-  font-size: var(--font-size-body-lg);
-}
-
-.setting-copy small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.setting-switch {
-  position: relative;
-  width: 42px;
-  height: 24px;
-  flex: 0 0 42px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: #d8dce8;
-  cursor: pointer;
-  transition: background 0.2s ease;
-}
-
-.setting-switch span {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: white;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
-  transition: transform 0.2s ease;
-}
-
-.setting-switch.active {
-  background: #667eea;
-}
-
-.setting-switch.active span {
-  transform: translateX(18px);
-}
-
-.setting-row select {
-  max-width: 180px;
-  padding: 0.48rem 0.7rem;
-  border: 1px solid var(--border-light);
-  border-radius: 9px;
-  outline: none;
-  background: var(--bg-page);
-  color: var(--text-primary);
-}
-
-.density-options {
-  display: flex;
-  flex: 0 0 auto;
-  padding: 3px;
-  border: 1px solid var(--border-light);
-  border-radius: 9px;
-  background: var(--bg-page);
-}
-
-.density-options button {
-  padding: 0.34rem 0.65rem;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-small);
-  font-weight: 600;
-}
-
-.density-options button.active {
-  /* 选中态使用强调背景与主题文字色，避免白字压在过亮背景上。 */
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  box-shadow: inset 0 0 0 1px var(--accent-light);
-}
-
-.settings-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding-top: 1rem;
-}
-
-.settings-links button {
-  padding: 0.45rem 0.7rem;
-  border: 1px solid rgba(102, 126, 234, 0.24);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--accent-text);
-  cursor: pointer;
-  font-weight: 600;
-}
-
 .manager-toolbar {
   display: flex;
   align-items: center;
@@ -1618,19 +1344,10 @@ kbd {
   margin-bottom: 18px;
 }
 
-.manager-toolbar > div {
-  display: flex;
-  flex-direction: column;
-}
-
 .manager-toolbar strong {
   color: var(--text-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.manager-toolbar small {
-  color: var(--text-secondary);
 }
 
 .manager-toolbar input {
@@ -1664,8 +1381,8 @@ kbd {
 }
 
 .manager-item.selected {
-  border-color: color-mix(in srgb, var(--desk-primary) 50%, var(--border-light));
-  background: color-mix(in srgb, var(--desk-primary) 6%, var(--bg-page));
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--border-light));
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-page));
 }
 
 .manager-icon {
@@ -1703,8 +1420,8 @@ kbd {
 }
 
 .manager-item.selected .checkmark {
-  background: var(--desk-primary);
-  color: white;
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .workspace-form {
@@ -1734,208 +1451,16 @@ kbd {
 }
 
 .workspace-form input:focus {
-  border-color: var(--desk-primary);
+  border-color: var(--accent);
 }
 
 .name-field {
+  min-width: 0;
   flex: 1;
-}
-
-.workspace-form-actions {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 9px;
-  margin-top: 14px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-light);
-}
-
-.modal-confirm-button,
-.modal-cancel-button,
-.modal-delete-button,
-.data-manager button,
-.file-button {
-  padding: 9px 14px;
-  border: 0;
-  border-radius: 9px;
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.modal-confirm-button,
-.data-manager button,
-.file-button {
-  background: linear-gradient(135deg, var(--desk-primary, #667eea), var(--desk-secondary, #764ba2));
-  color: white;
-}
-
-.modal-confirm-button:disabled {
-  background: #eef0f8;
-  color: #9aa1b4;
-  opacity: 1;
-  cursor: not-allowed;
-}
-
-.modal-cancel-button {
-  border: 1px solid var(--border-light);
-  background: var(--bg-page);
-  color: var(--text-secondary);
 }
 
 .modal-delete-button {
   margin-right: auto;
-  background: color-mix(in srgb, #d84a4a 11%, var(--bg-page));
-  color: #d84a4a;
-}
-
-.data-manager {
-  display: grid;
-  gap: 22px;
-}
-
-.data-manager section {
-  display: grid;
-  gap: 8px;
-}
-
-.data-manager h3 {
-  color: var(--text-primary);
-  font-size: var(--font-size-body-lg);
-}
-
-.data-manager p,
-.data-manager small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.data-manager button,
-.file-button {
-  width: fit-content;
-}
-
-.data-manager textarea {
-  width: 100%;
-  resize: vertical;
-  padding: 10px;
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  background: var(--bg-page);
-  color: var(--text-primary);
-}
-
-.file-button {
-  display: inline-flex;
-}
-
-.import-status {
-  color: var(--desk-primary) !important;
-}
-
-.backdoor-section h4 {
-  margin: 0 0 0.4rem;
-  color: var(--text-primary);
-  font-size: var(--font-size-title);
-}
-
-.backdoor-desc {
-  margin: 0 0 1rem;
-  color: var(--text-secondary);
-  font-size: var(--font-size-body);
-}
-
-.backdoor-divider {
-  height: 1px;
-  margin: 1.5rem 0;
-  background: var(--border-light, #eee);
-}
-
-.backdoor-import-actions {
-  margin-bottom: 1rem;
-}
-
-.backdoor-btn {
-  padding: 0.6rem 1.2rem;
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  transition: all 0.2s ease;
-}
-
-.export-btn {
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  color: white;
-}
-
-.export-btn:hover,
-.reset-btn:hover {
-  opacity: 0.9;
-  transform: translateY(-1px);
-}
-
-.import-file-btn {
-  display: inline-block;
-  border: 1px solid rgba(102, 126, 234, 0.3);
-  background: var(--bg-page);
-  color: var(--accent-text);
-}
-
-.import-file-btn:hover {
-  background: rgba(102, 126, 234, 0.08);
-}
-
-.import-btn {
-  width: 100%;
-  background: #43e97b;
-  color: white;
-}
-
-.import-btn:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.import-btn:disabled {
-  background: #ccc;
-  cursor: not-allowed;
-}
-
-.reset-btn {
-  width: 100%;
-  background: linear-gradient(135deg, #e74c3c, #c0392b);
-  color: white;
-}
-
-.backdoor-textarea {
-  width: 100%;
-  margin-bottom: 1rem;
-  padding: 0.8rem;
-  resize: vertical;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  outline: none;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-family: Monaco, Menlo, monospace;
-  font-size: var(--font-size-body);
-  transition: border-color 0.2s ease;
-}
-
-.backdoor-textarea:focus {
-  border-color: #667eea;
-}
-
-.backdoor-status {
-  margin: 0.8rem 0 0;
-  color: #e74c3c;
-  font-size: var(--font-size-body);
-}
-
-.backdoor-status.success {
-  color: #27ae60;
 }
 
 @keyframes card-in {

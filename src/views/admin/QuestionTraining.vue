@@ -124,26 +124,21 @@ defineExpose({ isOpen: computed(() => !!editing.value) })
 
   <Modal
     class="training-modal"
+    :icon="picking ? MessagesSquare : CodeXml"
     :open="!!editing"
     :title="picking ? '面试追问' : '手写练习'"
     :width="picking ? 1120 : 1200"
     :close-on-overlay="false"
     @close="editing = null"
   >
-    <template #header>
-      <div class="modal-heading">
-        <MessagesSquare v-if="picking" :size="20" />
-        <CodeXml v-else :size="20" />
-        <h2>{{ picking ? '面试追问' : '手写练习' }}</h2>
-        <CustomSelect
-          v-if="!picking"
-          v-model="draft.mode"
-          :options="modes"
-          size="sm"
-          width="120px"
-          aria-label="练习模式"
-        />
-      </div>
+    <template v-if="!picking" #header-actions>
+      <CustomSelect
+        v-model="draft.mode"
+        :options="modes"
+        size="sm"
+        width="min(120px, 34vw)"
+        aria-label="练习模式"
+      />
     </template>
     <div
       v-if="picking"
@@ -287,33 +282,15 @@ defineExpose({ isOpen: computed(() => !!editing.value) })
 }
 
 :global(.training-modal) {
-  --vc-modal-header-pad: 14px 20px 14px 24px;
   --vc-modal-body-pad: 0;
-  --vc-modal-footer-pad: 14px 24px;
-  --vc-modal-max-h: 92dvh;
-  --vc-modal-overlay-pad: clamp(10px, 3vw, 24px);
-  --vc-modal-radius: 14px;
 }
 :global(.training-modal .vc-modal__body) {
   height: min(70dvh, 760px);
 }
-.modal-heading,
 .selection h3,
 .link-actions {
   display: flex;
   align-items: center;
-}
-.modal-heading {
-  flex: 1;
-  min-width: 0;
-  gap: 10px;
-  color: var(--accent-text);
-}
-.modal-heading h2 {
-  color: var(--text-primary);
-  font-size: var(--font-size-title);
-  font-weight: 650;
-  margin: 0 auto 0 0;
 }
 .link-layout {
   display: grid;
@@ -419,17 +396,12 @@ defineExpose({ isOpen: computed(() => !!editing.value) })
 @media (max-width: 700px) {
   :global(.training-modal) {
     --vc-modal-header-pad: 10px 12px;
+    --vc-modal-title-size: var(--font-size-body-lg);
     --vc-modal-footer-pad: 12px;
     --vc-modal-footer-gap: 8px;
   }
   :global(.training-modal .vc-modal__body) {
     height: 78dvh;
-  }
-  .modal-heading {
-    gap: 6px;
-  }
-  .modal-heading h2 {
-    font-size: var(--font-size-body-lg);
   }
   .link-layout {
     grid-template-columns: minmax(0, 1fr);

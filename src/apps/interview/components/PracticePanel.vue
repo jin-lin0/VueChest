@@ -247,7 +247,7 @@ button:focus-visible {
 .workspace :deep(.cm-scroller) {
   min-height: clamp(184px, 26vh, 300px);
   max-height: 52vh;
-  font-size: var(--font-size-control);
+  font-size: calc(var(--font-size-control) * var(--quiz-scale, 1));
 }
 .output b {
   display: flex;
@@ -260,7 +260,7 @@ button:focus-visible {
   padding: 12px 16px;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
-  font: var(--font-size-control) / 1.6 var(--font-mono, monospace);
+  font: calc(var(--font-size-control) * var(--quiz-scale, 1)) / 1.6 var(--font-mono, monospace);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 260px;

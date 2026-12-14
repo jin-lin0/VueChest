@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, toRefs, watch } from 'vue'
 import { ArrowDown, ArrowUp, ExternalLink, PencilLine, Play, Search } from '@lucide/vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import CustomPagination from '@/components/common/CustomPagination.vue'
@@ -9,24 +9,21 @@ import { useAuthStore } from '@/stores/auth'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/lib/request'
 import type { InterviewSource } from '@/types/interview'
+import type { BoardFilters } from '../settings'
 import { rankQuestions, withinDays } from '../interviews'
 import { parseQuestionSourceUrl } from '../question-metadata'
 
-defineProps<{ busy: boolean }>()
+defineProps<{ busy: boolean; readOnly: boolean; showSources: boolean }>()
+const filters = defineModel<BoardFilters>('filters', { required: true })
+const { keyword, company, position, round, days, ranked } = toRefs(filters.value)
 const emit = defineEmits<{ practice: [ids: number[], index: number, label: string] }>()
 const auth = useAuthStore()
 const { addToast } = useToast()
 const sources = ref<InterviewSource[]>([])
 const loading = ref(false)
 const loadError = ref('')
-const ranked = ref(false)
 const page = ref(1)
 const size = 10
-const keyword = ref('')
-const company = ref('')
-const position = ref('')
-const round = ref('')
-const days = ref(0)
 const timeOptions = [
   { value: 0, label: '全部时间' },
   { value: 30, label: '近 30 天' },
@@ -82,6 +79,9 @@ async function load() {
   try {
     const rows = await api.get<InterviewSource[]>('/api/questions/interviews', { auth: false })
     sources.value = rows.filter((s) => parseQuestionSourceUrl(s.url) && s.questions.length)
+    for (const key of ['company', 'position', 'round'] as const) {
+      if (!sources.value.some((s) => s[key] === filters.value[key])) filters.value[key] = ''
+    }
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : '面经加载失败'
   } finally {
@@ -211,12 +211,17 @@ async function save() {
               <div class="meta">
                 <span>{{ s.questions.length }} 道题</span>
                 <span>{{ s.date || '日期待补充' }}</span>
-                <a :href="s.url" target="_blank" rel="noopener noreferrer" :title="s.url"
+                <a
+                  v-if="!readOnly && showSources"
+                  :href="s.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="s.url"
                   >原帖 <ExternalLink :size="13"
                 /></a>
               </div>
             </div>
-            <button v-if="auth.isAdmin" type="button" class="edit" @click="edit(s)">
+            <button v-if="!readOnly && auth.isAdmin" type="button" class="edit" @click="edit(s)">
               <PencilLine :size="14" />编辑面经
             </button>
             <button type="button" class="start" @click="start(s)">
@@ -426,6 +431,10 @@ summary {
   display: list-item;
   width: fit-content;
   padding: 5px 0;
+}
+.entry,
+.rank strong {
+  font-size: calc(var(--font-size-body) * var(--quiz-scale, 1));
 }
 .entry,
 .rank {

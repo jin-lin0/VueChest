@@ -57,17 +57,10 @@ function handleBack() {
   <Modal
     :open="visible"
     :width="360"
-    :style="{
-      '--vc-modal-overlay': 'rgba(0, 0, 0, 0.6)',
-      '--vc-modal-bg': 'var(--bg-elevated)',
-      '--vc-modal-radius': '16px',
-      '--vc-modal-shadow': 'var(--shadow-xl)',
-      '--vc-modal-body-pad': '24px',
-    }"
+    title="游戏结束"
+    :show-close="backCooldown === 0"
     @close="handleBack"
   >
-    <div class="modal-title">游戏结束</div>
-
     <div v-if="winnerName" class="winner">
       <div class="trophy">🏆</div>
       <div class="winner-name">{{ winnerName }}</div>
@@ -96,10 +89,7 @@ function handleBack() {
 
     <div class="stats-list">
       <div v-for="s in stats" :key="s.playerId" class="stat-row" :class="{ winner: s.alive }">
-        <span
-          class="stat-dot"
-          :style="{ background: PLAYER_COLORS[s.playerId]?.head ?? '#888' }"
-        />
+        <span class="stat-dot" :style="{ background: PLAYER_COLORS[s.playerId]?.head ?? '#888' }" />
         <span class="stat-name">{{ s.name }}</span>
         <span class="stat-health">❤️{{ Math.max(0, s.health) }}</span>
         <span class="stat-length">📏{{ s.length }}</span>
@@ -122,13 +112,6 @@ function handleBack() {
 </template>
 
 <style scoped>
-.modal-title {
-  text-align: center;
-  font-size: var(--font-size-heading);
-  font-weight: 700;
-  margin-bottom: 16px;
-}
-
 .winner {
   text-align: center;
   margin-bottom: 20px;

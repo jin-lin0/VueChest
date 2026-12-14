@@ -45,3 +45,57 @@
   height: 14px;
   border-width: 2px;
 }
+
+/* 标准弹窗和命令面板共用遮罩及面板外观。 */
+.vc-dialog-backdrop {
+  background: var(--vc-modal-overlay, rgba(0, 0, 0, 0.5));
+  backdrop-filter: var(--vc-modal-overlay-blur, blur(4px));
+  -webkit-backdrop-filter: var(--vc-modal-overlay-blur, blur(4px));
+}
+.vc-dialog-surface {
+  background: var(--vc-modal-bg, var(--bg-card));
+  border: var(--vc-modal-border, none);
+  border-radius: var(--vc-modal-radius, 18px);
+  box-shadow: var(--vc-modal-shadow, 0 20px 60px rgba(0, 0, 0, 0.2));
+  overflow: hidden;
+}
+
+/* 弹窗与抽屉的标准操作按钮。 */
+.vc-modal-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-control);
+  font-weight: 600;
+  cursor: pointer;
+}
+.vc-modal-action.primary {
+  color: var(--accent-text);
+  border-color: var(--accent-light);
+  background: var(--accent-bg);
+}
+.vc-modal-action.danger {
+  color: var(--danger-text);
+  border-color: transparent;
+  background: var(--danger-bg);
+}
+.vc-modal-action:hover:not(:disabled) {
+  border-color: currentColor;
+}
+.vc-modal-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (max-width: 360px) {
+  .vc-modal-action {
+    padding-inline: 9px;
+  }
+}

@@ -452,8 +452,13 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <Transition name="palette">
-      <div v-if="isOpen" class="palette-backdrop" @mousedown.self="close">
-        <section class="palette-panel" role="dialog" aria-modal="true" aria-label="全局命令面板">
+      <div v-if="isOpen" class="palette-backdrop vc-dialog-backdrop" @mousedown.self="close">
+        <section
+          class="palette-panel vc-dialog-surface"
+          role="dialog"
+          aria-modal="true"
+          aria-label="全局命令面板"
+        >
           <div class="palette-search">
             <span class="palette-mark"><Search :size="19" aria-hidden="true" /></span>
             <input
@@ -520,17 +525,10 @@ onUnmounted(() => {
   justify-content: center;
   align-items: flex-start;
   padding: min(15vh, 140px) 20px 20px;
-  background: rgba(18, 22, 31, 0.45);
-  backdrop-filter: blur(10px);
 }
 
 .palette-panel {
   width: min(680px, 100%);
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border-light) 70%, transparent);
-  border-radius: 22px;
-  background: color-mix(in srgb, var(--bg-card) 94%, transparent);
-  box-shadow: 0 30px 90px rgba(11, 18, 32, 0.3);
 }
 
 .palette-search {
@@ -713,10 +711,6 @@ kbd {
 @media (max-width: 640px) {
   .palette-backdrop {
     padding: 10px;
-  }
-
-  .palette-panel {
-    border-radius: 18px;
   }
 
   .palette-results {

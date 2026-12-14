@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { createApp, nextTick } from 'vue'
+import DataManagerDialog from '@/components/business/DataManagerDialog.vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useDataManager } from '../useDataManager'
-
 
 const mocks = vi.hoisted(() => ({
   exportAllData: vi.fn(),
@@ -198,12 +197,22 @@ describe('导出', () => {
   })
 })
 
-describe('状态样式不得靠子串猜', () => {
-  it('WorkspaceHome 的成功样式由 importOk 决定', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/views/WorkspaceHome.vue'), 'utf8')
-
-    expect(source).toContain(':class="{ success: importOk }"')
-    // `importStatus.includes('重置')` 会把「重置失败」判成成功（绿字）
-    expect(source).not.toMatch(/importStatus\.includes\(/)
-  })
+it('数据管理弹窗按 importOk 显示成功样式，重置失败时显示错误', async () => {
+  const manager = createManager()
+  manager.openDataManager()
+  const app = createApp(DataManagerDialog, { manager })
+  app.mount(document.createElement('div'))
+  try {
+    manager.importStatus.value = '重置失败'
+    await nextTick()
+    const status = document.querySelector('[role="dialog"] [role="status"]')!
+    expect(status.textContent?.trim()).toBe('重置失败')
+    expect(status.classList.contains('success')).toBe(false)
+    manager.importStatus.value = '导入完成'
+    manager.importOk.value = true
+    await nextTick()
+    expect(status.classList.contains('success')).toBe(true)
+  } finally {
+    app.unmount()
+  }
 })

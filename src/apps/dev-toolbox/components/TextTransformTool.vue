@@ -522,23 +522,7 @@ function downloadOutput() {
     </div>
 
     <!-- 新增规则弹窗 -->
-    <Modal
-      :open="showNewRuleModal"
-      :width="920"
-      title="新增规则"
-      :style="{
-        '--vc-modal-overlay': 'rgba(15, 23, 42, 0.5)',
-        '--vc-modal-overlay-blur': 'none',
-        '--vc-modal-radius': 'var(--radius-lg)',
-        '--vc-modal-border': '1px solid var(--border-light)',
-        '--vc-modal-shadow': 'var(--shadow-lg)',
-        '--vc-modal-max-h': '88vh',
-        '--vc-modal-body-pad': '1.25rem 1.4rem 1.5rem',
-        '--vc-modal-header-pad': '1rem 1.4rem',
-        '--vc-modal-title-size': '1.15rem',
-      }"
-      @close="closeNewRuleModal"
-    >
+    <Modal :open="showNewRuleModal" :width="920" title="新增规则" @close="closeNewRuleModal">
       <div
         class="tt-rule-wrap"
         @keydown.ctrl.s.prevent="formatNewRule"
@@ -560,8 +544,8 @@ function downloadOutput() {
         </div>
       </div>
       <template #footer>
-        <button class="btn" @click="closeNewRuleModal">取消</button>
-        <button class="btn primary" :disabled="!newRuleName.trim()" @click="createRule">
+        <button class="vc-modal-action" @click="closeNewRuleModal">取消</button>
+        <button class="vc-modal-action primary" :disabled="!newRuleName.trim()" @click="createRule">
           保存规则
         </button>
       </template>
@@ -571,17 +555,6 @@ function downloadOutput() {
       :open="showEditModal"
       :width="920"
       :title="'修改规则 · ' + currentRule"
-      :style="{
-        '--vc-modal-overlay': 'rgba(15, 23, 42, 0.5)',
-        '--vc-modal-overlay-blur': 'none',
-        '--vc-modal-radius': 'var(--radius-lg)',
-        '--vc-modal-border': '1px solid var(--border-light)',
-        '--vc-modal-shadow': 'var(--shadow-lg)',
-        '--vc-modal-max-h': '88vh',
-        '--vc-modal-body-pad': '1.25rem 1.4rem 1.5rem',
-        '--vc-modal-header-pad': '1rem 1.4rem',
-        '--vc-modal-title-size': '1.15rem',
-      }"
       @close="closeEditModal"
     >
       <div
@@ -608,8 +581,12 @@ function downloadOutput() {
           success-text="已复制函数代码"
           :toast="addToast"
         />
-        <button class="btn" @click="closeEditModal">取消</button>
-        <button class="btn primary" :disabled="!editRuleName.trim()" @click="saveEditRule">
+        <button class="vc-modal-action" @click="closeEditModal">取消</button>
+        <button
+          class="vc-modal-action primary"
+          :disabled="!editRuleName.trim()"
+          @click="saveEditRule"
+        >
           保存修改
         </button>
       </template>

@@ -14,6 +14,7 @@ import { isNavigationFailure, useRoute, useRouter } from 'vue-router'
 import { BookOpenText, PanelLeftOpen, Plus, Search, Settings } from '@lucide/vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import Drawer from '@/components/common/Drawer.vue'
+import SettingRow from '@/components/common/SettingRow.vue'
 import MarkdownEditorSettings from '@/components/common/MarkdownEditorSettings.vue'
 import SidebarEdgeToggle from '@/components/common/SidebarEdgeToggle.vue'
 import { useConfirm } from '@/composables/useConfirm'
@@ -232,8 +233,7 @@ async function removeDocument(doc: DocSummary) {
       :return-focus="settingsTrigger"
     >
       <template #before="{ draft }">
-        <div class="editor-setting">
-          <strong>默认展开层级</strong>
+        <SettingRow label="默认展开层级">
           <CustomSelect
             :model-value="draft.folderDepth"
             :options="folderDepthOptions"
@@ -242,23 +242,8 @@ async function removeDocument(doc: DocSummary) {
             size="sm"
             @change="draft.folderDepth = $event === 'active' || $event === '2' ? $event : '1'"
           />
-        </div>
-        <div class="editor-setting">
-          <div>
-            <strong>隐藏文档标题栏</strong>
-            <small>新建文档时仍会显示标题输入框。</small>
-          </div>
-          <button
-            class="setting-switch"
-            type="button"
-            role="switch"
-            aria-label="隐藏文档标题栏"
-            :aria-checked="draft.hideTitle"
-            @click="draft.hideTitle = !draft.hideTitle"
-          >
-            <span aria-hidden="true"></span>
-          </button>
-        </div>
+        </SettingRow>
+        <SettingRow v-model="draft.hideTitle" label="隐藏文档标题栏" />
       </template>
     </MarkdownEditorSettings>
     <component

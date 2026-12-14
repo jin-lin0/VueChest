@@ -174,6 +174,7 @@ button:disabled {
   opacity: 0.55;
 }
 .entry {
+  font-size: calc(var(--font-size-body) * var(--quiz-scale, 1));
   width: 100%;
   background: none;
   text-align: left;

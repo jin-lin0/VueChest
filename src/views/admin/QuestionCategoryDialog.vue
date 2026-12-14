@@ -1,6 +1,6 @@
 <template>
   <Modal
-    class="question-category-dialog"
+    :icon="Folder"
     :open="open"
     :title="dialogTitle"
     :width="560"
@@ -8,19 +8,15 @@
     :show-close="!saving"
     @close="close"
   >
-    <template #header>
-      <div class="category-header">
-        <h2>{{ dialogTitle }}</h2>
-        <AdminIconButton
-          v-if="!showForm"
-          label="新建分类"
-          variant="primary"
-          :disabled="loading || loadFailed || saving"
-          @click="showEditor()"
-        >
-          <FolderPlus :size="19" aria-hidden="true" />
-        </AdminIconButton>
-      </div>
+    <template v-if="!showForm" #header-actions>
+      <AdminIconButton
+        label="新建分类"
+        variant="primary"
+        :disabled="loading || loadFailed || saving"
+        @click="showEditor()"
+      >
+        <FolderPlus :size="19" aria-hidden="true" />
+      </AdminIconButton>
     </template>
 
     <form v-if="showForm" :id="formId" class="category-form" novalidate @submit.prevent="save">
@@ -221,26 +217,6 @@ async function deleteCategory(category: Category) {
 </script>
 
 <style scoped>
-:global(.question-category-dialog) {
-  --vc-modal-header-pad: 15px 22px;
-  --vc-modal-body-pad: 12px 22px;
-  --vc-modal-footer-pad: 12px 22px;
-}
-
-.category-header {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.category-header h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-heading);
-}
-
 .category-list {
   margin: 0;
   padding: 0;
@@ -372,13 +348,6 @@ async function deleteCategory(category: Category) {
 }
 
 @media (max-width: 420px) {
-  :global(.question-category-dialog) {
-    --vc-modal-overlay-pad: 16px;
-    --vc-modal-header-pad: 12px 14px;
-    --vc-modal-body-pad: 12px 14px;
-    --vc-modal-footer-pad: 12px 14px;
-  }
-
   .category-link {
     gap: 6px;
     padding-inline: 4px;

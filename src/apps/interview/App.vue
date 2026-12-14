@@ -1,5 +1,5 @@
 <template>
-  <div class="interview-workbench">
+  <div class="interview-workbench" :style="{ '--quiz-scale': settings.fontSize / 16 }">
     <header class="workbench-bar" :class="{ 'catalog-bar': !showingQuestion }">
       <button
         class="icon-button"
@@ -47,22 +47,7 @@
       </div>
     </header>
 
-    <Modal v-model:open="settingsOpen" title="题库设置" :width="420">
-      <label class="settings-row answer-setting">
-        <strong>默认显示参考答案</strong>
-        <input v-model="showAnswerByDefault" type="checkbox" role="switch" />
-      </label>
-      <div class="settings-row">
-        <strong>展示内容宽度</strong>
-        <CustomSelect
-          :model-value="contentWidth"
-          :options="contentWidthOptions"
-          aria-label="展示内容宽度"
-          size="sm"
-          @change="updateContentWidth"
-        />
-      </div>
-    </Modal>
+    <InterviewSettings v-if="settingsOpen" v-model:open="settingsOpen" :preferences="preferences" />
 
     <main v-show="!showingQuestion" ref="catalogRef" class="catalog-shell">
       <div class="catalog-heading">
@@ -85,7 +70,22 @@
           >{{ loading ? '正在更新…' : filteredTotal + ' 道题' }}</span
         >
       </div>
+      <button
+        v-if="lastProgress"
+        type="button"
+        class="resume-question"
+        :disabled="openingQuestion"
+        @click="resumeQuestion"
+      >
+        <History :size="16" aria-hidden="true" />
+        继续上次
+        <span>{{ lastProgress.title }}</span>
+        <ChevronRight :size="16" aria-hidden="true" />
+      </button>
       <InterviewBoard
+        v-model:filters="boardFilters"
+        :read-only="readOnly"
+        :show-sources="settings.showSources"
         v-if="activeView === 'interviews'"
         :busy="openingQuestion"
         @practice="startInterview"
@@ -190,12 +190,12 @@
               >
                 <span class="question-main">
                   <strong class="question-title">{{ question.title }}</strong>
-                  <span class="question-meta">
+                  <span v-if="!readOnly && settings.showMeta" class="question-meta">
                     <span v-if="activeView === 'practice'" class="mode-tag">{{
                       modeNames[question.practice?.mode ?? 'implement']
                     }}</span>
                     <span>{{ getCategoryName(question.categoryId) }}</span>
-                    <span v-if="question.followUps?.length"
+                    <span v-if="settings.showFollowUps && question.followUps?.length"
                       >{{ question.followUps.length }} 道追问</span
                     >
                     <span class="difficulty-pill" :class="question.difficulty">{{
@@ -210,33 +210,35 @@
                   </span>
                 </span>
               </button>
-              <button
-                v-if="authStore.isAuthenticated"
-                class="question-heat heat-button"
-                type="button"
-                :aria-label="`加热度，当前热度 ${question.heat}`"
-                title="加热度 +1"
-                :disabled="heatingIds.has(question.id) || question.heat >= MAX_QUESTION_HEAT"
-                @click="addQuestionHeat(question)"
-              >
-                <Flame aria-hidden="true" />
-                {{ question.heat }}
-              </button>
-              <span v-else class="question-heat">
-                <Flame aria-hidden="true" />
-                热度 {{ question.heat }}
-              </span>
-              <button
-                class="favorite-button"
-                type="button"
-                :class="{ active: favoriteIds.has(question.id) }"
-                :aria-label="favoriteIds.has(question.id) ? '取消收藏' : '收藏题目'"
-                :title="favoriteIds.has(question.id) ? '取消收藏' : '收藏题目'"
-                :aria-pressed="favoriteIds.has(question.id)"
-                @click="toggleQuestionFavorite(question.id)"
-              >
-                <Star aria-hidden="true" />
-              </button>
+              <template v-if="!readOnly">
+                <button
+                  v-if="settings.showMeta && authStore.isAuthenticated"
+                  class="question-heat heat-button"
+                  type="button"
+                  :aria-label="`加热度，当前热度 ${question.heat}`"
+                  title="加热度 +1"
+                  :disabled="heatingIds.has(question.id) || question.heat >= MAX_QUESTION_HEAT"
+                  @click="addQuestionHeat(question)"
+                >
+                  <Flame aria-hidden="true" />
+                  {{ question.heat }}
+                </button>
+                <span v-else-if="settings.showMeta" class="question-heat">
+                  <Flame aria-hidden="true" />
+                  热度 {{ question.heat }}
+                </span>
+                <button
+                  class="favorite-button"
+                  type="button"
+                  :class="{ active: favoriteIds.has(question.id) }"
+                  :aria-label="favoriteIds.has(question.id) ? '取消收藏' : '收藏题目'"
+                  :title="favoriteIds.has(question.id) ? '取消收藏' : '收藏题目'"
+                  :aria-pressed="favoriteIds.has(question.id)"
+                  @click="toggleQuestionFavorite(question.id)"
+                >
+                  <Star aria-hidden="true" />
+                </button>
+              </template>
             </li>
           </ul>
         </section>
@@ -262,21 +264,23 @@
         class="detail-card"
         :style="{ '--quiz-content-width': `${contentWidth}px` }"
       >
-        <div v-if="trail.length" class="trail">
+        <div v-if="trail.length && !readOnly && settings.showFollowUps" class="trail">
           <button type="button" class="reset-button" @click="returnToParent">← 返回上一级</button>
           <span>第 {{ trail.length }} 层追问</span>
           <button v-if="trail.length > 1" type="button" class="reset-button" @click="returnToRoot">
             回到原题
           </button>
         </div>
-        <div class="detail-meta">
-          <span>{{ getCategoryName(currentVisit.question.categoryId) }}</span>
-          <span class="difficulty-pill" :class="currentVisit.question.difficulty">{{
-            getDifficultyLabel(currentVisit.question.difficulty)
-          }}</span>
+        <div v-if="!readOnly" class="detail-meta">
+          <template v-if="settings.showMeta">
+            <span>{{ getCategoryName(currentVisit.question.categoryId) }}</span>
+            <span class="difficulty-pill" :class="currentVisit.question.difficulty">{{
+              getDifficultyLabel(currentVisit.question.difficulty)
+            }}</span>
+          </template>
           <div class="detail-actions">
             <button
-              v-if="authStore.isAuthenticated"
+              v-if="settings.showMeta && authStore.isAuthenticated"
               class="question-heat heat-button"
               type="button"
               :aria-label="`加热度，当前热度 ${currentVisit.question.heat}`"
@@ -290,7 +294,7 @@
               <Flame aria-hidden="true" />
               加热度 {{ currentVisit.question.heat }}
             </button>
-            <span v-else class="question-heat">
+            <span v-else-if="settings.showMeta" class="question-heat">
               <Flame aria-hidden="true" />
               热度 {{ currentVisit.question.heat }}
             </span>
@@ -324,18 +328,19 @@
         />
 
         <div v-if="currentVisit.question.options?.length" class="options-section">
-          <button
+          <component
+            :is="readOnly ? 'div' : 'button'"
             v-for="(option, index) in currentVisit.question.options"
             :key="option"
             class="option-item"
-            :class="{ selected: currentVisit.selectedAnswer === option }"
-            :aria-pressed="currentVisit.selectedAnswer === option"
-            type="button"
-            @click="currentVisit.selectedAnswer = option"
+            :class="{ selected: !readOnly && currentVisit.selectedAnswer === option }"
+            :aria-pressed="readOnly ? undefined : currentVisit.selectedAnswer === option"
+            :type="readOnly ? undefined : 'button'"
+            @click="!readOnly && (currentVisit.selectedAnswer = option)"
           >
             <span>{{ String.fromCharCode(65 + index) }}</span>
             {{ option }}
-          </button>
+          </component>
         </div>
 
         <PracticePanel
@@ -344,8 +349,9 @@
           :practice="currentPractice"
         />
         <div class="answer-toolbar">
-          <h2 v-if="currentVisit.showAnswer" id="reference-answer-title">参考答案</h2>
+          <h2 v-if="answerVisible" id="reference-answer-title">参考答案</h2>
           <button
+            v-if="!readOnly"
             class="reveal-button"
             type="button"
             :aria-expanded="currentVisit.showAnswer"
@@ -357,25 +363,32 @@
         </div>
         <div id="reference-answer">
           <section
-            v-if="currentVisit.showAnswer"
+            v-if="answerVisible"
             class="answer-section"
             aria-labelledby="reference-answer-title"
           >
             <MarkdownView :content="currentVisit.question.answer" />
-            <div v-if="currentVisit.question.analysis" class="analysis-section">
+            <div
+              v-if="!readOnly && settings.showAnalysis && currentVisit.question.analysis"
+              class="analysis-section"
+            >
               <h3>答题解析</h3>
               <p>{{ currentVisit.question.analysis }}</p>
             </div>
           </section>
         </div>
         <FollowUp
+          v-if="!readOnly && settings.showFollowUps"
           v-model="currentVisit.chat"
           :question="currentVisit.question"
           :path="followPath"
           :busy="navigationLoading"
           @open="openFollowUp"
         />
-        <footer v-if="currentSources.length" class="question-sources">
+        <footer
+          v-if="!readOnly && settings.showSources && currentSources.length"
+          class="question-sources"
+        >
           <h2>原始面试链接</h2>
           <ul>
             <li v-for="source in currentSources" :key="source.href">
@@ -436,7 +449,17 @@
 </template>
 
 <script setup lang="ts">
-import { BookOpen, CodeXml, ExternalLink, Flame, Layers, Settings, Star } from '@lucide/vue'
+import {
+  BookOpen,
+  ChevronRight,
+  History,
+  CodeXml,
+  ExternalLink,
+  Flame,
+  Layers,
+  Settings,
+  Star,
+} from '@lucide/vue'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
@@ -444,20 +467,25 @@ import CustomPagination from '@/components/common/CustomPagination.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MarkdownView from '@/components/common/MarkdownViewLazy'
-import Modal from '@/components/common/Modal.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { useToast } from '@/composables/useToast'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { api } from '@/lib/request'
-import { getStorage, setStorage } from '@/lib/storage'
+import { getStorage, removeStorage, setStorage } from '@/lib/storage'
 import { useAuthStore } from '@/stores/auth'
 import type { Category, Question, QuestionWithNeighbors, FollowUpChat } from '@/types/interview'
 import { debounce } from '@/utils/common'
 import { modeNames, practiceFor } from './practice'
-import { QUESTION_PAGE_SIZE } from './config'
+import {
+  questionPageSizes,
+  useCatalogFilters,
+  useInterviewSettings,
+  type CatalogView,
+} from './settings'
 import { MAX_QUESTION_HEAT, parseQuestionSourceUrl } from './question-metadata'
 import { buildQuery, QUESTION_SEARCH_SCOPE_OPTIONS, readInterviewFavoriteIds } from './utils'
 
+const InterviewSettings = defineAsyncComponent(() => import('./components/InterviewSettings.vue'))
 const PracticePanel = defineAsyncComponent(() => import('./components/PracticePanel.vue'))
 const FollowUp = defineAsyncComponent(() => import('./components/FollowUp.vue'))
 const InterviewBoard = defineAsyncComponent(() => import('./components/InterviewBoard.vue'))
@@ -490,7 +518,16 @@ type QuestionVisit = {
   chat: FollowUpChat
 }
 
+type QuestionProgress = {
+  id: number
+  title: string
+  view: CatalogView
+  order?: number[]
+  label?: string
+}
+
 type QuestionSession = {
+  view: CatalogView
   index: number
   total: number
   pageSize: number
@@ -501,12 +538,6 @@ type QuestionSession = {
   visits: Partial<Record<number, QuestionVisit>>
 }
 
-const defaultContentWidth = 760
-const contentWidthOptions = [
-  { value: 640, label: '紧凑 · 640 px' },
-  { value: defaultContentWidth, label: '标准 · 760 px' },
-  { value: 1040, label: '宽屏 · 1040 px' },
-] satisfies SelectOption[]
 const difficultyOptions: SelectOption[] = [
   { value: '', label: '全部难度' },
   { value: 'easy', label: '简单' },
@@ -522,8 +553,19 @@ const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
 const { addToast } = useToast()
-const questionPageSizes = [QUESTION_PAGE_SIZE, 24, 48]
-const pageSize = ref(QUESTION_PAGE_SIZE)
+const settingsOpen = ref(false)
+const preferences = useInterviewSettings()
+const { settings, readOnly, contentWidth, showAnswerByDefault } = preferences
+const {
+  activeView,
+  pageSize,
+  searchKeyword,
+  searchScope,
+  selectedCategory,
+  selectedDifficulty,
+  selectedSort,
+  boardFilters,
+} = useCatalogFilters(settings)
 const categories = ref<Category[]>([])
 const categoryOptions = computed<SelectOption[]>(() => [
   { value: '', label: '全部分类' },
@@ -539,14 +581,8 @@ const views = [
   { id: 'practice', name: '手写练习', icon: CodeXml },
   { id: 'interviews', name: '真实面经', icon: Layers },
 ] as const
-const activeView = ref<(typeof views)[number]['id']>('all')
 const showFavorites = computed(() => activeView.value === 'favorites')
-const searchKeyword = ref('')
-const searchScope = ref('')
-const appliedKeyword = ref('')
-const selectedCategory = ref<string | number>('')
-const selectedDifficulty = ref<string | number>('')
-const selectedSort = ref('')
+const appliedKeyword = ref(searchKeyword.value.trim())
 const filters = computed<QuestionFilters>(() => ({
   categoryId: selectedCategory.value,
   difficulty: selectedDifficulty.value,
@@ -556,11 +592,17 @@ const filters = computed<QuestionFilters>(() => ({
   practice: activeView.value === 'practice' ? '1' : '',
 }))
 const hasFilters = computed(() =>
-  Boolean(selectedCategory.value || selectedDifficulty.value || searchKeyword.value.trim()),
+  Boolean(
+    selectedCategory.value ||
+      selectedDifficulty.value ||
+      selectedSort.value ||
+      searchScope.value ||
+      searchKeyword.value.trim(),
+  ),
 )
 const currentPage = ref(1)
 const requestedPage = ref(1)
-const requestedPageSize = ref(QUESTION_PAGE_SIZE)
+const requestedPageSize = ref(pageSize.value)
 const loading = ref(true)
 const openingQuestion = ref(false)
 const loadError = ref('')
@@ -600,8 +642,9 @@ const baseVisit = computed(() =>
 )
 const trail = ref<QuestionVisit[]>([])
 const currentVisit = computed(() => trail.value.at(-1) ?? baseVisit.value)
+const answerVisible = computed(() => readOnly.value || currentVisit.value?.showAnswer)
 const currentPractice = computed(() =>
-  currentVisit.value ? practiceFor(currentVisit.value.question) : null,
+  !readOnly.value && currentVisit.value ? practiceFor(currentVisit.value.question) : null,
 )
 const followPath = computed(() =>
   [baseVisit.value, ...trail.value].flatMap((v) => (v ? [v.question.id] : [])),
@@ -633,21 +676,6 @@ const canGoNext = computed(() =>
 )
 let catalogScrollTop = 0
 let openedQuestionId: number | null = null
-
-const settingsOpen = ref(false)
-const showAnswerByDefault = ref(getStorage<unknown>(STORAGE_KEYS.INTERVIEW_SHOW_ANSWER) === true)
-const storedContentWidth = getStorage<unknown>(STORAGE_KEYS.INTERVIEW_CONTENT_WIDTH)
-const contentWidth = ref(
-  contentWidthOptions.find((option) => option.value === storedContentWidth)?.value ??
-    defaultContentWidth,
-)
-
-function updateContentWidth(value: string | number) {
-  const option = contentWidthOptions.find((option) => option.value === value)
-  if (!option) return
-  contentWidth.value = option.value
-  setStorage(STORAGE_KEYS.INTERVIEW_CONTENT_WIDTH, option.value)
-}
 
 function loadFavoriteIds() {
   return new Set(readInterviewFavoriteIds(getStorage(STORAGE_KEYS.INTERVIEW_FAVORITES)) ?? [])
@@ -682,6 +710,9 @@ async function addQuestionHeat(question: Question) {
 async function fetchCategories() {
   try {
     categories.value = await api.get<Category[]>('/api/questions/categories', { auth: false })
+    if (selectedCategory.value && !categories.value.some((c) => c.id === selectedCategory.value)) {
+      selectedCategory.value = ''
+    }
   } catch (error) {
     console.error('获取分类失败:', error)
   }
@@ -757,6 +788,8 @@ const handleSearch = debounce(applySearch, 300)
 function resetFilters() {
   selectedCategory.value = ''
   selectedDifficulty.value = ''
+  selectedSort.value = ''
+  searchScope.value = ''
   searchKeyword.value = ''
   applySearch()
 }
@@ -804,7 +837,7 @@ async function openFollowUp(id: number) {
   navigationLoading.value = true
   try {
     const question = await api.get<Question>(`/api/questions/${id}`, { auth: false })
-    if (currentVisit.value !== parent) return
+    if (currentVisit.value !== parent || readOnly.value || !settings.showFollowUps) return
     trail.value.push(createVisit(question))
     focusQuestion()
   } catch {
@@ -824,25 +857,124 @@ function returnToParent() {
   focusQuestion()
 }
 
+const lastProgress = ref<QuestionProgress | null>(loadProgress())
+
+function loadProgress() {
+  if (!settings.rememberProgress) return null
+  const saved = getStorage<QuestionProgress>(STORAGE_KEYS.INTERVIEW_PROGRESS)
+  if (
+    !saved ||
+    !Number.isSafeInteger(saved.id) ||
+    saved.id <= 0 ||
+    typeof saved.title !== 'string' ||
+    !views.some((view) => view.id === saved.view)
+  )
+    return null
+  if (saved.view === 'interviews') {
+    const order = readInterviewFavoriteIds(saved.order)
+    if (!order?.includes(saved.id) || typeof saved.label !== 'string') return null
+    return { ...saved, order }
+  }
+  return { id: saved.id, title: saved.title, view: saved.view }
+}
+
+function clearProgress() {
+  lastProgress.value = null
+  removeStorage(STORAGE_KEYS.INTERVIEW_PROGRESS)
+}
+
+// 追问只是临时展开的分支，继续练习时仍回到原题。
+watch([() => settings.rememberProgress, baseVisit], ([enabled, visit]) => {
+  if (!enabled) {
+    if (lastProgress.value) clearProgress()
+    return
+  }
+  if (!visit) return
+  const { id, title } = visit.question
+  const active = session.value
+  const progress: QuestionProgress = { id, title: title.slice(0, 100), view: active?.view ?? 'all' }
+  if (active?.view === 'interviews' && active.order) {
+    progress.order = [...active.order]
+    progress.label = active.label
+  }
+  lastProgress.value = progress
+  setStorage(STORAGE_KEYS.INTERVIEW_PROGRESS, progress)
+})
+
+function fetchSequence(scope: Partial<QuestionFilters>) {
+  return api.get<{ ids: number[] }>(`/api/questions/sequence?${buildQuery(scope)}`, { auth: false })
+}
+
+async function openOrderedQuestion(
+  order: number[],
+  index: number,
+  view: CatalogView,
+  label?: string,
+) {
+  const question = await api.get<Question>(`/api/questions/${order[index]}`, { auth: false })
+  if (isLinkedQuestion.value) return
+  catalogScrollTop = document.querySelector('.app-main')?.scrollTop ?? 0
+  openedQuestionId = question.id
+  session.value = {
+    view,
+    index,
+    order,
+    label,
+    total: order.length,
+    pageSize: pageSize.value,
+    filters: filters.value,
+    pages: {},
+    visits: { [index]: createVisit(question) },
+  }
+  focusQuestion()
+}
+
+function isMissingQuestion(error: unknown) {
+  return error && typeof error === 'object' && 'status' in error && error.status === 404
+}
+
+async function resumeQuestion() {
+  const progress = lastProgress.value
+  if (!progress || openingQuestion.value) return
+  openingQuestion.value = true
+  try {
+    const { view, id } = progress
+    let order = progress.order
+    if (!order) {
+      const scope = settings.rememberFilters ? filters.value : {}
+      const query = { ...scope, practice: view === 'practice' ? '1' : '' }
+      if (view !== 'all' || buildQuery(query)) {
+        const { ids } = await fetchSequence(query)
+        if (!settings.rememberProgress || isLinkedQuestion.value) return
+        order = view === 'favorites' ? ids.filter((item) => favoriteIds.value.has(item)) : ids
+      }
+      // 全部题目和已移出筛选范围的题目直接使用相邻题目导航。
+      if (!order?.includes(id)) {
+        await router.replace({ name: 'interview', query: { questionId: String(id) } })
+        return
+      }
+    }
+    await openOrderedQuestion(
+      order,
+      order.indexOf(id),
+      view,
+      view === 'practice' ? '手写练习' : progress.label,
+    )
+  } catch (error) {
+    if (isMissingQuestion(error)) {
+      clearProgress()
+      addToast('error', '上次的题目已删除')
+    } else addToast('error', '题目加载失败，请重试')
+  } finally {
+    openingQuestion.value = false
+  }
+}
+
 async function startInterview(order: number[], index: number, label: string) {
   if (openingQuestion.value || !order[index]) return
   openingQuestion.value = true
   try {
-    const question = await api.get<Question>(`/api/questions/${order[index]}`, { auth: false })
-    if (isLinkedQuestion.value) return
-    catalogScrollTop = document.querySelector('.app-main')?.scrollTop ?? 0
-    openedQuestionId = null
-    session.value = {
-      index,
-      order,
-      label,
-      total: order.length,
-      pageSize: pageSize.value,
-      filters: filters.value,
-      pages: {},
-      visits: { [index]: createVisit(question) },
-    }
-    focusQuestion()
+    await openOrderedQuestion(order, index, 'interviews', label)
   } catch {
     addToast('error', '面经题目加载失败，请重试')
   } finally {
@@ -860,10 +992,7 @@ async function openQuestion(question: Question, listIndex: number) {
     const requestId = listRequestId
     openingQuestion.value = true
     try {
-      const { ids } = await api.get<{ ids: number[] }>(
-        `/api/questions/sequence?${buildQuery(results.filters)}`,
-        { auth: false },
-      )
+      const { ids } = await fetchSequence(results.filters)
       if (requestId !== listRequestId) return
       index = ids.indexOf(question.id)
       if (index === -1) {
@@ -892,6 +1021,7 @@ async function openQuestion(question: Question, listIndex: number) {
       )
     : { [currentPage.value]: questions.value }
   session.value = {
+    view: activeView.value,
     index,
     total: order?.length ?? filteredTotal.value,
     label: activeView.value === 'practice' ? '手写练习' : undefined,
@@ -992,7 +1122,6 @@ watch([filters, showFavorites], () => {
   if (activeView.value !== 'interviews') void fetchQuestions(1, requestedPageSize.value)
 })
 watch(showAnswerByDefault, (value) => {
-  setStorage(STORAGE_KEYS.INTERVIEW_SHOW_ANSWER, value)
   if (currentVisit.value) currentVisit.value.showAnswer = value
 })
 
@@ -1006,7 +1135,7 @@ watch(
     linkedVisit.value = null
     linkedQuestionError.value = ''
     if (param === undefined) {
-      if (!catalogResults.value) void fetchQuestions()
+      if (activeView.value !== 'interviews' && !catalogResults.value) void fetchQuestions()
       return
     }
     const id = linkedQuestionId.value
@@ -1026,6 +1155,7 @@ watch(
       focusQuestion()
     } catch (error) {
       if (!controller.signal.aborted) {
+        if (lastProgress.value?.id === Number(id) && isMissingQuestion(error)) clearProgress()
         linkedQuestionError.value = error instanceof Error ? error.message : '请稍后重试'
       }
     }

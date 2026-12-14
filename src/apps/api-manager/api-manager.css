@@ -3280,8 +3280,6 @@
 /* Collection flow workspace */
 .collection-workspace-modal {
   --vc-modal-overlay-pad: 16px;
-  --vc-modal-overlay: rgba(12, 18, 32, 0.56);
-  --vc-modal-overlay-blur: blur(7px);
   --lab-violet: #6255e8;
 }
 

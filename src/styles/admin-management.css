@@ -361,12 +361,6 @@ textarea.admin-input {
   gap: 14px;
 }
 
-.admin-modal {
-  --vc-modal-header-pad: 16px 22px;
-  --vc-modal-body-pad: 20px 22px;
-  --vc-modal-footer-pad: 13px 22px;
-}
-
 @container admin-page (max-width: 520px) {
   .admin-toolbar {
     padding-inline: 12px;
@@ -379,13 +373,6 @@ textarea.admin-input {
 }
 
 @media (max-width: 460px) {
-  .admin-modal {
-    --vc-modal-overlay-pad: 14px;
-    --vc-modal-header-pad: 13px 16px;
-    --vc-modal-body-pad: 16px;
-    --vc-modal-footer-pad: 12px 16px;
-  }
-
   .admin-form-grid {
     grid-template-columns: 1fr;
   }

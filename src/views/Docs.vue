@@ -23,7 +23,8 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import DonatePanel from '@/components/business/DonatePanel.vue'
 import DonorsWall from '@/components/business/DonorsWall.vue'
 import DocNavTree, { DOC_EXPANDED_KEY } from '@/components/DocNavTree.vue'
-import Modal from '@/components/common/Modal.vue'
+import SettingsModal from '@/components/common/SettingsModal.vue'
+import SettingRow from '@/components/common/SettingRow.vue'
 import { useAuthStore } from '@/stores'
 import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
@@ -253,9 +254,7 @@ const html = computed(() => {
 })
 
 // ---- 本页目录（TOC）：从二级/三级标题提取 ----
-const toc = computed(() =>
-  activeContent.value ? extractToc(activeContent.value, [2, 3]) : [],
-)
+const toc = computed(() => (activeContent.value ? extractToc(activeContent.value, [2, 3]) : []))
 const activeHeading = ref('')
 
 function scrollToHeading(id: string) {
@@ -369,7 +368,8 @@ function selectDoc(id: string) {
 }
 
 function onContentClick(event: MouseEvent) {
-  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return
   const anchor = (event.target as Element).closest('a')
   const href = anchor?.getAttribute('href')
   if (!href?.startsWith('/docs?') || anchor?.target || anchor?.hasAttribute('download')) return
@@ -477,43 +477,31 @@ function onContentClick(event: MouseEvent) {
       </div>
     </header>
 
-    <Modal v-model:open="settingsOpen" title="目录设置" width="min(440px, 92vw)">
-      <div class="docs-settings-panel">
-        <p class="docs-settings-intro">设置首次打开文档中心时，目录树自动展开到哪一级。</p>
-
-        <div class="docs-setting-row">
-          <div class="docs-setting-copy">
-            <strong>帮助中心</strong>
-            <small>推荐全部展开，便于快速找到使用说明。</small>
-          </div>
+    <SettingsModal v-model:open="settingsOpen" title="目录设置" :width="440">
+      <section>
+        <h3>默认展开层级</h3>
+        <SettingRow label="帮助中心">
           <CustomSelect
             v-model="folderDepthSettings.help"
             :options="folderDepthOptions"
+            aria-label="帮助中心默认展开层级"
             size="sm"
-            width="170px"
+            width="min(164px, 48vw)"
             @change="updateFolderDepth('help', $event)"
           />
-        </div>
-
-        <div v-if="canAccessKnowledgeBase" class="docs-setting-row">
-          <div class="docs-setting-copy">
-            <strong>知识库</strong>
-            <small>推荐展开一级分类，内容较多时更清爽。</small>
-          </div>
+        </SettingRow>
+        <SettingRow v-if="canAccessKnowledgeBase" label="知识库">
           <CustomSelect
             v-model="folderDepthSettings.kb"
             :options="folderDepthOptions"
+            aria-label="知识库默认展开层级"
             size="sm"
-            width="170px"
+            width="min(164px, 48vw)"
             @change="updateFolderDepth('kb', $event)"
           />
-        </div>
-
-        <p class="docs-settings-note">
-          当前文档所在路径始终保持展开；右键目录仍可临时展开或收起全部层级。
-        </p>
-      </div>
-    </Modal>
+        </SettingRow>
+      </section>
+    </SettingsModal>
 
     <div class="docs-drawer-backdrop" :class="{ open: tocOpen }" @click="tocOpen = false"></div>
 
@@ -824,46 +812,6 @@ function onContentClick(event: MouseEvent) {
   justify-content: center;
   padding: 0;
 }
-.docs-settings-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-.docs-settings-intro,
-.docs-settings-note {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-  line-height: 1.6;
-}
-.docs-setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--border-light);
-}
-.docs-setting-copy {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.docs-setting-copy strong {
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
-}
-.docs-setting-copy small {
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-  line-height: 1.45;
-}
-.docs-settings-note {
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-}
 .docs-header-btn {
   width: 32px;
   height: 32px;
@@ -1045,8 +993,14 @@ function onContentClick(event: MouseEvent) {
   border-radius: 50%;
   animation: docs-spin 0.8s linear infinite;
 }
-.docs-loading.error { color: var(--danger-text); }
-@keyframes docs-spin { to { transform: rotate(360deg); } }
+.docs-loading.error {
+  color: var(--danger-text);
+}
+@keyframes docs-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .docs-donate {
   width: 100%;
   max-width: 820px;
@@ -1250,13 +1204,6 @@ function onContentClick(event: MouseEvent) {
 }
 
 @media (max-width: 480px) {
-  .docs-setting-row {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .docs-setting-row :deep(.custom-select) {
-    width: 100% !important;
-  }
   .docs-content {
     padding: var(--space-4);
   }

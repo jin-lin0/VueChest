@@ -1890,7 +1890,6 @@ onBeforeUnmount(() => {
         '--vc-modal-body-pad': '0',
         '--vc-modal-header-pad': '0',
         '--vc-modal-max-h': 'calc(100vh - 32px)',
-        '--vc-modal-radius': '14px',
       }"
     >
       <template #header>
