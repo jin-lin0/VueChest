@@ -936,6 +936,15 @@ async function saveQuestion(action: SaveAction = 'save') {
   gap: 8px;
 }
 
+.editor-code-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.editor-code-field :deep(.markdown-body pre) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .editor-field-heading,
 .code-controls {
   display: flex;

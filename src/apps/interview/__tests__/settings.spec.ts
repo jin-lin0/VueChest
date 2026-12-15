@@ -5,15 +5,17 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import Interview from '../App.vue'
 
-const { cache, get } = vi.hoisted(() => ({ cache: new Map<string, unknown>(), get: vi.fn() }))
+const { cache, get, useAuthStore } = vi.hoisted(() => ({
+  cache: new Map<string, unknown>(),
+  get: vi.fn(),
+  useAuthStore: vi.fn(() => ({ isAuthenticated: false, isAdmin: false })),
+}))
 vi.mock('@/lib/storage', () => ({
   getStorage: (key: string) => cache.get(key) ?? null,
   setStorage: (key: string, value: unknown) => cache.set(key, value),
   removeStorage: (key: string) => cache.delete(key),
 }))
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ isAuthenticated: false, isAdmin: false }),
-}))
+vi.mock('@/stores/auth', () => ({ useAuthStore }))
 vi.mock('@/lib/request', () => ({ api: { get } }))
 vi.mock('@/components/common/MarkdownViewLazy', () => ({ default: { render: () => null } }))
 vi.mock('@/components/common/CodeEditor.vue', async () => {
@@ -68,13 +70,22 @@ async function mount(path = '/interview') {
   })
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ name: 'interview', path: '/interview', component: Interview }],
+    routes: [
+      { name: 'interview', path: '/interview', component: Interview },
+      { name: 'docs', path: '/docs', component: { render: () => null } },
+      {
+        name: 'admin-question-edit',
+        path: '/admin/questions/:id/edit',
+        component: { render: () => null },
+      },
+    ],
   })
   await router.push(path)
   app = createApp(Interview).use(router)
   app.mount(root)
   await nextTick()
   await nextTick()
+  return router
 }
 async function openSettings() {
   find('[aria-label="题库设置"]')!.click()
@@ -97,6 +108,40 @@ afterEach(() => {
   app = undefined
   cache.clear()
   get.mockReset()
+})
+
+it('知识文档入口打开知识库中的牛客面试题库', async () => {
+  useAuthStore.mockReturnValueOnce({ isAuthenticated: true, isAdmin: true })
+  const router = await mount()
+  find('[aria-label="知识文档"]')!.click()
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/docs'))
+  expect(router.currentRoute.value.query).toEqual({ tab: 'kb', doc: 'niuke' })
+})
+
+it('管理员可从每一行的编辑图标直接进入对应题目，隐藏元信息不影响编辑', async () => {
+  useAuthStore.mockReturnValueOnce({ isAuthenticated: true, isAdmin: true })
+  cache.set(STORAGE_KEYS.INTERVIEW_SETTINGS, { showMeta: false })
+  const router = await mount()
+  for (const { id, title } of questions) {
+    const link = find(`.question-row a[aria-label="编辑题目 ${title}"]`)!
+    expect(link.getAttribute('href')).toBe(`/admin/questions/${id}/edit`)
+    expect(link.querySelector('svg')).toBeTruthy()
+  }
+  find('a[aria-label="编辑题目 闭包"]')!.click()
+  await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/admin/questions/7/edit'))
+  expect(find('.detail-card')).toBeNull()
+})
+
+it.each([
+  { isAuthenticated: false, isAdmin: false, mode: 'standard' },
+  { isAuthenticated: true, isAdmin: false, mode: 'standard' },
+  { isAuthenticated: true, isAdmin: true, mode: 'readonly' },
+])('访客、普通用户和只读模式隐藏列表编辑入口 %o', async ({ isAuthenticated, isAdmin, mode }) => {
+  useAuthStore.mockReturnValueOnce({ isAuthenticated, isAdmin })
+  cache.set(STORAGE_KEYS.INTERVIEW_SETTINGS, { mode })
+  await mount()
+  expect(root.querySelectorAll('.question-row')).toHaveLength(questions.length)
+  expect(find('.question-row a[href^="/admin/questions/"]')).toBeNull()
 })
 
 it('只读模式自动显示答案并隐藏练习和扩展内容，切回后保留原来的设置和草稿', async () => {

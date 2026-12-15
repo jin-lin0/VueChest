@@ -238,6 +238,15 @@
                 >
                   <Star aria-hidden="true" />
                 </button>
+                <RouterLink
+                  v-if="canEditQuestions"
+                  class="question-edit"
+                  :to="{ name: 'admin-question-edit', params: { id: question.id } }"
+                  :aria-label="`编辑题目 ${question.title}`"
+                  title="编辑题目"
+                >
+                  <PencilLine aria-hidden="true" />
+                </RouterLink>
               </template>
             </li>
           </ul>
@@ -309,7 +318,7 @@
               {{ favoriteIds.has(currentVisit.question.id) ? '已收藏' : '收藏' }}
             </button>
             <RouterLink
-              v-if="authStore.isAuthenticated && authStore.isAdmin"
+              v-if="canEditQuestions"
               class="detail-edit"
               :to="{ name: 'admin-question-edit', params: { id: currentVisit.question.id } }"
             >
@@ -457,6 +466,7 @@ import {
   ExternalLink,
   Flame,
   Layers,
+  PencilLine,
   Settings,
   Star,
 } from '@lucide/vue'
@@ -470,6 +480,7 @@ import MarkdownView from '@/components/common/MarkdownViewLazy'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { useToast } from '@/composables/useToast'
 import { STORAGE_KEYS } from '@/config/storage-keys'
+import { docLocation } from '@/docs/api'
 import { api } from '@/lib/request'
 import { getStorage, removeStorage, setStorage } from '@/lib/storage'
 import { useAuthStore } from '@/stores/auth'
@@ -552,6 +563,7 @@ const sortOptions: SelectOption[] = [
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const canEditQuestions = computed(() => authStore.isAuthenticated && authStore.isAdmin)
 const { addToast } = useToast()
 const settingsOpen = ref(false)
 const preferences = useInterviewSettings()
@@ -1111,7 +1123,7 @@ const getDifficultyLabel = (difficulty: string) =>
   ({ easy: '简单', medium: '中等', hard: '困难' })[difficulty] ?? difficulty
 const getCategoryName = (categoryId: number) =>
   categories.value.find((category) => category.id === categoryId)?.name ?? '未分类'
-const goDocs = () => router.push({ path: '/docs', query: { doc: 'niuke' } })
+const goDocs = () => router.push(docLocation('kb', 'niuke'))
 
 watch(activeView, () => {
   listRequestId++
