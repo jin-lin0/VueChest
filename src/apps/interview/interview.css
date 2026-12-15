@@ -546,7 +546,6 @@ button:disabled {
 .detail-card > h1 {
   margin: 12px 0 0;
   color: var(--text-primary);
-  text-wrap: balance;
   font-size: calc(clamp(20px, 2.5vw, 26px) * var(--quiz-scale));
   font-weight: 700;
   line-height: 1.45;
