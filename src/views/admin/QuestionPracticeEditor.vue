@@ -186,6 +186,7 @@ defineExpose({ validate })
           label="调用表达式"
           class="expression"
           language="javascript"
+          data-code-expression
           wrap
         />
         <span v-if="error?.field === 'expression'" class="invalid" role="alert">{{

@@ -8,6 +8,7 @@ import { STORAGE_KEYS } from '@/config/storage-keys'
 import type { CodePractice } from '@/types/interview'
 import type { RunResult } from '../runner/execute'
 import { starterCursor } from '../practice-preview'
+import { handleEditorShortcut } from '../editor-shortcut'
 import PracticeFailure from './PracticeFailure.vue'
 
 const props = defineProps<{ questionId: number; practice: CodePractice }>()
@@ -128,6 +129,7 @@ function run(testAll = false) {
         language="javascript"
         wrap
         :disabled="running"
+        @keydown.capture="handleEditorShortcut($event)"
       />
     </div>
     <div v-if="running || result" class="output" role="status">

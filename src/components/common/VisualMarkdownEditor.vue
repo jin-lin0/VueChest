@@ -16,6 +16,7 @@ import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/classic.css'
 import { useTheme } from '@/composables/useTheme'
 import { isVisualMarkdownEquivalent } from '@/lib/visual-markdown'
+import { visualMarkdownEditing } from '@/lib/visual-markdown-editing'
 
 const props = defineProps<{ label: string; readonly?: boolean }>()
 const model = defineModel<string>({ required: true })
@@ -78,7 +79,7 @@ onMounted(async () => {
       })
       .addFeature(linkTooltip, { inputPlaceholder: '输入链接' })
 
-    instance.editor.config((ctx) => {
+    instance.editor.use(visualMarkdownEditing()).config((ctx) => {
       ctx.update(editorViewOptionsCtx, (options) => ({
         ...options,
         attributes: { role: 'textbox', 'aria-label': props.label, 'aria-multiline': 'true' },

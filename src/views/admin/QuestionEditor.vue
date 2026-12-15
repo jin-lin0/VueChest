@@ -395,6 +395,7 @@ import {
 } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter, useRoute } from 'vue-router'
 import type { RouteLocationRaw } from 'vue-router'
+import { handleEditorShortcut } from '@/apps/interview/editor-shortcut'
 import {
   MAX_QUESTION_SOURCE_LENGTH,
   parseQuestionSourceUrl,
@@ -590,19 +591,9 @@ watchPostEffect(() => {
 })
 
 function onSaveShortcut(event: KeyboardEvent) {
-  if (
-    !(event.metaKey || event.ctrlKey) ||
-    event.altKey ||
-    event.shiftKey ||
-    event.isComposing ||
-    event.key.toLowerCase() !== 's'
-  ) {
-    return
-  }
-
-  event.preventDefault()
-  event.stopPropagation()
-  if (!event.repeat && !settingsOpen.value && !training.value?.isOpen) void saveQuestion()
+  handleEditorShortcut(event, () => {
+    if (!settingsOpen.value && !training.value?.isOpen) void saveQuestion()
+  })
 }
 
 function commitTags() {

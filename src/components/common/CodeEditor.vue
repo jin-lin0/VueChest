@@ -179,7 +179,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="code-editor-field">
+  <div class="code-editor-field" :data-code-language="language">
     <div :id="id" ref="host" class="code-editor" :class="{ 'is-disabled': disabled }"></div>
     <p :id="keyboardHintId" class="code-editor-hint">
       <kbd>Tab</kbd> 缩进。先按 <kbd>Esc</kbd>，再按 <kbd>Tab</kbd> 可移出编辑区。
