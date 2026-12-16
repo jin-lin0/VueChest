@@ -1,6 +1,6 @@
 import { lift } from '@milkdown/kit/prose/commands'
 import { liftListItem } from '@milkdown/kit/prose/schema-list'
-import { Plugin, type Command } from '@milkdown/kit/prose/state'
+import { Plugin, Selection, type Command } from '@milkdown/kit/prose/state'
 import { $prose, $shortcut } from '@milkdown/kit/utils'
 
 // Milkdown 的行内代码默认在末尾退出。仅延续用户主动开启的输入状态，
@@ -34,9 +34,43 @@ const outdentListItem: Command = (state, dispatch) => {
   )
     return false
 
-  // 首段连同子列表一起提升；已并入前一项的后续段落只移出当前段落。
-  const outdent = $from.index(-1) === 0 ? liftListItem(item) : lift
-  return outdent(state, dispatch)
+  // 列表项内的后续段落只移出当前段。
+  if ($from.index(-1) > 0) return lift(state, dispatch)
+
+  const list = $from.node(-2)
+  const index = $from.index(-2)
+  // 回车会把子列表或续段分给新空项。将它们接回上一项，只删除空段落。
+  if (index > 0 && $from.parent.content.size === 0 && $from.node(-1).childCount > 1) {
+    if (!dispatch) return true
+    const tr = state.tr.join($from.before(-1))
+    const { $from: $blank } = tr.selection
+    tr.delete($blank.before(), $blank.after())
+    const $gap = tr.doc.resolve($blank.before())
+    tr.setSelection(Selection.near($gap, -1))
+
+    // 嵌套空项退到上一级时会把子列表拆成两段，删除空项时将其接回。
+    const { nodeBefore, nodeAfter } = $gap
+    if (nodeBefore?.firstChild?.type === item && nodeAfter && nodeBefore.sameMarkup(nodeAfter)) {
+      tr.join($gap.pos)
+    }
+    dispatch(tr.scrollIntoView())
+    return true
+  }
+
+  const outdent = liftListItem(item)
+  const splitsOrderedList =
+    list.type === state.schema.nodes.ordered_list &&
+    $from.node(-3).type !== item &&
+    index > 0 &&
+    index < list.childCount - 1
+  if (!dispatch || !splitsOrderedList) return outdent(state, dispatch)
+
+  return outdent(state, (tr) => {
+    // 提升后，原列表项的内容末尾就是后半段列表的起点。
+    const nextList = tr.mapping.map($from.end(-1), -1)
+    tr.setNodeAttribute(nextList, 'order', list.attrs.order + index)
+    dispatch(tr)
+  })
 }
 
 export function visualMarkdownEditing() {
