@@ -9,7 +9,7 @@ export function isDocCollection(value: unknown): value is DocCollection {
 }
 
 export function docManagementLocation(collection: DocCollection) {
-  return { name: 'admin-docs', query: { tab: collection === 'help' ? undefined : collection } }
+  return { name: 'admin-docs', query: { tab: collection } }
 }
 
 export interface DocFolder {
@@ -61,7 +61,7 @@ export async function fetchDoc(collection: DocCollection, id: string, signal?: A
 export function docLocation(collection: DocCollection, id?: string, heading?: string) {
   return {
     path: '/docs',
-    query: { tab: collection === 'help' ? undefined : collection, doc: id },
+    query: { tab: collection === 'help' && id ? undefined : collection, doc: id },
     hash: heading ? '#' + heading : '',
   }
 }

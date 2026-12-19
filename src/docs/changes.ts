@@ -20,11 +20,22 @@ export function notifyDocsChanged(collection: DocCollection | 'entries') {
 }
 
 export function listenForDocChanges(refresh: (collection: DocCollection | 'entries') => void) {
-  const channel = openChannel()
+  let channel = openChannel()
   if (channel) {
     channel.onmessage = ({ data }) => {
       if (data === 'entries' || isDocCollection(data)) refresh(data)
     }
   }
-  return () => channel?.close()
+  return {
+    close() {
+      channel?.close()
+      channel = null
+    },
+    // 从监听端发送时，本窗口不会再次收到自己刚刚保存的改动。
+    notifyEntries() {
+      if (channel) channel.postMessage('entries')
+      // 排序提交后可能已离开管理页，仍需通知其他打开的阅读页。
+      else notifyDocsChanged('entries')
+    },
+  }
 }

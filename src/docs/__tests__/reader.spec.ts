@@ -5,7 +5,7 @@ import { createApp, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Docs from '@/views/Docs.vue'
-import { notifyDocsChanged } from '../changes'
+import { listenForDocChanges, notifyDocsChanged } from '../changes'
 
 const { auth, get } = vi.hoisted(() => ({ auth: { isAdmin: false }, get: vi.fn() }))
 vi.mock('@/stores', () => ({ useAuthStore: () => auth }))
@@ -77,6 +77,15 @@ async function mount(path: string) {
 const edit = () => root.querySelector<HTMLAnchorElement>('.docs-edit')
 
 describe('文档阅读页', () => {
+  it('排序保存时管理页已关闭，阅读页仍能接收更新通知', async () => {
+    await mount('/docs')
+    const editor = listenForDocChanges(vi.fn())
+    editor.close()
+    get.mockClear()
+    editor.notifyEntries()
+    await vi.waitFor(() => expect(get.mock.calls[0]?.[0]).toBe('/api/docs'))
+  })
+
   it('管理员从默认文章和搜索结果能直达各自的编辑器，搜索不下载其他正文', async () => {
     const router = await mount('/docs?tab=kb')
     expect(edit()?.getAttribute('href')).toBe('/admin/docs/kb/guide/edit')

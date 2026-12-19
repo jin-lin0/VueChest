@@ -137,7 +137,7 @@ function openFolder(folder: DocFolder) {
       v-for="(row, index) in rows"
       :key="row.kind + ':' + row.item.id"
       :class="[row.kind + '-row', { 'drag-source': drag?.source.item === row.item }]"
-      :data-tree-row="index"
+      :data-drag-index="index"
       :data-drop="drag?.hint?.line === index ? drag.hint.move.position : undefined"
       :style="{ '--depth': row.depth, '--drop-depth': drag?.hint?.depth }"
     >

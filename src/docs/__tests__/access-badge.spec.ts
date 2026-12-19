@@ -223,6 +223,67 @@ describe('文档可见范围', () => {
     expect(put).not.toHaveBeenCalled()
   })
 
+  it('下拉排序保留当前入口和目录，调整后仍可切换到不在首位的帮助中心', async () => {
+    const help = { id: 'help', name: '帮助中心', visibility: 'public', version: 0 }
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs')
+        return { data: { collections: [help, catalog.entry], choices: catalog.choices } }
+      return {
+        data: path === '/api/docs/help' ? { ...catalog, entry: help, documents: [] } : catalog,
+      }
+    })
+    put.mockResolvedValue({ data: ['kb', 'help'] })
+    const { router } = await mountManagement()
+    const trigger = select('文档入口')
+    trigger.click()
+    await nextTick()
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { altKey: true, key: 'ArrowDown' }))
+    await vi.waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/docs/admin/entries/order', {
+        previous: ['help', 'kb'],
+        order: ['kb', 'help'],
+      }),
+    )
+    await nextTick()
+    expect(trigger.textContent).toContain('帮助中心')
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(get).toHaveBeenCalledTimes(2)
+    const options = Array.from(document.querySelectorAll<HTMLElement>('[role=option]'))
+    expect(options.map((item) => item.textContent?.trim())).toEqual(['知识库', '帮助中心'])
+    options[0].click()
+    await vi.waitFor(() => expect(router.currentRoute.value.query.tab).toBe('kb'))
+    await choose('帮助中心', '文档入口')
+    await vi.waitFor(() => expect(router.currentRoute.value.query.tab).toBe('help'))
+    expect(trigger.textContent).toContain('帮助中心')
+  })
+
+  it('入口列表筛选后禁止排序，清空搜索恢复排序', async () => {
+    const collections = Array.from({ length: 7 }, (_, index) => ({
+      ...catalog.entry,
+      id: 's-' + String(index).padStart(14, '0'),
+      name: '文集' + index,
+    }))
+    get.mockImplementation(async (path: string) =>
+      path === '/api/docs'
+        ? { data: { collections, choices: catalog.choices } }
+        : { data: { ...catalog, entry: collections[0] } },
+    )
+    await mountManagement()
+    select('文档入口').click()
+    await nextTick()
+    const search = document.querySelector<HTMLInputElement>('[aria-label="搜索选项"]')!
+    search.value = '文集'
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
+    search.dispatchEvent(new KeyboardEvent('keydown', { altKey: true, key: 'ArrowDown' }))
+    expect(put).not.toHaveBeenCalled()
+    expect(document.querySelector('[role=option][data-drag-index]')).toBeNull()
+    search.value = ''
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(document.querySelectorAll('[role=option][data-drag-index]')).toHaveLength(7)
+  })
+
   it('新建入口只提交名称与最低权限，保存失败保留输入，成功后打开服务端创建的目录', async () => {
     const id = 's-0123456789abcd'
     const entry = { id, name: '学习资料', visibility: 'user', version: 0 }

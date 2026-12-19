@@ -50,6 +50,7 @@ import {
 } from '@/docs/api'
 import { readVisibilityColors } from '@/docs/visibilityColors'
 import DocumentEntryDialog from './docs/DocumentEntryDialog.vue'
+import DocumentEntrySelect from './docs/DocumentEntrySelect.vue'
 import DocumentFolderDialog from './docs/DocumentFolderDialog.vue'
 import DocumentColorSettings from '@/components/DocumentColorSettings.vue'
 import DocumentFolderPicker from './docs/DocumentFolderPicker.vue'
@@ -73,6 +74,8 @@ const {
   entries,
   error: entryError,
   reload,
+  savingOrder,
+  reorderEntries,
 } = useDocEntries(authStore, {
   deferRefresh: computed(
     () => reordering.value || editorBusy.value || !!entryDialog.value || !!folderDialog.value,
@@ -84,10 +87,15 @@ const collectionOptions = computed(() =>
     label: name,
   })),
 )
+// 无 tab 的首次访问打开首项。拖动后保留当前入口，避免隐式切换文档。
+const initialCollection = ref<DocCollection>()
+watch(entries, (value) => {
+  initialCollection.value = value?.collections[0]?.id
+})
 const collection = computed<DocCollection>(() => {
   const tab = route.params.collection ?? route.query.tab
   if (typeof tab === 'string') return tab
-  return collectionOptions.value[0]?.value ?? 'help'
+  return initialCollection.value ?? 'help'
 })
 const canEnter = computed(() =>
   collectionOptions.value.some(({ value }) => value === collection.value),
@@ -309,6 +317,14 @@ async function entryDeleted(id: DocCollection) {
   await router.replace(next ? docManagementLocation(next.id) : { name: 'admin-docs' })
 }
 
+async function moveEntry(from: number, to: number) {
+  try {
+    await reorderEntries(from, to)
+  } catch (cause) {
+    addToast('error', cause instanceof Error ? cause.message : '入口排序保存失败')
+  }
+}
+
 async function pickCollection(value: string | number | null) {
   const tab = collectionOptions.value.find((option) => option.value === value)?.value
   if (!tab || tab === collection.value) return
@@ -469,16 +485,20 @@ async function removeDocument(doc: DocSummary) {
       <div :id="directoryId" class="workspace-directory" :inert="!isCompact && directoryCollapsed">
         <header v-if="collectionOptions.length" class="directory-heading">
           <div class="collection-picker">
-            <Library class="collection-icon" :size="18" aria-hidden="true" />
-            <CustomSelect
+            <LoaderCircle
+              v-if="savingOrder"
+              class="collection-icon order-spinner"
+              :size="18"
+              role="status"
+              aria-label="正在保存入口顺序"
+            />
+            <Library v-else class="collection-icon" :size="18" aria-hidden="true" />
+            <DocumentEntrySelect
               :model-value="canEnter ? collection : null"
               :options="collectionOptions"
-              :disabled="collectionOptions.length === 1 && canEnter"
-              :searchable="collectionOptions.length > 6"
-              aria-label="文档入口"
-              placeholder="选择文档入口"
-              block
+              :reorderable="!savingOrder && !!entries?.choices.length"
               @update:model-value="pickCollection"
+              @reorder="moveEntry"
             />
           </div>
           <button
@@ -841,7 +861,7 @@ async function removeDocument(doc: DocSummary) {
 }
 @keyframes order-spin {
   to {
-    transform: rotate(360deg);
+    rotate: 360deg;
   }
 }
 .directory-search input {

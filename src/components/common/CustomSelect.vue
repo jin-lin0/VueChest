@@ -18,6 +18,7 @@
       :aria-controls="`${selectId}-listbox`"
       :aria-activedescendant="isOpen ? activeOptionId : undefined"
       :aria-disabled="disabled"
+      :aria-keyshortcuts="canReorder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
       :title="selectedOption?.label || placeholder"
       @click="toggleDropdown"
       @keydown="handleTriggerKeydown"
@@ -67,7 +68,11 @@
           <div
             :id="`${selectId}-listbox`"
             class="dropdown-options vc-scrollbar vc-scrollbar--thin"
-            :class="{ 'has-search': searchable }"
+            :class="{
+              'has-search': searchable,
+              sortable: canReorder,
+              dragging: optionDrag?.source != null,
+            }"
             role="listbox"
             :aria-labelledby="`${selectId}-trigger`"
           >
@@ -80,11 +85,16 @@
                 selected: model === option.value,
                 disabled: option.disabled,
                 'keyboard-active': activeIndex === index,
+                'drag-source': optionDrag?.source === option.value,
               }"
               role="option"
+              :data-drag-index="canReorder ? index : undefined"
+              :data-drop="optionDrag?.line === index ? optionDrag.edge : undefined"
+              :title="canReorder ? '拖动排序' : undefined"
               :aria-selected="model === option.value"
               :aria-disabled="option.disabled || undefined"
               @click="selectOption(option)"
+              @pointerdown="canReorder && optionDrag?.start($event, index)"
               @mouseenter="activeIndex = index"
             >
               <span class="option-icon" v-if="option.icon">{{ option.icon }}</span>
@@ -131,6 +141,13 @@ const props = withDefaults(
     placeholder?: string
     disabled?: boolean
     searchable?: boolean
+    optionDrag?: {
+      start: (event: PointerEvent, index: number) => void
+      cancel: () => void
+      source?: string | number
+      line?: number
+      edge?: 'before' | 'after'
+    }
     defaultFirst?: boolean
     size?: 'sm' | 'md' | 'lg'
     block?: boolean
@@ -149,6 +166,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   change: [value: string | number]
+  reorder: [from: number, to: number]
 }>()
 
 const selectId = useId()
@@ -175,6 +193,19 @@ const filteredOptions = computed(() => {
     (opt) =>
       opt.label.toLowerCase().includes(query) || opt.value.toString().toLowerCase().includes(query),
   )
+})
+
+const canReorder = computed(
+  () =>
+    !!props.optionDrag &&
+    isOpen.value &&
+    !props.disabled &&
+    !searchQuery.value &&
+    props.options.length > 1 &&
+    !props.options.some((option) => option.disabled),
+)
+watch(canReorder, (enabled) => {
+  if (!enabled) props.optionDrag?.cancel()
 })
 
 const activeOptionId = computed(() =>
@@ -246,6 +277,12 @@ function selectActiveOption() {
 function handleKeyboard(event: KeyboardEvent) {
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
+    if (event.altKey && canReorder.value) {
+      const from = activeIndex.value
+      const to = from + (event.key === 'ArrowDown' ? 1 : -1)
+      if (from >= 0 && to >= 0 && to < filteredOptions.value.length) emit('reorder', from, to)
+      return true
+    }
     moveActiveOption(event.key === 'ArrowDown' ? 1 : -1)
     return true
   }
@@ -363,8 +400,12 @@ watch(isOpen, (val) => {
   }
 })
 
-watch(filteredOptions, () => {
-  resetActiveIndex()
+watch(filteredOptions, (options, previous) => {
+  const active = previous[activeIndex.value]
+  const index =
+    props.optionDrag && active ? options.findIndex((option) => option.value === active.value) : -1
+  if (index >= 0) activeIndex.value = index
+  else resetActiveIndex()
   if (isOpen.value) nextTick(positionDropdown)
 })
 
@@ -566,6 +607,34 @@ onUnmounted(() => {
 
 .dropdown-options.has-search {
   max-height: 220px;
+}
+.sortable .option-item {
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+.dragging .option-item {
+  cursor: grabbing;
+}
+.drag-source {
+  opacity: 0.4;
+}
+.option-item[data-drop]::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.option-item[data-drop='before']::after {
+  top: 0;
+}
+.option-item[data-drop='after']::after {
+  bottom: 0;
 }
 
 .option-item {

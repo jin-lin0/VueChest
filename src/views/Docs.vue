@@ -396,10 +396,10 @@ watch(
   },
   { flush: 'post' },
 )
-const stopListening = listenForDocChanges((tab) => {
+const changes = listenForDocChanges((tab) => {
   if (tab !== 'entries') invalidateCatalog(tab)
 })
-onUnmounted(stopListening)
+onUnmounted(changes.close)
 onMounted(() => {
   // 帮助中心默认全开；知识库默认只开一级分类，再补开当前文档所在路径。
   initializeFolderDefaults(activeTab.value)
