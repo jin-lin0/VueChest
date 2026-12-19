@@ -2,10 +2,12 @@
 import { computed, ref } from 'vue'
 import { Search, X } from '@lucide/vue'
 import type { DocItem, DocSection } from '@/docs/types'
-import DocAccessBadge from './DocAccessBadge.vue'
+import { visibilityLabels } from '@/docs/access'
+import { titleColor, type VisibilityColors } from '@/docs/visibilityColors'
 
 const props = defineProps<{
   sections: DocSection[]
+  visibilityColors?: VisibilityColors
   headings: { id: string; text: string }[]
 }>()
 const emit = defineEmits<{ select: [id: string]; heading: [id: string] }>()
@@ -13,13 +15,13 @@ const query = ref('')
 const input = ref<HTMLInputElement>()
 const keyword = computed(() => query.value.trim().toLowerCase())
 
-type SearchDoc = Pick<DocItem, 'id' | 'title' | 'superAdminOnly'> & { path: string }
+type SearchDoc = Pick<DocItem, 'id' | 'title' | 'visibility'> & { path: string }
 
 // 只用已有的目录和当前页大纲，不预加载其他文档。
 const documents = computed(() => {
   function visit(items: DocItem[], path: string): SearchDoc[] {
-    return items.flatMap(({ id, title, children, superAdminOnly }) =>
-      children ? visit(children, path + ' / ' + title) : [{ id, title, path, superAdminOnly }],
+    return items.flatMap(({ id, title, children, visibility }) =>
+      children ? visit(children, path + ' / ' + title) : [{ id, title, path, visibility }],
     )
   }
   return props.sections.flatMap((section) => visit(section.items, section.title))
@@ -76,10 +78,13 @@ function clear() {
       type="button"
       @click="select(item)"
     >
-      <span>
-        {{ item.title }}
-        <DocAccessBadge v-if="!item.heading && item.superAdminOnly" />
-      </span>
+      <span
+        :style="{
+          color: !item.heading ? titleColor(item.visibility, visibilityColors) : undefined,
+        }"
+        :title="!item.heading && item.visibility ? visibilityLabels[item.visibility] : undefined"
+        >{{ item.title }}</span
+      >
       <small class="match-path">{{ item.path }}</small>
     </button>
   </nav>

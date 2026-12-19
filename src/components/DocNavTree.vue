@@ -7,11 +7,13 @@ export const DOC_EXPANDED_KEY = 'doc-expanded-map'
 import { inject } from 'vue'
 import type { DocItem } from '@/docs/types'
 import { isFolder } from '@/docs/types'
-import DocAccessBadge from './DocAccessBadge.vue'
+import { visibilityLabels } from '@/docs/access'
+import { titleColor, type VisibilityColors } from '@/docs/visibilityColors'
 
 withDefaults(
   defineProps<{
     nodes: DocItem[]
+    visibilityColors?: VisibilityColors
     activeId: string
     /** 嵌套层级，用于缩进 */
     depth?: number
@@ -61,6 +63,7 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
         <div v-show="isOpen(n)" class="doc-nav-children">
           <DocNavTree
             :nodes="n.children!"
+            :visibility-colors="visibilityColors"
             :active-id="activeId"
             :depth="depth + 1"
             @select="onSelect"
@@ -72,11 +75,12 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
       <button
         v-else
         class="doc-nav-item"
+        :style="{ color: titleColor(n.visibility, visibilityColors) }"
+        :title="n.visibility ? n.title + ' · ' + visibilityLabels[n.visibility] : n.title"
         :class="{ active: n.id === activeId }"
         @click="onSelect(n.id)"
       >
         {{ n.title }}
-        <DocAccessBadge v-if="n.superAdminOnly" class="nav-access" />
       </button>
     </li>
   </ul>
@@ -143,9 +147,6 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
   cursor: pointer;
   transition: var(--transition-fast, 0.15s);
   border-left: 3px solid transparent;
-}
-.nav-access {
-  margin-inline-start: 6px;
 }
 .doc-nav-item:hover {
   background: var(--bg-hover, #f3f4f6);

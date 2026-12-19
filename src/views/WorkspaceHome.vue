@@ -66,6 +66,7 @@ const workspaceFormId = useId()
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const DocEntryButton = defineAsyncComponent(() => import('@/components/DocEntryButton.vue'))
 const cloudSyncStore = useCloudSyncStore()
 const marketStore = useMarketStore()
 const workspaceStore = useWorkspaceStore()
@@ -399,7 +400,7 @@ onUnmounted(detachDocumentClickListener)
           <span class="market-label-full">应用市场</span>
           <span class="market-label-short">市场</span>
         </button>
-        <button class="text-action docs-action" @click="router.push('/docs')">文档</button>
+        <DocEntryButton class="text-action docs-action">文档</DocEntryButton>
         <NotificationCenter />
         <LoginDropdown />
       </nav>

@@ -20,20 +20,21 @@
         <span>{{ session.label }}</span> {{ session.index + 1 }} / {{ session.total }}
       </div>
       <div class="bar-actions">
-        <button
-          v-if="!showingQuestion && authStore.isAdmin"
+        <DocEntryButton
+          v-if="!showingQuestion"
+          collection="kb"
+          preferred-document="niuke"
           class="text-button"
           type="button"
           aria-label="知识文档"
           title="知识文档"
-          @click="goDocs"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
             <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
           </svg>
           <span>知识文档</span>
-        </button>
+        </DocEntryButton>
         <button
           class="icon-button settings-button"
           type="button"
@@ -480,7 +481,6 @@ import MarkdownView from '@/components/common/MarkdownViewLazy'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { useToast } from '@/composables/useToast'
 import { STORAGE_KEYS } from '@/config/storage-keys'
-import { docLocation } from '@/docs/api'
 import { api } from '@/lib/request'
 import { getStorage, removeStorage, setStorage } from '@/lib/storage'
 import { useAuthStore } from '@/stores/auth'
@@ -563,6 +563,7 @@ const sortOptions: SelectOption[] = [
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const DocEntryButton = defineAsyncComponent(() => import('@/components/DocEntryButton.vue'))
 const canEditQuestions = computed(() => authStore.isAuthenticated && authStore.isAdmin)
 const { addToast } = useToast()
 const settingsOpen = ref(false)
@@ -1123,7 +1124,6 @@ const getDifficultyLabel = (difficulty: string) =>
   ({ easy: '简单', medium: '中等', hard: '困难' })[difficulty] ?? difficulty
 const getCategoryName = (categoryId: number) =>
   categories.value.find((category) => category.id === categoryId)?.name ?? '未分类'
-const goDocs = () => router.push(docLocation('kb', 'niuke'))
 
 watch(activeView, () => {
   listRequestId++

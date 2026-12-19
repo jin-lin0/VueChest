@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
 import { createPinia, type Pinia } from 'pinia'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
+import { STORAGE_KEYS } from '@/config/storage-keys'
 
 /** 面板加载期间也必须接收并保留热键和事件触发的打开状态。 */
 const mocks = vi.hoisted(() => ({
@@ -47,6 +48,22 @@ vi.mock('@/stores/workspace', () => ({
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ isAdmin: mocks.isAdmin, isAuthenticated: mocks.isAdmin }),
+}))
+
+vi.mock('@/lib/request', () => ({
+  api: {
+    get: async () => ({
+      data: {
+        collections: mocks.isAdmin
+          ? [
+              { id: 'help', name: '帮助中心' },
+              { id: 'kb', name: '知识库' },
+              { id: 's-123456789abcde', name: '团队手册' },
+            ]
+          : [{ id: 'help', name: '帮助中心' }],
+      },
+    }),
+  },
 }))
 
 vi.mock('@/docs/api', async (importOriginal) => ({
@@ -185,15 +202,16 @@ describe('CommandPalette 拆分后的协作契约', () => {
     expect(mocks.fetchDocCatalog.mock.calls.map(([collection]) => collection)).toEqual(['help'])
   })
 
-  it('文档搜索结果根据服务端标记区分超管专属文档和普通知识库文档', async () => {
+  it('文档搜索结果沿用前台配色，权限文字仅在悬停时展示', async () => {
+    mocks.storage.set(STORAGE_KEYS.DOCS_READER_COLORS, { enabled: true, colors: { admin: 'red' } })
     mocks.isAdmin = true
     mocks.fetchDocCatalog.mockImplementation(async (collection) => ({
       folders: [],
       documents:
         collection === 'kb'
           ? [
-              { id: 'private', title: '笔记甲', superAdminOnly: true },
-              { id: 'shared', title: '笔记乙', superAdminOnly: false },
+              { id: 'private', title: '笔记甲', visibility: 'super_admin' },
+              { id: 'shared', title: '笔记乙', visibility: 'admin' },
             ]
           : [],
     }))
@@ -203,8 +221,29 @@ describe('CommandPalette 拆分后的协作契约', () => {
     const items = Array.from(document.querySelectorAll('.palette-item'))
     const kind = (title: string) =>
       items.find((el) => el.textContent?.includes(title))?.querySelector('.item-kind')?.textContent
-    expect(kind('笔记甲')).toBe('仅超管')
+    expect(kind('笔记甲')).toBe('文档')
     expect(kind('笔记乙')).toBe('文档')
+    expect(
+      document.querySelector<HTMLElement>('.palette-item strong[title="管理员"]')?.style.color,
+    ).toBe('var(--danger-text)')
+    expect(
+      document.querySelector<HTMLElement>('.palette-item strong[title="仅超管"]')?.style.color,
+    ).toBe('var(--warning-text)')
+  })
+
+  it('从自定义入口检索文档时使用入口新名称', async () => {
+    mocks.isAdmin = true
+    mocks.fetchDocCatalog.mockImplementation(async (collection) => ({
+      folders: [],
+      documents:
+        collection === 's-123456789abcde'
+          ? [{ id: 'welcome', title: '新同事指南', visibility: 'admin' }]
+          : [],
+    }))
+    await mountPalette()
+    openCommandPalette('团队手册 指南')
+    await vi.waitFor(() => expect(backdrop()?.textContent).toContain('新同事指南'))
+    expect(backdrop()?.textContent).toContain('团队手册')
   })
 
   it('Esc 关闭面板，且不清空 store 之外的持久化内容', async () => {

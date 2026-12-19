@@ -59,6 +59,8 @@ const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
 async function mount(path = '/interview') {
   app?.unmount()
   get.mockImplementation(async (url: string) => {
+    if (url === '/api/docs') return { data: { collections: [{ id: 'kb', name: '知识库' }] } }
+    if (url === '/api/docs/kb') return { data: { documents: [{ id: 'niuke' }] } }
     if (url.endsWith('/categories')) return [{ id: 3, name: 'JavaScript' }]
     if (url.endsWith('/interviews'))
       return [{ url: source, company: '云杉', round: '一面', position: '前端', questions }]
@@ -113,6 +115,7 @@ afterEach(() => {
 it('知识文档入口打开知识库中的牛客面试题库', async () => {
   useAuthStore.mockReturnValueOnce({ isAuthenticated: true, isAdmin: true })
   const router = await mount()
+  await vi.waitFor(() => expect(find('[aria-label="知识文档"]')).toBeTruthy())
   find('[aria-label="知识文档"]')!.click()
   await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/docs'))
   expect(router.currentRoute.value.query).toEqual({ tab: 'kb', doc: 'niuke' })
@@ -261,7 +264,12 @@ it('仅记住进度时可直接继续，题目被删除后移除失效的入口'
   expect(get.mock.calls.some(([url]) => url.includes('/sequence'))).toBe(false)
   expect(cache.has(STORAGE_KEYS.INTERVIEW_FILTERS)).toBe(false)
   await mount()
-  get.mockRejectedValueOnce(Object.assign(new Error('题目不存在'), { status: 404 }))
+  const load = get.getMockImplementation()!
+  get.mockImplementation(async (url: string) => {
+    if (url.startsWith('/api/questions/7'))
+      throw Object.assign(new Error('题目不存在'), { status: 404 })
+    return load(url)
+  })
   find('.resume-question')!.click()
   await vi.waitFor(() => expect(find('.error-state')?.textContent).toContain('题目不存在'))
   expect(cache.has(STORAGE_KEYS.INTERVIEW_PROGRESS)).toBe(false)

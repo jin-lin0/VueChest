@@ -13,8 +13,12 @@ export function readDocsSnapshot() {
         maxBuffer: 64 * 1024 * 1024,
       })
   const snapshot = JSON.parse(json)
-  if (!Array.isArray(snapshot.folders) || !Array.isArray(snapshot.documents)) {
-    throw new Error('文档快照必须包含 folders 和 documents')
+  if (
+    !Array.isArray(snapshot.collections) ||
+    !Array.isArray(snapshot.folders) ||
+    !Array.isArray(snapshot.documents)
+  ) {
+    throw new Error('文档快照必须包含 collections、folders 和 documents')
   }
   return snapshot
 }

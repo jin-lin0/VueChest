@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
-import { Check, ChevronRight, Folder, FolderOpen, Plus, Trash2 } from '@lucide/vue'
-import type { DocCatalog, DocCollection, DocFolder, DocSummary } from '@/docs/api'
+import { Check, ChevronRight, Folder, FolderOpen, Pencil, Plus, Trash2 } from '@lucide/vue'
+import {
+  canStoreDocuments,
+  type DocCatalog,
+  type DocCollection,
+  type DocFolder,
+  type DocSummary,
+} from '@/docs/api'
+import { useTreeDrag } from './useTreeDrag'
+import type { TreeMove, TreeRow } from './treeOrder'
 import type { DocFolderDepth } from '@/docs/types'
-import DocAccessBadge from '@/components/DocAccessBadge.vue'
+import { visibilityLabels } from '@/docs/access'
+import { titleColor, type VisibilityColors } from '@/docs/visibilityColors'
 
 const props = defineProps<{
   catalog: DocCatalog
@@ -13,12 +22,16 @@ const props = defineProps<{
   search?: string
   pickFolder?: boolean
   defaultDepth?: DocFolderDepth
+  visibilityColors?: VisibilityColors
   canDelete?: boolean
   deletePending?: boolean
+  reordering?: boolean
 }>()
 const emit = defineEmits<{
+  reorder: [move: TreeMove]
   open: [id: string]
   create: [folder: string]
+  editFolder: [folder: DocFolder]
   pick: [folder: string]
   delete: [doc: DocSummary]
 }>()
@@ -47,10 +60,17 @@ function openActivePath() {
 
 watch(
   [() => props.catalog.folders, () => props.collection, () => props.defaultDepth],
-  ([catalogFolders, , depth]) => {
-    expanded.clear()
+  ([catalogFolders, collection, depth], [previous, lastCollection, lastDepth]) => {
+    const reset = collection !== lastCollection || depth !== lastDepth
+    if (reset) expanded.clear()
+    else {
+      for (const id of expanded) if (!folders.value.has(id)) expanded.delete(id)
+    }
+    const known = new Set(reset ? [] : previous?.map((folder) => folder.id))
     for (const folder of catalogFolders) {
-      if (depth === '2' || (depth === '1' && folder.parentId === null)) expanded.add(folder.id)
+      if (known.has(folder.id)) continue
+      if (props.pickFolder || depth === '2' || (depth === '1' && folder.parentId === null))
+        expanded.add(folder.id)
     }
     openActivePath()
   },
@@ -59,12 +79,8 @@ watch(
 watch([() => props.activeFolder, () => props.activeDocument], openActivePath)
 
 function canContainDocs(folder: DocFolder) {
-  return props.collection === 'help' || folder.parentId !== null
+  return canStoreDocuments(props.collection, folder)
 }
-
-type TreeRow =
-  | { folder: DocFolder; depth: number; open: boolean; expandable: boolean; documents?: never }
-  | { documents: DocSummary[]; depth: number; folder?: never }
 
 const rows = computed(() => {
   function visit(folder: DocFolder, depth: number, matchingAncestor = false): TreeRow[] {
@@ -79,12 +95,28 @@ const rows = computed(() => {
     if (!match && !documents.length && !children.length) return []
     const expandable = Boolean(children.length || documents.length)
     const open = expandable && (Boolean(keyword.value) || expanded.has(folder.id))
-    const row: TreeRow = { folder, depth, expandable, open }
-    return open ? [row, ...children, { documents, depth: depth + 1 }] : [row]
+    const row: TreeRow = { kind: 'folder', item: folder, depth, expandable, open }
+    return open
+      ? [
+          row,
+          ...children,
+          ...documents.map((item) => ({ kind: 'document' as const, item, depth: depth + 1 })),
+        ]
+      : [row]
   }
   return foldersWithin(null).flatMap((folder) => visit(folder, 0))
 })
 
+const draggable = computed(
+  () => !props.pickFolder && !props.deletePending && !props.reordering && !keyword.value,
+)
+const { drag, start, step } = useTreeDrag({
+  rows,
+  catalog: () => props.catalog,
+  enabled: draggable,
+  expand: (id) => expanded.add(id),
+  submit: (move) => emit('reorder', move),
+})
 function openFolder(folder: DocFolder) {
   if (props.pickFolder && canContainDocs(folder)) {
     emit('pick', folder.id)
@@ -95,78 +127,116 @@ function openFolder(folder: DocFolder) {
 </script>
 
 <template>
-  <ul class="directory-list" aria-label="文档目录">
-    <template v-for="(row, index) in rows" :key="row.folder?.id ?? index">
-      <li v-if="row.folder" class="folder-row" :style="{ '--depth': row.depth }">
+  <ul
+    class="directory-list"
+    :class="{ 'is-dragging': drag }"
+    :aria-busy="reordering"
+    aria-label="文档目录"
+  >
+    <li
+      v-for="(row, index) in rows"
+      :key="row.kind + ':' + row.item.id"
+      :class="[row.kind + '-row', { 'drag-source': drag?.source.item === row.item }]"
+      :data-tree-row="index"
+      :data-drop="drag?.hint?.line === index ? drag.hint.move.position : undefined"
+      :style="{ '--depth': row.depth, '--drop-depth': drag?.hint?.depth }"
+    >
+      <template v-if="row.kind === 'folder'">
         <button
           type="button"
           class="tree-label"
-          :class="{ 'is-active': pickFolder && activeFolder === row.folder.id }"
-          :aria-expanded="row.expandable ? row.open : undefined"
-          :aria-pressed="
-            pickFolder && canContainDocs(row.folder) ? activeFolder === row.folder.id : undefined
+          :aria-keyshortcuts="draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
+          @pointerdown="start($event, index)"
+          @keydown.alt.up.prevent="step(index, -1)"
+          @keydown.alt.down.prevent="step(index, 1)"
+          :class="{ 'is-active': pickFolder && activeFolder === row.item.id }"
+          :aria-expanded="
+            row.expandable && !(pickFolder && canContainDocs(row.item)) ? row.open : undefined
           "
-          :title="row.folder.title"
-          @click="openFolder(row.folder)"
+          :aria-pressed="
+            pickFolder && canContainDocs(row.item) ? activeFolder === row.item.id : undefined
+          "
+          :title="row.item.title"
+          @click="openFolder(row.item)"
         >
           <ChevronRight
             :size="13"
             class="tree-caret"
-            :class="{ 'is-open': row.open, invisible: !row.expandable }"
+            :class="{
+              'is-open': row.open,
+              invisible: !row.expandable || (pickFolder && canContainDocs(row.item)),
+            }"
             aria-hidden="true"
           />
           <component :is="row.open ? FolderOpen : Folder" :size="16" aria-hidden="true" />
-          <span>{{ row.folder.title }}</span>
-          <Check
-            v-if="pickFolder && activeFolder === row.folder.id"
-            :size="15"
-            aria-hidden="true"
-          />
+          <span>{{ row.item.title }}</span>
+          <Check v-if="pickFolder && activeFolder === row.item.id" :size="15" aria-hidden="true" />
         </button>
         <button
-          v-if="!pickFolder && canContainDocs(row.folder)"
+          v-if="!pickFolder"
           type="button"
           class="tree-action"
-          :aria-label="`在「${row.folder.title}」中新建文档`"
-          :title="`在「${row.folder.title}」中新建文档`"
-          @click="emit('create', row.folder.id)"
+          :aria-label="`编辑目录「${row.item.title}」`"
+          title="编辑目录"
+          aria-haspopup="dialog"
+          @click="emit('editFolder', row.item)"
+        >
+          <Pencil :size="14" aria-hidden="true" />
+        </button>
+        <button
+          v-if="!pickFolder && canContainDocs(row.item)"
+          type="button"
+          class="tree-action"
+          :aria-label="`在「${row.item.title}」中新建文档`"
+          :title="`在「${row.item.title}」中新建文档`"
+          @click="emit('create', row.item.id)"
         >
           <Plus :size="16" aria-hidden="true" />
         </button>
-      </li>
-      <template v-else>
-        <li
-          v-for="doc in row.documents"
-          :key="doc.id"
-          class="document-row"
-          :style="{ '--depth': row.depth }"
-        >
-          <button
-            type="button"
-            class="tree-label document-label"
-            :class="{ 'is-active': activeDocument === doc.id }"
-            :aria-current="activeDocument === doc.id ? 'page' : undefined"
-            :title="doc.title"
-            @click="emit('open', doc.id)"
-          >
-            <span>{{ doc.title }}</span>
-            <DocAccessBadge v-if="doc.superAdminOnly" />
-          </button>
-          <button
-            v-if="canDelete"
-            type="button"
-            class="tree-action tree-delete"
-            :aria-label="`删除「${doc.title}」`"
-            :title="`删除「${doc.title}」`"
-            :disabled="deletePending"
-            @click="emit('delete', doc)"
-          >
-            <Trash2 :size="15" aria-hidden="true" />
-          </button>
-        </li>
       </template>
-    </template>
+      <template v-else>
+        <button
+          type="button"
+          class="tree-label document-label"
+          :aria-keyshortcuts="draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined"
+          @pointerdown="start($event, index)"
+          @keydown.alt.up.prevent="step(index, -1)"
+          @keydown.alt.down.prevent="step(index, 1)"
+          :class="{ 'is-active': activeDocument === row.item.id }"
+          :aria-current="activeDocument === row.item.id ? 'page' : undefined"
+          :title="row.item.title + ' · ' + visibilityLabels[row.item.visibility]"
+          :aria-label="row.item.title + ' · ' + visibilityLabels[row.item.visibility]"
+          @click="emit('open', row.item.id)"
+        >
+          <span :style="{ color: titleColor(row.item.visibility, visibilityColors) }">{{
+            row.item.title
+          }}</span>
+        </button>
+        <button
+          v-if="canDelete"
+          type="button"
+          class="tree-action tree-delete"
+          :aria-label="`删除「${row.item.title}」`"
+          :title="`删除「${row.item.title}」`"
+          :disabled="deletePending"
+          @click="emit('delete', row.item)"
+        >
+          <Trash2 :size="15" aria-hidden="true" />
+        </button>
+      </template>
+    </li>
   </ul>
+  <Teleport to="body">
+    <div
+      v-if="drag"
+      class="drag-preview"
+      aria-hidden="true"
+      :style="{ left: drag.x + 'px', top: drag.y + 'px' }"
+    >
+      <Folder v-if="drag.source.kind === 'folder'" :size="14" />
+      <span>{{ drag.source.item.title }}</span>
+    </div>
+  </Teleport>
   <p v-if="!rows.length && keyword" class="tree-empty">没有匹配的文档或目录</p>
 </template>
 
@@ -176,8 +246,75 @@ function openFolder(folder: DocFolder) {
   padding: 0;
   list-style: none;
 }
+.directory-list[aria-busy='true'] {
+  cursor: progress;
+}
+.directory-list.is-dragging,
+.is-dragging button {
+  cursor: grabbing;
+}
+@media (pointer: coarse) {
+  .directory-list .tree-label {
+    min-height: 38px;
+  }
+  .tree-action {
+    min-width: 32px;
+  }
+}
+.drag-source {
+  opacity: 0.4;
+}
+[data-drop='inside'] {
+  background: var(--accent-bg);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  border-radius: 6px;
+}
+[data-drop='before']::before,
+[data-drop='after']::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: calc(5px + var(--drop-depth) * 16px);
+  right: 4px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+[data-drop='before']::before {
+  top: 0;
+}
+[data-drop='after']::after {
+  bottom: 0;
+}
+.drag-preview {
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transform: translate(10px, 12px);
+  pointer-events: none;
+  max-width: min(220px, 65vw);
+  padding: 7px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--bg-card);
+  color: var(--accent-text);
+  box-shadow: var(--shadow-md);
+  font-size: var(--font-size-small);
+}
+.drag-preview span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .folder-row,
 .document-row {
+  position: relative;
+  user-select: none;
+  -webkit-touch-callout: none;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -197,8 +334,8 @@ function openFolder(folder: DocFolder) {
 .tree-label {
   width: 100%;
   min-width: 0;
-  gap: 8px;
-  padding-inline: calc(6px + var(--depth) * 16px) 8px;
+  gap: 5px;
+  padding-inline: calc(2px + var(--depth) * 14px) 4px;
   text-align: left;
   font-size: var(--font-size-small);
 }
@@ -206,7 +343,7 @@ function openFolder(folder: DocFolder) {
   font-weight: 600;
 }
 .document-label {
-  padding-inline-start: calc(34px + var(--depth) * 16px);
+  padding-inline-start: calc(18px + var(--depth) * 14px);
 }
 .tree-label span {
   overflow: hidden;
@@ -237,7 +374,7 @@ function openFolder(folder: DocFolder) {
   font-weight: 600;
 }
 .tree-action {
-  flex: 0 0 34px;
+  flex: 0 0 29px;
   justify-content: center;
 }
 .tree-delete {
@@ -251,7 +388,7 @@ function openFolder(folder: DocFolder) {
   cursor: default;
 }
 @media (hover: hover) and (pointer: fine) {
-  .document-row:not(:hover):not(:has(:focus-visible)) .tree-delete {
+  .directory-list li:not(:hover, :focus-within) .tree-action {
     opacity: 0;
     pointer-events: none;
   }

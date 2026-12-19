@@ -224,12 +224,12 @@ const router = createRouter({
           meta: { title: '文档管理' },
           children: [
             {
-              path: ':collection(help|kb)/new',
+              path: ':collection([a-z][a-z0-9-]*)/new',
               name: 'admin-doc-create',
               component: () => import('../views/admin/DocumentEditor.vue'),
             },
             {
-              path: ':collection(help|kb)/:id/edit',
+              path: ':collection([a-z][a-z0-9-]*)/:id/edit',
               name: 'admin-doc-edit',
               component: () => import('../views/admin/DocumentEditor.vue'),
             },

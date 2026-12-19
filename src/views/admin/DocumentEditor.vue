@@ -12,14 +12,15 @@ import {
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ChevronDown, ExternalLink, FolderOpen, Pencil, Trash2 } from '@lucide/vue'
 import MarkdownEditor from '@/components/common/MarkdownEditor.vue'
-import DocAccessBadge from '@/components/DocAccessBadge.vue'
+import CustomSelect from '@/components/common/CustomSelect.vue'
+import { visibilityLabels, visibilityOptions } from '@/docs/access'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/lib/request'
 import { useAuthStore } from '@/stores/auth'
 import type { DocEditorPreferences } from '@/docs/types'
 import {
-  docCollectionLabels,
+  canStoreDocuments,
   docEditLocation,
   docLocation,
   fetchDoc,
@@ -35,6 +36,7 @@ const props = defineProps<{
   catalog: DocCatalog
   preferences: DocEditorPreferences
   deleting: boolean
+  reordering?: boolean
 }>()
 const emit = defineEmits<{ saved: [doc: DocSummary]; 'request-delete': [doc: DocSummary] }>()
 const route = useRoute()
@@ -49,15 +51,25 @@ const startFolder = computed(() =>
 const bodyEditor = useTemplateRef<InstanceType<typeof MarkdownEditor>>('bodyEditor')
 const titleInput = useTemplateRef<HTMLInputElement>('titleInput')
 
-const form = ref({ folderId: '', title: '', markdown: '', version: 0 })
-const superAdminOnly = ref(false)
+const options = computed(() => visibilityOptions(props.catalog.choices))
+function newForm(folderId = '') {
+  return {
+    folderId,
+    title: '',
+    markdown: '',
+    version: 0,
+    visibility: props.catalog.entry.visibility,
+  }
+}
+const form = ref(newForm())
 const original = shallowRef<typeof form.value>()
 const dirty = computed(
   () =>
     original.value &&
     (form.value.folderId !== original.value.folderId ||
       form.value.title !== original.value.title ||
-      form.value.markdown !== original.value.markdown),
+      form.value.markdown !== original.value.markdown ||
+      form.value.visibility !== original.value.visibility),
 )
 
 const titleRevealed = ref(false)
@@ -66,7 +78,7 @@ const showTitleInput = computed(
 )
 const loading = ref(true)
 const saving = ref(false)
-const busy = computed(() => saving.value || props.deleting)
+const busy = computed(() => saving.value || props.deleting || props.reordering)
 const pickingFolder = ref(false)
 const loadError = ref('')
 const showEditorControls = computed(() => !loading.value && !loadError.value)
@@ -93,19 +105,18 @@ watch(
     loadError.value = ''
     saveError.value = ''
     titleRevealed.value = false
-    superAdminOnly.value = false
+    form.value = newForm()
     original.value = undefined
     try {
       if (docId) {
         const doc = await fetchDoc(props.collection, docId, controller.signal)
         if (controller.signal.aborted) return
-        const { title, folderId, markdown, version } = doc
-        superAdminOnly.value = doc.superAdminOnly
-        form.value = { title, folderId, markdown, version }
+        const { title, folderId, markdown, version, visibility } = doc
+        form.value = { title, folderId, markdown, version, visibility }
       } else {
         const target = props.catalog.folders.find((item) => item.id === folder)
-        const canWrite = target && (props.collection === 'help' || target.parentId)
-        form.value = { folderId: canWrite ? target.id : '', title: '', markdown: '', version: 0 }
+        const canWrite = target && canStoreDocuments(props.collection, target)
+        form.value = newForm(canWrite ? target.id : '')
       }
       original.value = { ...form.value }
     } catch (cause) {
@@ -143,7 +154,7 @@ async function save() {
   bodyEditor.value?.flush()
   if (!dirty.value) return
   saveError.value = ''
-  const { folderId, markdown, version } = form.value
+  const { folderId, markdown, version, visibility } = form.value
   const title = form.value.title.trim()
   if (!title) {
     saveError.value = '请输入文档标题。'
@@ -158,28 +169,49 @@ async function save() {
     saveError.value = '请输入文档正文。'
     return
   }
+  const visibilityChanged = visibility !== original.value?.visibility
+  if (!props.catalog.choices.includes(visibility)) {
+    saveError.value = '当前权限已变化，请保留修改并重新打开文档'
+    return
+  }
   const path = `/api/docs/admin/${props.collection}`
   const editId = id.value
+  const values = {
+    title,
+    folderId,
+    markdown,
+    entryVersion: props.catalog.entry.version,
+    ...(!editId || visibilityChanged ? { visibility } : {}),
+  }
   saving.value = true
   try {
+    const levels = props.catalog.choices
+    if (
+      editId &&
+      original.value &&
+      levels.indexOf(visibility) < levels.indexOf(original.value.visibility)
+    ) {
+      if (!(await confirm(`将「${title}」的可见范围扩大至「${visibilityLabels[visibility]}」吗？`)))
+        return
+    }
     const { data } = editId
       ? await api.put<{ data: DocDetail }>(`${path}/${encodeURIComponent(editId)}`, {
-          title,
-          folderId,
-          markdown,
+          ...values,
           version,
         })
-      : await api.post<{ data: DocDetail }>(path, { title, folderId, markdown })
-    form.value.title = data.title
-    form.value.version = data.version
-    superAdminOnly.value = data.superAdminOnly
+      : await api.post<{ data: DocDetail }>(path, values)
+    if (data.visibility !== visibility) {
+      saveError.value = '返回的文档可见范围与设置不一致，请重新打开文档核对'
+      return
+    }
+    form.value = { ...form.value, title: data.title, version: data.version }
     original.value = { ...form.value }
     emit('saved', {
       id: data.id,
       title: data.title,
       folderId: data.folderId,
       version: data.version,
-      superAdminOnly: data.superAdminOnly,
+      visibility: data.visibility,
     })
     addToast('success', '文档已保存')
     if (!editId) {
@@ -200,14 +232,24 @@ function requestDelete() {
     title: savedDocument.title,
     folderId: savedDocument.folderId,
     version: savedDocument.version,
-    superAdminOnly: superAdminOnly.value,
+    visibility: savedDocument.visibility,
   })
 }
 
 function discardDeletedDocument() {
   original.value = undefined
 }
-defineExpose({ saving, discardDeletedDocument })
+function hasPendingChanges() {
+  bodyEditor.value?.flush()
+  return dirty.value || saving.value
+}
+// 排序或移动会更新版本。读回被影响的文档，避免下次保存时写回旧目录。
+function refreshAfterReorder(documents: DocSummary[]) {
+  if (!id.value || hasPendingChanges()) return
+  const current = documents.find((doc) => doc.id === id.value)
+  if (!current || current.version !== original.value?.version) retry.value++
+}
+defineExpose({ saving, dirty, hasPendingChanges, discardDeletedDocument, refreshAfterReorder })
 
 function confirmLeave() {
   if (props.deleting) return false
@@ -255,12 +297,22 @@ onUnmounted(() => {
         >
           <FolderOpen :size="16" aria-hidden="true" />
           <span
-            >{{ docCollectionLabels[collection]
+            >{{ catalog.entry.name
             }}<template v-if="folderPath"> / {{ folderPath }}</template></span
           >
           <ChevronDown :size="14" aria-hidden="true" />
         </button>
-        <DocAccessBadge v-if="showEditorControls && superAdminOnly" />
+      </div>
+      <div v-if="showEditorControls" class="visibility">
+        <span>文档权限</span>
+        <CustomSelect
+          v-model="form.visibility"
+          :options="options"
+          :disabled="busy || options.length < 2"
+          aria-label="文档权限"
+          size="sm"
+          width="112px"
+        />
       </div>
       <div v-if="showEditorControls" class="writing-actions">
         <span class="save-state" role="status">{{
@@ -373,6 +425,28 @@ onUnmounted(() => {
   align-items: center;
   min-width: 0;
   gap: 8px;
+}
+.visibility {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+}
+@media (max-width: 480px) {
+  .visibility > span {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .writing-header:has(.visibility) {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .writing-header:has(.visibility) .writing-location {
+    flex-basis: 100%;
+  }
 }
 .folder-location {
   display: flex;

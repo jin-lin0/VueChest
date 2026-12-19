@@ -25,7 +25,9 @@ import { getStorage, setStorage } from '@/lib/storage'
 import { useToast } from '@/composables/useToast'
 import { loadBuiltinAppCommandProviders } from '@/apps/app-commands'
 import type { AppCommandOutcome, AppCommandProvider } from '@/lib/app-command'
-import { docCollectionLabels, docLocation, fetchDocCatalog, type DocCollection } from '@/docs/api'
+import { readerColorSettings, titleColor } from '@/docs/visibilityColors'
+import { useDocEntries, visibilityLabels } from '@/docs/access'
+import { docLocation, fetchDocCatalog, type DocCollection } from '@/docs/api'
 
 /** 面板异步加载，显隐由父级 open 控制。 */
 const props = defineProps<{ open: boolean; initialQuery: string }>()
@@ -41,6 +43,7 @@ const appCommandProviders = ref<AppCommandProvider[]>([])
 // 驱动 <Transition> 的内部可见态。immediate 是必要的：热键可能在面板 chunk 尚未加载完时就被按下，
 // 那样组件一挂载 open 就已经是 true，必须立刻可见（这种情形不追求入场动画）。
 const isOpen = ref(false)
+const { entries: docEntries } = useDocEntries(authStore, { enabled: isOpen })
 watch(
   () => props.open,
   (value) => {
@@ -67,6 +70,8 @@ interface CommandItem {
   appKey?: string
   keywords: string
   kindLabel?: string
+  labelColor?: string
+  labelHint?: string
   priority?: number
   disabledReason?: () => string | null
 }
@@ -209,16 +214,17 @@ const navigationCommands = computed<CommandItem[]>(() => {
       route: '/?panel=organize',
       keywords: '整理 应用 工作区',
     },
-    {
+  ]
+  if (docEntries.value?.collections.length)
+    entries.push({
       id: 'nav-docs',
       type: 'navigation',
-      label: '帮助文档',
-      description: '查看使用说明与开发文档',
+      label: '文档中心',
+      description: docEntries.value.collections.map(({ name }) => name).join(' · '),
       icon: BookOpenText,
       route: '/docs',
       keywords: '帮助 文档 docs guide',
-    },
-  ]
+    })
   if (authStore.isAdmin) {
     entries.push({
       id: 'nav-admin',
@@ -257,10 +263,9 @@ const dataCommands = computed<CommandItem[]>(() =>
 )
 
 const docsByCollection = shallowRef<Partial<Record<DocCollection, CommandItem[]>>>({})
-const docsCommands = computed(() => [
-  ...(docsByCollection.value.help ?? []),
-  ...(authStore.isAdmin ? (docsByCollection.value.kb ?? []) : []),
-])
+const docsCommands = computed(
+  () => docEntries.value?.collections.flatMap(({ id }) => docsByCollection.value[id] ?? []) ?? [],
+)
 
 const appActionCommands = computed<CommandItem[]>(() => {
   // App 内的动态命令（如流水线预设）需要在每次打开面板时重新读取。
@@ -406,18 +411,17 @@ watch(query, () => {
 })
 
 watch(
-  [isOpen, () => query.value.trim().length >= 2, () => authStore.isAdmin],
-  ([open, search, admin], _, onCleanup) => {
+  [docEntries, () => query.value.trim().length >= 2],
+  ([access, search], _, onCleanup) => {
     docsByCollection.value = {}
-    if (!open || !search) return
+    if (!access || !search) return
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    const collections: DocCollection[] = admin ? ['help', 'kb'] : ['help']
-    for (const collection of collections) {
+    const colors = readerColorSettings()
+    for (const { id: collection, name: label } of access.collections) {
       void fetchDocCatalog(collection, controller.signal)
         .then(({ documents }) => {
           if (controller.signal.aborted) return
-          const label = docCollectionLabels[collection]
           docsByCollection.value = {
             ...docsByCollection.value,
             [collection]: documents.map((doc) => ({
@@ -428,7 +432,9 @@ watch(
               icon: BookOpenText,
               route: router.resolve(docLocation(collection, doc.id)).fullPath,
               keywords: `文档 ${label} docs guide ${doc.title} ${doc.id}`,
-              kindLabel: doc.superAdminOnly ? '仅超管' : '文档',
+              kindLabel: '文档',
+              labelColor: colors.enabled ? titleColor(doc.visibility, colors.colors) : undefined,
+              labelHint: visibilityLabels[doc.visibility],
             })),
           }
         })
@@ -488,7 +494,9 @@ onUnmounted(() => {
                 <template v-else>{{ item.icon }}</template>
               </span>
               <span class="item-copy">
-                <strong>{{ item.label }}</strong>
+                <strong :style="{ color: item.labelColor }" :title="item.labelHint">{{
+                  item.label
+                }}</strong>
                 <small>{{ item.description }}</small>
               </span>
               <span class="item-kind">

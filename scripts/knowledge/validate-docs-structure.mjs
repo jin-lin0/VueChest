@@ -15,7 +15,8 @@ function validMetadata({ id, title, sortOrder }) {
   )
 }
 
-export function validateDocsStructure({ folders, documents }) {
+export function validateDocsStructure({ collections, folders, documents }) {
+  const entryIds = new Set(collections.map(({ id }) => id))
   const errors = []
   const foldersById = new Map(folders.map((folder) => [folder.id, folder]))
   const documentsById = new Map(documents.map((document) => [document.id, document]))
@@ -24,7 +25,7 @@ export function validateDocsStructure({ folders, documents }) {
 
   for (const folder of folders) {
     const parent = foldersById.get(folder.parentId)
-    if (!validMetadata(folder) || !['help', 'kb'].includes(folder.collection)) {
+    if (!validMetadata(folder) || !entryIds.has(folder.collection)) {
       errors.push(`目录字段无效：${folder.id}`)
     }
     if (
@@ -62,7 +63,7 @@ export function validateDocsStructure({ folders, documents }) {
       if (!targetId) return
       const target = documentsById.get(targetId)
       const targetCollection = target && foldersById.get(target.folderId)?.collection
-      const linkedCollection = searchParams.get('tab') === 'kb' ? 'kb' : 'help'
+      const linkedCollection = searchParams.get('tab') ?? 'help'
       if (targetCollection !== linkedCollection) errors.push(`${id} 的站内链接无效：${token.href}`)
     })
   }

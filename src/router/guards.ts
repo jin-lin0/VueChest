@@ -11,13 +11,6 @@ export function createRouterGuard(router: Router) {
     const requiresSuperAdmin = to.meta.requiresSuperAdmin === true
     const requiresAdmin = to.meta.requiresAdmin === true
 
-    if (to.path === '/docs' && to.query.tab === 'kb') {
-      if (!authStore.isAuthenticated) {
-        return { path: '/login', query: { redirect: to.fullPath } }
-      }
-      if (!authStore.isAdmin) return '/docs'
-    }
-
     if (requiresAuth && !authStore.isAuthenticated) {
       return { path: '/login', query: { redirect: to.fullPath } }
     }

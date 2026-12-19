@@ -18,11 +18,13 @@ import type { DocItem, DocSection } from '../docs/types'
 import { isFolder } from '../docs/types'
 import {
   docEditLocation,
+  isDocCollection,
   docLocation,
   docSections,
   fetchDocCatalog,
   type DocCollection,
 } from '@/docs/api'
+import { useDocEntries, visibilityLabels } from '@/docs/access'
 import { listenForDocChanges } from '@/docs/changes'
 import { useTheme } from '../composables/useTheme'
 import { renderMarkdown, extractToc } from '@/lib/markdown'
@@ -30,9 +32,8 @@ import '@/styles/markdown-editor-typography.css'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import DocNavTree, { DOC_EXPANDED_KEY } from '@/components/DocNavTree.vue'
-import DocAccessBadge from '@/components/DocAccessBadge.vue'
+import { readerColorSettings, titleColor } from '@/docs/visibilityColors'
 import DocSearch from '@/components/DocSearch.vue'
-import SettingsModal from '@/components/common/SettingsModal.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
 import { useAuthStore } from '@/stores'
 import { getStorage, setStorage } from '@/lib/storage'
@@ -40,6 +41,7 @@ import { STORAGE_KEYS } from '@/config/storage-keys'
 
 defineOptions({ name: 'DocsCenter' })
 
+const SettingsModal = defineAsyncComponent(() => import('@/components/common/SettingsModal.vue'))
 const DonatePanel = defineAsyncComponent(() => import('@/components/business/DonatePanel.vue'))
 const DonorsWall = defineAsyncComponent(() => import('@/components/business/DonorsWall.vue'))
 
@@ -59,24 +61,15 @@ provide(DOC_EXPANDED_KEY, expandedMap)
 type DocTab = DocCollection
 type FolderDepthPreference = 'active' | '1' | '2' | '3' | 'all'
 
-interface FolderDepthSettings {
-  help: FolderDepthPreference
-  kb: FolderDepthPreference
-}
-
-const defaultFolderDepthSettings: FolderDepthSettings = { help: 'all', kb: '1' }
+type FolderDepthSettings = Record<DocTab, FolderDepthPreference>
 const validFolderDepths = new Set<FolderDepthPreference>(['active', '1', '2', '3', 'all'])
-const savedFolderDepthSettings = getStorage<Partial<FolderDepthSettings>>(
-  STORAGE_KEYS.DOCS_FOLDER_DEPTH,
-)
-const normalizeFolderDepth = (
-  value: FolderDepthPreference | undefined,
-  fallback: FolderDepthPreference,
-): FolderDepthPreference => (value && validFolderDepths.has(value) ? value : fallback)
 const folderDepthSettings = reactive<FolderDepthSettings>({
-  help: normalizeFolderDepth(savedFolderDepthSettings?.help, defaultFolderDepthSettings.help),
-  kb: normalizeFolderDepth(savedFolderDepthSettings?.kb, defaultFolderDepthSettings.kb),
+  ...getStorage<FolderDepthSettings>(STORAGE_KEYS.DOCS_FOLDER_DEPTH),
 })
+function folderDepthFor(tab: DocTab): FolderDepthPreference {
+  const depth = folderDepthSettings[tab]
+  return depth && validFolderDepths.has(depth) ? depth : tab === 'help' ? 'all' : '1'
+}
 const folderDepthOptions: SelectOption[] = [
   { value: 'active', label: '仅当前路径', icon: '↳' },
   { value: '1', label: '一级目录', icon: '1' },
@@ -85,6 +78,12 @@ const folderDepthOptions: SelectOption[] = [
   { value: 'all', label: '全部层级', icon: '∞' },
 ]
 const settingsOpen = ref(false)
+const DocumentColorSettings = defineAsyncComponent(
+  () => import('@/components/DocumentColorSettings.vue'),
+)
+const colorSettings = reactive(readerColorSettings())
+watch(colorSettings, (settings) => setStorage(STORAGE_KEYS.DOCS_READER_COLORS, { ...settings }))
+const titleColors = computed(() => (colorSettings.enabled ? colorSettings.colors : undefined))
 
 interface FolderContextMenuState {
   node: DocItem
@@ -170,16 +169,29 @@ function toggleAllFolders() {
 // 移动端目录抽屉开关
 const tocOpen = ref(false)
 
-// ---- 顶部 Tab：帮助中心 / 知识库 ----
-const canAccessKnowledgeBase = computed(() => authStore.isAdmin)
+// ---- 文档入口 ----
+const { entries, error: entryError, reload: reloadEntries } = useDocEntries(authStore)
+const available = computed(() => entries.value?.collections ?? [])
 const sections = shallowRef<Partial<Record<DocTab, DocSection[]>>>({})
 const catalogLoading = ref(true)
 const catalogError = ref('')
-const catalogRevision = reactive({ help: 0, kb: 0 })
-const loadedRevision = { help: -1, kb: -1 }
-const isKnowledgeRoute = computed(() => route.query.tab === 'kb')
-const activeTab = computed<DocTab>(() =>
-  canAccessKnowledgeBase.value && isKnowledgeRoute.value ? 'kb' : 'help',
+const catalogRevision = reactive<Record<DocTab, number>>({})
+const loadedRevision: Record<DocTab, number> = {}
+function invalidateCatalog(tab: DocTab) {
+  catalogRevision[tab] = (catalogRevision[tab] ?? 0) + 1
+}
+const activeTab = computed<DocTab>(() => {
+  if (isDocCollection(route.query.tab)) return route.query.tab
+  if (route.query.doc) return 'help'
+  return available.value[0]?.id ?? 'help'
+})
+const activeEntry = computed(() => available.value.find(({ id }) => id === activeTab.value))
+const canEnter = computed(() => !!activeEntry.value)
+const entryOptions = computed(() =>
+  available.value.map(({ id, name }) => ({ value: id, label: name })),
+)
+const useEntryPicker = computed(
+  () => available.value.length > 2 || available.value.some(({ name }) => name.length > 5),
 )
 const currentSections = computed(() => sectionsOf(activeTab.value))
 const currentAllDocs = computed(() => flattenDocs(currentSections.value.flatMap((s) => s.items)))
@@ -200,7 +212,7 @@ function applyFolderDepth(tab: DocTab) {
   if (!sections.length) return false
 
   folderIdsOfSections(sections).forEach((id) => (expandedMap[id] = false))
-  folderIdsOfSections(sections, folderDepthLimit(folderDepthSettings[tab])).forEach(
+  folderIdsOfSections(sections, folderDepthLimit(folderDepthFor(tab))).forEach(
     (id) => (expandedMap[id] = true),
   )
   if (activeTab.value === tab && activeDoc.value?.id) ensureAncestorsOpen(activeDoc.value.id)
@@ -226,8 +238,8 @@ function updateFolderDepth(tab: DocTab, value: string | number) {
   }
 }
 
-function selectTab(tab: DocTab) {
-  navigateDoc(tab)
+function selectTab(tab: string | number | null) {
+  if (isDocCollection(tab)) navigateDoc(tab)
 }
 
 const activeDoc = computed(() => {
@@ -238,6 +250,7 @@ const activeDoc = computed(() => {
     : currentAllDocs.value.find(hasBody)
 })
 
+const activeTitleColor = computed(() => titleColor(activeDoc.value?.visibility, titleColors.value))
 const activeContent = ref('')
 const docLoading = ref(false)
 const docLoadError = ref('')
@@ -336,12 +349,26 @@ watch(
   },
   { immediate: true },
 )
+// 两个目录都可能含超管文档，切换身份时不能复用之前的目录和正文。
 watch(
-  [activeTab, () => catalogRevision[activeTab.value]],
+  entries,
+  () => {
+    sections.value = {}
+    initializedFolderDefaults.clear()
+  },
+  { flush: 'sync' },
+)
+watch(
+  [activeTab, () => catalogRevision[activeTab.value] ?? 0, entries, entryError],
   async ([tab, revision], _, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    catalogError.value = ''
+    catalogError.value = entryError.value
+    if (!canEnter.value) {
+      catalogLoading.value = !entries.value && !entryError.value
+      if (entries.value) catalogError.value = '入口不存在或无权访问'
+      return
+    }
     catalogLoading.value = !sections.value[tab]
     try {
       if (!sections.value[tab] || revision !== loadedRevision[tab]) {
@@ -369,23 +396,10 @@ watch(
   },
   { flush: 'post' },
 )
-watch(
-  canAccessKnowledgeBase,
-  (canAccess, _, onCleanup) => {
-    if (canAccess) {
-      onCleanup(
-        listenForDocChanges((tab) => {
-          catalogRevision[tab]++
-        }),
-      )
-    } else {
-      sections.value = { help: sections.value.help }
-      initializedFolderDefaults.delete('kb')
-      if (isKnowledgeRoute.value) router.replace('/docs')
-    }
-  },
-  { immediate: true },
-)
+const stopListening = listenForDocChanges((tab) => {
+  if (tab !== 'entries') invalidateCatalog(tab)
+})
+onUnmounted(stopListening)
 onMounted(() => {
   // 帮助中心默认全开；知识库默认只开一级分类，再补开当前文档所在路径。
   initializeFolderDefaults(activeTab.value)
@@ -473,21 +487,27 @@ function onContentClick(event: MouseEvent) {
           <span class="docs-title">VueChest 文档中心</span>
         </div>
       </div>
-      <nav class="docs-tabs">
+      <CustomSelect
+        v-if="useEntryPicker"
+        :model-value="activeEntry?.id ?? null"
+        :options="entryOptions"
+        :searchable="available.length > 6"
+        aria-label="文档入口"
+        placeholder="选择文档入口"
+        width="clamp(100px, calc(100vw - 244px), 186px)"
+        size="sm"
+        @update:model-value="selectTab"
+      />
+      <nav v-else class="docs-tabs">
         <button
+          v-for="{ id, name } in available"
+          :title="name"
+          :key="id"
           class="docs-tab"
-          :class="{ active: activeTab === 'help' }"
-          @click="selectTab('help')"
+          :class="{ active: activeTab === id }"
+          @click="selectTab(id)"
         >
-          帮助中心
-        </button>
-        <button
-          v-if="canAccessKnowledgeBase"
-          class="docs-tab"
-          :class="{ active: activeTab === 'kb' }"
-          @click="selectTab('kb')"
-        >
-          知识库
+          {{ name }}
         </button>
       </nav>
       <div class="docs-header-actions">
@@ -537,27 +557,25 @@ function onContentClick(event: MouseEvent) {
       </div>
     </header>
 
-    <SettingsModal v-model:open="settingsOpen" title="目录设置" :width="440">
+    <SettingsModal v-if="settingsOpen" v-model:open="settingsOpen" title="目录设置" :width="440">
+      <section v-if="entries?.levels?.length">
+        <SettingRow v-model="colorSettings.enabled" label="颜色区分文档权限" />
+        <DocumentColorSettings
+          v-if="colorSettings.enabled"
+          v-model="colorSettings.colors"
+          :levels="entries.levels"
+        />
+      </section>
       <section>
         <h3>默认展开层级</h3>
-        <SettingRow label="帮助中心">
+        <SettingRow v-for="{ id, name } in available" :key="id" :label="name">
           <CustomSelect
-            v-model="folderDepthSettings.help"
+            :model-value="folderDepthFor(id)"
             :options="folderDepthOptions"
-            aria-label="帮助中心默认展开层级"
+            :aria-label="name + '默认展开层级'"
             size="sm"
             width="min(164px, 48vw)"
-            @change="updateFolderDepth('help', $event)"
-          />
-        </SettingRow>
-        <SettingRow v-if="canAccessKnowledgeBase" label="知识库">
-          <CustomSelect
-            v-model="folderDepthSettings.kb"
-            :options="folderDepthOptions"
-            aria-label="知识库默认展开层级"
-            size="sm"
-            width="min(164px, 48vw)"
-            @change="updateFolderDepth('kb', $event)"
+            @change="updateFolderDepth(id, $event)"
           />
         </SettingRow>
       </section>
@@ -608,16 +626,18 @@ function onContentClick(event: MouseEvent) {
           v-if="currentSections.length"
           :key="activeTab"
           :sections="currentSections"
+          :visibility-colors="titleColors"
           :headings="toc"
           @select="selectDoc"
           @heading="selectHeading"
         >
-          <nav :aria-label="activeTab === 'kb' ? '知识库目录' : '帮助中心目录'">
+          <nav :aria-label="(activeEntry?.name ?? '') + '目录'">
             <section v-for="section in currentSections" :key="section.id" class="docs-nav-section">
               <!-- 每个 section 本身作为可折叠的主文件夹；展开后才是里面的子目录/文档 -->
               <DocNavTree
                 :nodes="[{ id: section.id, title: section.title, children: section.items }]"
                 :active-id="activeDoc?.id ?? ''"
+                :visibility-colors="titleColors"
                 @select="selectDoc"
                 @folder-contextmenu="openFolderContextMenu"
               />
@@ -675,7 +695,11 @@ function onContentClick(event: MouseEvent) {
         </div>
         <div v-else-if="catalogError" class="docs-loading error" role="alert">
           <strong>{{ catalogError }}</strong>
-          <button type="button" class="docs-header-btn" @click="catalogRevision[activeTab]++">
+          <button
+            type="button"
+            class="docs-header-btn"
+            @click="canEnter ? invalidateCatalog(activeTab) : reloadEntries()"
+          >
             重试
           </button>
         </div>
@@ -694,8 +718,19 @@ function onContentClick(event: MouseEvent) {
             返回目录
           </button>
         </div>
-        <article v-else class="docs-content" ref="contentRef" @click="onContentClick">
-          <DocAccessBadge v-if="activeDoc.superAdminOnly" class="reading-access" />
+        <article
+          v-else
+          class="docs-content"
+          ref="contentRef"
+          @click="onContentClick"
+          :class="{ 'colored-title': activeTitleColor }"
+          :aria-label="
+            activeDoc.visibility
+              ? activeDoc.title + ' · ' + visibilityLabels[activeDoc.visibility]
+              : activeDoc.title
+          "
+          :style="{ '--doc-heading-color': activeTitleColor }"
+        >
           <h1 v-if="!/^<h1[\s>]/i.test(html.trimStart())">{{ activeDoc.title }}</h1>
           <div v-html="html"></div>
         </article>
@@ -746,9 +781,10 @@ function onContentClick(event: MouseEvent) {
   position: sticky;
   top: 0;
   z-index: 10;
-  display: flex;
+  /* 入口保持在中轴，右侧编辑按钮显隐不改变中间列的位置。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   padding: var(--space-3) var(--space-6);
   background: var(--bg-glass);
   backdrop-filter: blur(12px);
@@ -774,6 +810,7 @@ function onContentClick(event: MouseEvent) {
 
 /* ---------- 顶部 Tab（帮助中心 / 知识库） ---------- */
 .docs-tabs {
+  max-width: max(100px, calc(100vw - 244px));
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -783,6 +820,9 @@ function onContentClick(event: MouseEvent) {
   padding: 3px;
 }
 .docs-tab {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border: none;
   background: transparent;
   color: var(--text-secondary);
@@ -862,6 +902,7 @@ function onContentClick(event: MouseEvent) {
 }
 
 .docs-header-actions {
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1110,9 +1151,9 @@ function onContentClick(event: MouseEvent) {
   padding: var(--space-8);
   box-shadow: var(--shadow-sm);
 }
-.reading-access {
-  float: inline-end;
-  margin: var(--space-2) 0 var(--space-2) var(--space-3);
+.docs-content.colored-title > h1,
+.docs-content.colored-title > div :deep(> h1:first-child) {
+  color: var(--doc-heading-color);
 }
 .docs-content {
   width: 100%;
@@ -1310,6 +1351,11 @@ function onContentClick(event: MouseEvent) {
   }
 }
 
+@media (max-width: 600px) {
+  .docs-edit span {
+    display: none;
+  }
+}
 @media (max-width: 520px) {
   .docs-header {
     padding-inline: var(--space-2);
@@ -1320,9 +1366,6 @@ function onContentClick(event: MouseEvent) {
   }
   .docs-tab {
     padding-inline: var(--space-2);
-  }
-  .docs-edit span {
-    display: none;
   }
   .docs-edit,
   .docs-settings,

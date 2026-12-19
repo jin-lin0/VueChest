@@ -11,7 +11,19 @@ import {
   watch,
 } from 'vue'
 import { isNavigationFailure, useRoute, useRouter } from 'vue-router'
-import { BookOpenText, PanelLeftOpen, Plus, Search, Settings } from '@lucide/vue'
+import {
+  BookOpenText,
+  BookPlus,
+  FolderPlus,
+  LoaderCircle,
+  Pencil,
+  Library,
+  PanelLeftOpen,
+  Plus,
+  Search,
+  Settings,
+  ShieldCheck,
+} from '@lucide/vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import Drawer from '@/components/common/Drawer.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
@@ -24,17 +36,25 @@ import { api } from '@/lib/request'
 import { getStorage, setStorage } from '@/lib/storage'
 import { useAuthStore } from '@/stores/auth'
 import type { DocEditorPreferences } from '@/docs/types'
+import { useDocEntries, visibilityLabels, type DocEntry } from '@/docs/access'
 import { notifyDocsChanged } from '@/docs/changes'
 import {
-  docCollectionLabels,
+  canStoreDocuments,
   docEditLocation,
+  docManagementLocation,
   fetchDocCatalog,
   type DocCatalog,
   type DocCollection,
+  type DocFolder,
   type DocSummary,
 } from '@/docs/api'
+import { readVisibilityColors } from '@/docs/visibilityColors'
+import DocumentEntryDialog from './docs/DocumentEntryDialog.vue'
+import DocumentFolderDialog from './docs/DocumentFolderDialog.vue'
+import DocumentColorSettings from '@/components/DocumentColorSettings.vue'
 import DocumentFolderPicker from './docs/DocumentFolderPicker.vue'
 import DocumentTree from './docs/DocumentTree.vue'
+import { previewOrder, type TreeMove } from './docs/treeOrder'
 import type DocumentEditor from './DocumentEditor.vue'
 
 defineProps<{ actionsId: string }>()
@@ -43,14 +63,45 @@ const router = useRouter()
 const authStore = useAuthStore()
 const { confirm } = useConfirm()
 const { addToast } = useToast()
-const collections = ['help', 'kb'] as const
-const collection = computed<DocCollection>(() =>
-  (route.params.collection ?? route.query.tab) === 'kb' ? 'kb' : 'help',
+const activeEditor = useTemplateRef<InstanceType<typeof DocumentEditor>>('activeEditor')
+const editorBusy = computed(() => Boolean(activeEditor.value?.saving || activeEditor.value?.dirty))
+const pendingOrder = shallowRef<{ snapshot: DocCatalog; preview: DocCatalog }>()
+const reordering = computed(() => !!pendingOrder.value)
+const entryDialog = shallowRef<{ entry?: DocEntry }>()
+const folderDialog = shallowRef<{ catalog: DocCatalog; folder?: DocFolder }>()
+const {
+  entries,
+  error: entryError,
+  reload,
+} = useDocEntries(authStore, {
+  deferRefresh: computed(
+    () => reordering.value || editorBusy.value || !!entryDialog.value || !!folderDialog.value,
+  ),
+})
+const collectionOptions = computed(() =>
+  (entries.value?.collections ?? []).map(({ id, name }) => ({
+    value: id,
+    label: name,
+  })),
+)
+const collection = computed<DocCollection>(() => {
+  const tab = route.params.collection ?? route.query.tab
+  if (typeof tab === 'string') return tab
+  return collectionOptions.value[0]?.value ?? 'help'
+})
+const canEnter = computed(() =>
+  collectionOptions.value.some(({ value }) => value === collection.value),
 )
 const activeId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''))
 const editing = computed(() => route.name === 'admin-doc-edit' || route.name === 'admin-doc-create')
 const catalog = shallowRef<DocCatalog>()
-const activeEditor = useTemplateRef<InstanceType<typeof DocumentEditor>>('activeEditor')
+const canCreateDoc = computed(() =>
+  catalog.value?.folders.some((folder) => canStoreDocuments(collection.value, folder)),
+)
+const revealedFolder = ref<string>()
+watch([activeId, collection, () => route.query.folder], () => {
+  revealedFolder.value = undefined
+})
 const deletingId = ref('')
 const activeFolder = computed(
   () =>
@@ -60,7 +111,7 @@ const activeFolder = computed(
 const query = ref('')
 const loading = ref(true)
 const error = ref('')
-const retry = ref(0)
+
 const pickingFolder = ref(false)
 const sidebarOpen = ref(false)
 const directoryCollapsed = ref(false)
@@ -81,6 +132,8 @@ const savedDepth = savedPreferences?.folderDepth
 const preferences = shallowRef<DocEditorPreferences>({
   defaultMode: savedPreferences?.defaultMode === 'source' ? 'source' : 'visual',
   folderDepth: savedDepth === 'active' || savedDepth === '2' ? savedDepth : '1',
+  colorByVisibility: savedPreferences?.colorByVisibility === true,
+  visibilityColors: readVisibilityColors(savedPreferences?.visibilityColors),
   hideTitle: savedPreferences?.hideTitle === true,
   hideModeSwitcher: savedPreferences?.hideModeSwitcher === true,
 })
@@ -114,7 +167,7 @@ onMounted(() => compactLayout.addEventListener('change', updateCompact))
 onUnmounted(() => compactLayout.removeEventListener('change', updateCompact))
 
 watch(
-  [collection, retry],
+  [collection, entries, entryError],
   async ([tab], _, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
@@ -122,6 +175,16 @@ watch(
     loading.value = true
     error.value = ''
     query.value = ''
+    if (!canEnter.value) {
+      loading.value = !entries.value && !entryError.value
+      if (entryError.value) error.value = entryError.value
+      else if (
+        entries.value &&
+        (collectionOptions.value.length || editing.value || route.query.tab)
+      )
+        error.value = '入口不存在或无权访问'
+      return
+    }
     try {
       const result = await fetchDocCatalog(tab, controller.signal)
       if (!controller.signal.aborted) catalog.value = result
@@ -135,12 +198,121 @@ watch(
   { immediate: true },
 )
 
-async function pickCollection(tab: DocCollection) {
-  if (tab === collection.value) return
-  const result = await router.push({
-    name: 'admin-docs',
-    query: { tab: tab === 'kb' ? 'kb' : undefined },
-  })
+function openEntryDialog(entry?: DocEntry) {
+  if (reordering.value) return
+  if (activeEditor.value?.hasPendingChanges()) {
+    addToast('info', '请先保存文档修改')
+    return
+  }
+  entryDialog.value = { entry }
+}
+
+function openFolderDialog(folder?: DocFolder) {
+  if (!catalog.value || deletingId.value || reordering.value) return
+  if (activeEditor.value?.hasPendingChanges()) {
+    addToast('info', '请先保存文档修改')
+    return
+  }
+  folderDialog.value = { catalog: catalog.value, folder }
+}
+
+let refreshRound = 0
+async function refreshCatalog(snapshot: DocCatalog) {
+  const round = ++refreshRound
+  const isCurrent = () => catalog.value === snapshot && round === refreshRound
+  try {
+    const result = await fetchDocCatalog(snapshot.entry.id)
+    if (isCurrent()) catalog.value = result
+  } catch {
+    if (isCurrent()) addToast('error', '目录刷新失败，请刷新页面核对')
+  }
+}
+
+async function reorderTree(move: TreeMove) {
+  const snapshot = catalog.value
+  if (!snapshot || reordering.value || deletingId.value || query.value.trim()) return
+  if (activeEditor.value?.hasPendingChanges()) {
+    addToast('info', '请先保存文档修改')
+    return
+  }
+  const { id: tab, version: entryVersion } = snapshot.entry
+  const preview = previewOrder(snapshot, move)
+  pendingOrder.value = { snapshot, preview }
+  if (move.kind === 'document')
+    revealedFolder.value = preview.documents.find((doc) => doc.id === move.id)?.folderId
+  refreshRound++
+  try {
+    const { data } = await api.put<{ data: DocCatalog }>(`/api/docs/admin/order/${tab}`, {
+      ...move,
+      entryVersion,
+    })
+    if (data.entry.id !== tab || data.entry.version !== entryVersion)
+      throw new Error('入口已变更，请刷新核对')
+    notifyDocsChanged(tab)
+    if (catalog.value !== snapshot) return
+    catalog.value = data
+    if (move.kind === 'document')
+      revealedFolder.value = data.documents.find((doc) => doc.id === move.id)?.folderId
+    activeEditor.value?.refreshAfterReorder(data.documents)
+  } catch (cause) {
+    if (catalog.value !== snapshot) return
+    addToast('error', cause instanceof Error ? cause.message : '排序保存失败')
+    // 请求失败也可能是响应丢失，按服务端最新结果恢复目录。
+    await refreshCatalog(snapshot)
+    if (collection.value === tab && catalog.value)
+      activeEditor.value?.refreshAfterReorder(catalog.value.documents)
+  } finally {
+    pendingOrder.value = undefined
+  }
+}
+
+async function folderChanged(id: string, deleted = false) {
+  const dialog = folderDialog.value
+  if (!dialog) return
+  folderDialog.value = undefined
+  const tab = dialog.catalog.entry.id
+  notifyDocsChanged(tab)
+  addToast('success', deleted ? '目录已删除' : dialog.folder ? '目录已更新' : '目录已创建')
+  if (collection.value !== tab || !catalog.value) return
+  query.value = ''
+  revealedFolder.value = deleted ? undefined : id
+  await refreshCatalog(catalog.value)
+  if (
+    collection.value === tab &&
+    route.name === 'admin-doc-create' &&
+    route.query.folder === id &&
+    (deleted ||
+      !catalog.value?.folders.some((folder) => folder.id === id && canStoreDocuments(tab, folder)))
+  ) {
+    await router.replace(docManagementLocation(tab))
+  }
+}
+
+async function entrySaved(entry: DocEntry) {
+  const created = !entryDialog.value?.entry
+  entryDialog.value = undefined
+  if (!notifyDocsChanged('entries')) reload()
+  addToast('success', created ? '入口已创建' : '入口已更新')
+  if (created) {
+    sidebarOpen.value = false
+    directoryCollapsed.value = false
+    await router.push(docManagementLocation(entry.id))
+  }
+}
+
+async function entryDeleted(id: DocCollection) {
+  entryDialog.value = undefined
+  sidebarOpen.value = false
+  const next = entries.value?.collections.find((entry) => entry.id !== id)
+  if (!notifyDocsChanged('entries')) reload()
+  addToast('success', '入口已删除')
+  await router.replace(next ? docManagementLocation(next.id) : { name: 'admin-docs' })
+}
+
+async function pickCollection(value: string | number | null) {
+  const tab = collectionOptions.value.find((option) => option.value === value)?.value
+  if (!tab || tab === collection.value) return
+  const result = await router.push(docManagementLocation(tab))
   if (!isNavigationFailure(result)) sidebarOpen.value = false
 }
 
@@ -166,9 +338,11 @@ function updateCatalog(doc: DocSummary) {
   if (!catalog.value) return
   const documents = [...catalog.value.documents]
   const index = documents.findIndex(({ id }) => id === doc.id)
+  const movedOrCreated = documents[index]?.folderId !== doc.folderId
   if (index < 0) documents.push(doc)
   else documents[index] = doc
-  catalog.value = { ...catalog.value, documents }
+  catalog.value = { ...catalog.value, documents, canDeleteEntry: false }
+  if (movedOrCreated) void refreshCatalog(catalog.value)
 }
 
 async function removeDocument(doc: DocSummary) {
@@ -194,17 +368,21 @@ async function removeDocument(doc: DocSummary) {
   }
   notifyDocsChanged(tab)
   if (collection.value === tab && catalog.value) {
+    const documents = catalog.value.documents.filter(({ id }) => id !== doc.id)
+    // 只有超管可删除文档，其目录涵盖所有级别。删除入口前服务端仍会加锁查空。
     catalog.value = {
       ...catalog.value,
-      documents: catalog.value.documents.filter(({ id }) => id !== doc.id),
+      documents,
+      canDeleteEntry: authStore.isSuperAdmin && documents.length === 0,
     }
+    void refreshCatalog(catalog.value)
   }
   addToast('success', '文档已删除')
   if (isActive()) {
     activeEditor.value?.discardDeletedDocument()
     sidebarOpen.value = false
     await nextTick()
-    await router.replace({ name: 'admin-docs', query: { tab: tab === 'kb' ? 'kb' : undefined } })
+    await router.replace(docManagementLocation(tab))
   }
 }
 </script>
@@ -215,18 +393,48 @@ async function removeDocument(doc: DocSummary) {
     :class="{ compact: isCompact, 'directory-collapsed': !isCompact && directoryCollapsed }"
   >
     <Teleport :to="`#${actionsId}`" defer>
-      <button
-        ref="settingsTrigger"
-        class="vc-doc-button doc-settings-trigger"
-        type="button"
-        title="文档编辑设置"
-        aria-label="文档编辑设置"
-        aria-haspopup="dialog"
-        @click="settingsOpen = true"
-      >
-        <Settings :size="17" aria-hidden="true" /><span>设置</span>
-      </button>
+      <div class="entry-actions">
+        <button
+          v-if="entries?.choices.length"
+          type="button"
+          class="vc-doc-button doc-settings-trigger"
+          title="新建入口"
+          aria-label="新建入口"
+          aria-haspopup="dialog"
+          @click="openEntryDialog()"
+        >
+          <BookPlus :size="17" aria-hidden="true" /><span>新建入口</span>
+        </button>
+        <button
+          ref="settingsTrigger"
+          class="vc-doc-button doc-settings-trigger"
+          type="button"
+          title="文档编辑设置"
+          aria-label="文档编辑设置"
+          aria-haspopup="dialog"
+          @click="settingsOpen = true"
+        >
+          <Settings :size="17" aria-hidden="true" /><span>设置</span>
+        </button>
+      </div>
     </Teleport>
+    <DocumentEntryDialog
+      v-if="entryDialog && entries"
+      :entry="entryDialog.entry"
+      :choices="entries.choices"
+      :can-delete="!!catalog?.canDeleteEntry && catalog.entry.id === entryDialog.entry?.id"
+      @deleted="entryDeleted"
+      @close="entryDialog = undefined"
+      @saved="entrySaved"
+    />
+    <DocumentFolderDialog
+      v-if="folderDialog"
+      :catalog="folderDialog.catalog"
+      :folder="folderDialog.folder"
+      @saved="folderChanged"
+      @deleted="folderChanged($event, true)"
+      @close="folderDialog = undefined"
+    />
     <MarkdownEditorSettings
       v-model="preferences"
       v-model:open="settingsOpen"
@@ -244,6 +452,12 @@ async function removeDocument(doc: DocSummary) {
             @change="draft.folderDepth = $event === 'active' || $event === '2' ? $event : '1'"
           />
         </SettingRow>
+        <SettingRow v-model="draft.colorByVisibility" label="颜色区分文档权限" />
+        <DocumentColorSettings
+          v-if="draft.colorByVisibility && entries?.choices.length"
+          v-model="draft.visibilityColors"
+          :levels="entries.choices"
+        />
         <SettingRow v-model="draft.hideTitle" label="隐藏文档标题栏" />
       </template>
     </MarkdownEditorSettings>
@@ -253,20 +467,46 @@ async function removeDocument(doc: DocSummary) {
       @close="sidebarOpen = false"
     >
       <div :id="directoryId" class="workspace-directory" :inert="!isCompact && directoryCollapsed">
-        <div class="collection-tabs" role="group" aria-label="文档类型">
+        <header v-if="collectionOptions.length" class="directory-heading">
+          <div class="collection-picker">
+            <Library class="collection-icon" :size="18" aria-hidden="true" />
+            <CustomSelect
+              :model-value="canEnter ? collection : null"
+              :options="collectionOptions"
+              :disabled="collectionOptions.length === 1 && canEnter"
+              :searchable="collectionOptions.length > 6"
+              aria-label="文档入口"
+              placeholder="选择文档入口"
+              block
+              @update:model-value="pickCollection"
+            />
+          </div>
           <button
-            v-for="tab in collections"
-            :key="tab"
+            v-if="catalog"
             type="button"
-            :aria-pressed="tab === collection"
-            @click="pickCollection(tab)"
+            class="entry-access"
+            aria-haspopup="dialog"
+            aria-label="编辑入口"
+            :title="'编辑入口 · ' + catalog.entry.name"
+            @click="openEntryDialog(catalog.entry)"
           >
-            {{ docCollectionLabels[tab] }}
+            <span><ShieldCheck :size="15" aria-hidden="true" />入口最低权限</span>
+            <span
+              >{{ visibilityLabels[catalog.entry.visibility]
+              }}<Pencil :size="14" aria-hidden="true"
+            /></span>
           </button>
-        </div>
-        <div class="directory-tools">
+        </header>
+        <div v-if="catalog" class="directory-tools">
           <label class="directory-search">
-            <Search :size="15" aria-hidden="true" />
+            <LoaderCircle
+              v-if="reordering"
+              class="order-spinner"
+              :size="15"
+              role="status"
+              aria-label="正在保存排序"
+            />
+            <Search v-else :size="15" aria-hidden="true" />
             <input
               v-model="query"
               type="search"
@@ -277,9 +517,19 @@ async function removeDocument(doc: DocSummary) {
           <button
             type="button"
             class="vc-doc-button directory-create"
+            aria-label="新建目录"
+            title="新建目录"
+            aria-haspopup="dialog"
+            @click="openFolderDialog()"
+          >
+            <FolderPlus :size="17" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="vc-doc-button directory-create"
             title="新建文档"
             aria-label="新建文档"
-            :disabled="!catalog?.folders.length"
+            :disabled="!canCreateDoc"
             @click="pickingFolder = true"
           >
             <Plus :size="19" aria-hidden="true" />
@@ -288,18 +538,24 @@ async function removeDocument(doc: DocSummary) {
         <nav
           v-if="catalog?.folders.length"
           class="directory-tree"
-          :aria-label="docCollectionLabels[collection] + '目录'"
+          :aria-label="catalog.entry.name + '目录'"
         >
           <DocumentTree
-            :catalog="catalog"
+            :catalog="pendingOrder?.snapshot === catalog ? pendingOrder.preview : catalog"
             :collection="collection"
-            :active-folder="activeFolder"
+            :active-folder="revealedFolder ?? activeFolder"
             :active-document="activeId"
             :search="query"
             :default-depth="preferences.folderDepth"
+            :visibility-colors="
+              preferences.colorByVisibility ? preferences.visibilityColors : undefined
+            "
             :can-delete="authStore.isSuperAdmin"
-            :delete-pending="Boolean(deletingId)"
+            :delete-pending="Boolean(deletingId) || reordering"
+            :reordering="reordering"
+            @reorder="reorderTree"
             @create="createDocument"
+            @edit-folder="openFolderDialog"
             @open="openDocument"
             @delete="removeDocument"
           />
@@ -307,9 +563,11 @@ async function removeDocument(doc: DocSummary) {
         <p v-else-if="loading" class="directory-message" role="status">正在加载目录</p>
         <div v-else-if="error" class="directory-message" role="alert">
           <p>{{ error }}</p>
-          <button type="button" class="vc-doc-button" @click="retry++">重试</button>
+          <button type="button" class="vc-doc-button" @click="reload">重试</button>
         </div>
-        <p v-else class="directory-message">暂无目录</p>
+        <p v-else class="directory-message">
+          {{ collectionOptions.length ? '暂无目录' : '暂无可用入口' }}
+        </p>
       </div>
       <SidebarEdgeToggle
         v-if="!isCompact && !directoryCollapsed"
@@ -332,6 +590,7 @@ async function removeDocument(doc: DocSummary) {
           :collection="collection"
           :catalog="catalog"
           :preferences="preferences"
+          :reordering="reordering"
           :deleting="Boolean(deletingId) && deletingId === activeId"
           @saved="updateCatalog"
           @request-delete="removeDocument"
@@ -352,16 +611,20 @@ async function removeDocument(doc: DocSummary) {
           </template>
         </component>
         <div v-else class="workspace-empty">
-          <template v-if="!Component && catalog?.folders.length">
-            <BookOpenText :size="27" :stroke-width="1.5" aria-hidden="true" />
-            <p>从目录打开文档</p>
+          <template v-if="!Component && catalog">
+            <div class="collection-cover" aria-hidden="true">
+              <BookOpenText :size="30" :stroke-width="1.6" />
+            </div>
+            <h2>{{ catalog.entry.name }}</h2>
+            <p>{{ catalog.folders.length }} 个目录 · {{ catalog.documents.length }} 篇文档</p>
           </template>
           <p v-else-if="loading" role="status">正在加载文档目录</p>
+          <p v-else-if="!error && !collectionOptions.length">暂无可用入口</p>
           <button
             v-else-if="error && isCompact"
             class="vc-doc-button"
             type="button"
-            @click="retry++"
+            @click="reload"
           >
             目录加载失败，重试
           </button>
@@ -379,12 +642,20 @@ async function removeDocument(doc: DocSummary) {
               <PanelLeftOpen :size="16" aria-hidden="true" /> 目录
             </button>
             <button
-              v-if="!Component && catalog?.folders.length"
+              v-if="!Component && canCreateDoc"
               class="vc-doc-button primary"
               type="button"
               @click="pickingFolder = true"
             >
               <Plus :size="17" aria-hidden="true" /> 新建文档
+            </button>
+            <button
+              v-else-if="!Component && catalog"
+              type="button"
+              class="vc-doc-button primary"
+              @click="openFolderDialog()"
+            >
+              <FolderPlus :size="17" aria-hidden="true" /> 新建目录
             </button>
           </div>
         </div>
@@ -439,7 +710,7 @@ async function removeDocument(doc: DocSummary) {
 <style scoped>
 .doc-workspace {
   display: grid;
-  grid-template-columns: clamp(230px, 19vw, 272px) minmax(0, 1fr);
+  grid-template-columns: clamp(252px, 20vw, 304px) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   color: var(--text-primary);
@@ -477,29 +748,67 @@ async function removeDocument(doc: DocSummary) {
   padding: 16px 12px 8px;
   background: var(--bg-subtle);
 }
-.collection-tabs {
+.directory-heading {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--border-light);
-  border-radius: 8px;
+  gap: 4px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border-light);
+}
+.collection-picker {
+  position: relative;
+  min-width: 0;
+}
+.collection-icon {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--accent-text);
+  pointer-events: none;
+}
+.collection-picker :deep(.select-trigger) {
+  height: 42px;
+  padding-left: 38px;
+  border-radius: 9px;
   background: var(--bg-card);
 }
-.collection-tabs button {
-  min-height: 32px;
-  border: 0;
-  border-radius: 5px;
+.collection-picker :deep(.trigger-text) {
+  font-size: var(--font-size-body-lg);
+  font-weight: 650;
+}
+.collection-picker :deep(.select-trigger[aria-disabled='true']) {
+  opacity: 1;
+  cursor: default;
+}
+.collection-picker :deep([aria-disabled='true'] .trigger-arrow) {
+  display: none;
+}
+.entry-access,
+.entry-access > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.entry-access {
+  justify-content: space-between;
+  min-height: 34px;
+  padding-inline: 8px;
   background: transparent;
+  border: 0;
+  border-radius: 7px;
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--font-size-small);
   cursor: pointer;
 }
-.collection-tabs button[aria-pressed='true'] {
+.entry-access span + span {
+  font-weight: 600;
+}
+.entry-access:hover,
+.entry-access:focus-visible {
   color: var(--accent-text);
-  background: var(--accent-bg);
-  font-weight: 650;
+  background: var(--bg-card);
 }
 .directory-tools {
   display: flex;
@@ -525,6 +834,15 @@ async function removeDocument(doc: DocSummary) {
 }
 .directory-search svg {
   flex: none;
+}
+.order-spinner {
+  color: var(--accent-text);
+  animation: order-spin 0.85s linear infinite;
+}
+@keyframes order-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .directory-search input {
   width: 100%;
@@ -562,24 +880,54 @@ async function removeDocument(doc: DocSummary) {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
   padding: 24px;
   color: var(--text-secondary);
 }
+.collection-cover {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  margin-bottom: 8px;
+  border-radius: 18px;
+  background: var(--accent-bg);
+}
+.workspace-empty h2 {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: var(--text-primary);
+  font-size: var(--font-size-title);
+}
 .workspace-empty p {
   margin: 0;
+  font-size: var(--font-size-body);
+  color: var(--text-muted);
 }
 .workspace-empty svg {
   color: var(--accent-text);
 }
 .workspace-empty-actions {
+  margin-top: 14px;
   display: flex;
   gap: 8px;
 }
 .workspace-empty-actions:empty {
   display: none;
 }
+.entry-actions {
+  display: flex;
+  gap: 8px;
+}
 @media (max-width: 480px) {
+  .entry-actions {
+    gap: 4px;
+  }
+  .doc-settings-trigger {
+    padding-inline: 8px;
+  }
   .doc-settings-trigger span {
     display: none;
   }

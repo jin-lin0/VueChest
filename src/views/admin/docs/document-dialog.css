@@ -1,0 +1,52 @@
+.delete-action {
+  margin-right: auto;
+  color: var(--danger-text);
+  gap: 5px;
+}
+.delete-action:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+.delete-action:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+@media (max-width: 360px) {
+  .delete-action svg {
+    display: none;
+  }
+}
+.dialog-form,
+label,
+.dialog-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+}
+.dialog-form {
+  gap: 18px;
+}
+input {
+  min-width: 0;
+  height: 38px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding-inline: 12px;
+  background: var(--bg-input);
+  color: inherit;
+  font: inherit;
+}
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+p {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: var(--font-size-small);
+}
+.delete-hint {
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}

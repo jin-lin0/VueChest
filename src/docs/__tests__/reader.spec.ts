@@ -26,6 +26,17 @@ beforeEach(() => {
   version = 1
   auth.isAdmin = true
   get.mockReset().mockImplementation(async (path: string) => {
+    if (path === '/api/docs')
+      return {
+        data: {
+          collections: auth.isAdmin
+            ? [
+                { id: 'help', name: '帮助中心' },
+                { id: 'kb', name: '知识库' },
+              ]
+            : [{ id: 'help', name: '帮助中心' }],
+        },
+      }
     if (path === '/api/docs/kb' || path === '/api/docs/help') {
       return {
         data: {
@@ -75,7 +86,7 @@ describe('文档阅读页', () => {
     input.value = '专题 aGENt'
     input.dispatchEvent(new Event('input'))
     await nextTick()
-    expect(get).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenCalledTimes(3)
     root.querySelector<HTMLButtonElement>('nav.matches button')!.click()
     await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/kb/agent/edit'))
     expect(input.value).toBe('')
@@ -92,12 +103,67 @@ describe('文档阅读页', () => {
     auth.isAdmin = false
     await mount('/docs')
     expect(edit()).toBeNull()
-    expect(get.mock.calls.map(([path]) => path)).toEqual(['/api/docs/help', '/api/docs/help/guide'])
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      '/api/docs',
+      '/api/docs/help',
+      '/api/docs/help/guide',
+    ])
+  })
+
+  it('普通用户可以只开放知识库，收紧入口后清除目录与正文，禁止直链读取', async () => {
+    auth.isAdmin = false
+    get.mockResolvedValueOnce({ data: { collections: [{ id: 'kb', name: '知识库' }] } })
+    const router = await mount('/docs')
+    expect(root.querySelector('.docs-tab')?.textContent).toContain('知识库')
+    expect(root.textContent).toContain('正文版本 1')
+    expect(edit()).toBeNull()
+    get.mockResolvedValueOnce({ data: { collections: [] } })
+    notifyDocsChanged('entries')
+    await vi.waitFor(() => expect(root.textContent).toContain('入口不存在或无权访问'))
+    expect(root.querySelector('.docs-tab')).toBeNull()
+    expect(root.textContent).not.toContain('正文版本 1')
+    expect(root.textContent).not.toContain('Agent 开发')
+    await router.push('/docs?tab=kb&doc=agent')
+    expect(get.mock.calls.map(([url]) => url)).toEqual([
+      '/api/docs',
+      '/api/docs/kb',
+      '/api/docs/kb/guide',
+      '/api/docs',
+    ])
+  })
+
+  it('自定义入口按服务端名称展示，编辑链接和跨页刷新保留入口 ID', async () => {
+    const id = 's-123456789abcde'
+    const load = get.getMockImplementation()!
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs')
+        return {
+          data: {
+            collections: [
+              { id: 'help', name: '帮助中心' },
+              { id: 'kb', name: '知识库' },
+              { id, name: '团队手册' },
+            ],
+          },
+        }
+      if (path === '/api/docs/' + id) return load('/api/docs/help')
+      return load(path)
+    })
+    await mount('/docs?tab=' + id + '&doc=guide')
+    expect(root.querySelector('[aria-label="文档入口"]')?.textContent).toContain('团队手册')
+    expect(edit()?.getAttribute('href')).toBe('/admin/docs/' + id + '/guide/edit')
+    version++
+    notifyDocsChanged(id)
+    await vi.waitFor(() => expect(root.textContent).toContain('正文版本 2'))
+    expect(get.mock.calls[get.mock.calls.length - 1]?.[0]).toBe('/api/docs/' + id + '/guide')
   })
 
   it('加载失败可重试，成功后恢复编辑入口', async () => {
     const load = get.getMockImplementation()!
-    get.mockImplementationOnce(load).mockRejectedValueOnce(new Error('连接失败'))
+    get
+      .mockImplementationOnce(load)
+      .mockImplementationOnce(load)
+      .mockRejectedValueOnce(new Error('连接失败'))
     await mount('/docs?tab=kb')
     expect(edit()).toBeNull()
     root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
@@ -108,12 +174,12 @@ describe('文档阅读页', () => {
     await mount('/docs?tab=kb&doc=agent')
     notifyDocsChanged('help')
     notifyDocsChanged('kb')
-    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(3))
-    expect(get.mock.calls[2][0]).toBe('/api/docs/kb')
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(4))
+    expect(get.mock.calls[3][0]).toBe('/api/docs/kb')
     version++
     notifyDocsChanged('kb')
     await vi.waitFor(() => expect(root.textContent).toContain('正文版本 2'))
-    expect(get.mock.calls.slice(3).map(([path]) => path)).toEqual([
+    expect(get.mock.calls.slice(4).map(([path]) => path)).toEqual([
       '/api/docs/kb',
       '/api/docs/kb/agent',
     ])
