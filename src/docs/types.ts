@@ -5,10 +5,13 @@ export interface DocItem {
   id: string
   /** 侧边栏与内容标题 */
   title: string
+  readonly superAdminOnly?: boolean
+  /** 用于判断更新目录后是否需要重新读取正文。 */
+  version?: number
   /** 原始 Markdown 内容；文件夹节点（含 children）可省略 */
   content?: string
   /** 正文按需加载；目录渲染不触发下载。 */
-  loadContent?: () => Promise<string>
+  loadContent?: (signal?: AbortSignal) => Promise<string>
   /** 子目录（可多级嵌套）；存在即为「文件夹」节点，仅作分组不单独展示正文 */
   children?: DocItem[]
 }

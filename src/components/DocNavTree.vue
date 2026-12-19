@@ -7,6 +7,7 @@ export const DOC_EXPANDED_KEY = 'doc-expanded-map'
 import { inject } from 'vue'
 import type { DocItem } from '@/docs/types'
 import { isFolder } from '@/docs/types'
+import DocAccessBadge from './DocAccessBadge.vue'
 
 withDefaults(
   defineProps<{
@@ -75,6 +76,7 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
         @click="onSelect(n.id)"
       >
         {{ n.title }}
+        <DocAccessBadge v-if="n.superAdminOnly" class="nav-access" />
       </button>
     </li>
   </ul>
@@ -141,6 +143,9 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
   cursor: pointer;
   transition: var(--transition-fast, 0.15s);
   border-left: 3px solid transparent;
+}
+.nav-access {
+  margin-inline-start: 6px;
 }
 .doc-nav-item:hover {
   background: var(--bg-hover, #f3f4f6);

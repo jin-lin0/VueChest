@@ -12,6 +12,7 @@ import {
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ChevronDown, ExternalLink, FolderOpen, Pencil, Trash2 } from '@lucide/vue'
 import MarkdownEditor from '@/components/common/MarkdownEditor.vue'
+import DocAccessBadge from '@/components/DocAccessBadge.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/lib/request'
@@ -19,6 +20,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { DocEditorPreferences } from '@/docs/types'
 import {
   docCollectionLabels,
+  docEditLocation,
   docLocation,
   fetchDoc,
   type DocCatalog,
@@ -48,6 +50,7 @@ const bodyEditor = useTemplateRef<InstanceType<typeof MarkdownEditor>>('bodyEdit
 const titleInput = useTemplateRef<HTMLInputElement>('titleInput')
 
 const form = ref({ folderId: '', title: '', markdown: '', version: 0 })
+const superAdminOnly = ref(false)
 const original = shallowRef<typeof form.value>()
 const dirty = computed(
   () =>
@@ -90,15 +93,14 @@ watch(
     loadError.value = ''
     saveError.value = ''
     titleRevealed.value = false
+    superAdminOnly.value = false
     original.value = undefined
     try {
       if (docId) {
-        const { title, folderId, markdown, version } = await fetchDoc(
-          props.collection,
-          docId,
-          controller.signal,
-        )
+        const doc = await fetchDoc(props.collection, docId, controller.signal)
         if (controller.signal.aborted) return
+        const { title, folderId, markdown, version } = doc
+        superAdminOnly.value = doc.superAdminOnly
         form.value = { title, folderId, markdown, version }
       } else {
         const target = props.catalog.folders.find((item) => item.id === folder)
@@ -170,19 +172,18 @@ async function save() {
       : await api.post<{ data: DocDetail }>(path, { title, folderId, markdown })
     form.value.title = data.title
     form.value.version = data.version
+    superAdminOnly.value = data.superAdminOnly
     original.value = { ...form.value }
     emit('saved', {
       id: data.id,
       title: data.title,
       folderId: data.folderId,
       version: data.version,
+      superAdminOnly: data.superAdminOnly,
     })
     addToast('success', '文档已保存')
     if (!editId) {
-      await router.replace({
-        name: 'admin-doc-edit',
-        params: { collection: props.collection, id: data.id },
-      })
+      await router.replace(docEditLocation(props.collection, data.id))
     }
   } catch (cause) {
     saveError.value = cause instanceof Error ? cause.message : '文档保存失败'
@@ -199,6 +200,7 @@ function requestDelete() {
     title: savedDocument.title,
     folderId: savedDocument.folderId,
     version: savedDocument.version,
+    superAdminOnly: superAdminOnly.value,
   })
 }
 
@@ -258,6 +260,7 @@ onUnmounted(() => {
           >
           <ChevronDown :size="14" aria-hidden="true" />
         </button>
+        <DocAccessBadge v-if="showEditorControls && superAdminOnly" />
       </div>
       <div v-if="showEditorControls" class="writing-actions">
         <span class="save-state" role="status">{{

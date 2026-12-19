@@ -19,6 +19,7 @@ export interface DocSummary {
   folderId: string
   title: string
   version: number
+  readonly superAdminOnly: boolean
 }
 
 export interface DocDetail extends DocSummary {
@@ -46,18 +47,29 @@ export async function fetchDoc(collection: DocCollection, id: string, signal?: A
   return data
 }
 
-export function docLocation(collection: DocCollection, id?: string) {
-  return { path: '/docs', query: { tab: collection === 'kb' ? 'kb' : undefined, doc: id } }
+export function docLocation(collection: DocCollection, id?: string, heading?: string) {
+  return {
+    path: '/docs',
+    query: { tab: collection === 'kb' ? 'kb' : undefined, doc: id },
+    hash: heading ? '#' + heading : '',
+  }
+}
+
+export function docEditLocation(collection: DocCollection, id: string) {
+  return { name: 'admin-doc-edit', params: { collection, id } }
 }
 
 export function docSections(collection: DocCollection, catalog: DocCatalog): DocSection[] {
   function children(parentId: string): DocItem[] {
     const documents = catalog.documents
       .filter((doc) => doc.folderId === parentId)
-      .map(({ id, title }) => ({
+      .map(({ id, title, version, superAdminOnly }) => ({
         id,
         title,
-        loadContent: async () => (await fetchDoc(collection, id)).markdown,
+        version,
+        superAdminOnly,
+        loadContent: async (signal?: AbortSignal) =>
+          (await fetchDoc(collection, id, signal)).markdown,
       }))
     const folders = catalog.folders
       .filter((folder) => folder.parentId === parentId)

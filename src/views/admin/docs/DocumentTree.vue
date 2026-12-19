@@ -3,6 +3,7 @@ import { computed, reactive, watch } from 'vue'
 import { Check, ChevronRight, Folder, FolderOpen, Plus, Trash2 } from '@lucide/vue'
 import type { DocCatalog, DocCollection, DocFolder, DocSummary } from '@/docs/api'
 import type { DocFolderDepth } from '@/docs/types'
+import DocAccessBadge from '@/components/DocAccessBadge.vue'
 
 const props = defineProps<{
   catalog: DocCatalog
@@ -149,6 +150,7 @@ function openFolder(folder: DocFolder) {
             @click="emit('open', doc.id)"
           >
             <span>{{ doc.title }}</span>
+            <DocAccessBadge v-if="doc.superAdminOnly" />
           </button>
           <button
             v-if="canDelete"

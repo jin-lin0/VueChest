@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   computed,
+  defineAsyncComponent,
   ref,
   watch,
   onMounted,
@@ -11,18 +12,26 @@ import {
   shallowRef,
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Pencil } from '@lucide/vue'
 import { containsId, flattenDocs, folderIdsOfSections } from '../docs/tree'
 import type { DocItem, DocSection } from '../docs/types'
 import { isFolder } from '../docs/types'
-import { docLocation, docSections, fetchDocCatalog, type DocCollection } from '@/docs/api'
+import {
+  docEditLocation,
+  docLocation,
+  docSections,
+  fetchDocCatalog,
+  type DocCollection,
+} from '@/docs/api'
+import { listenForDocChanges } from '@/docs/changes'
 import { useTheme } from '../composables/useTheme'
 import { renderMarkdown, extractToc } from '@/lib/markdown'
 import '@/styles/markdown-editor-typography.css'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
-import DonatePanel from '@/components/business/DonatePanel.vue'
-import DonorsWall from '@/components/business/DonorsWall.vue'
 import DocNavTree, { DOC_EXPANDED_KEY } from '@/components/DocNavTree.vue'
+import DocAccessBadge from '@/components/DocAccessBadge.vue'
+import DocSearch from '@/components/DocSearch.vue'
 import SettingsModal from '@/components/common/SettingsModal.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
 import { useAuthStore } from '@/stores'
@@ -30,6 +39,9 @@ import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 
 defineOptions({ name: 'DocsCenter' })
+
+const DonatePanel = defineAsyncComponent(() => import('@/components/business/DonatePanel.vue'))
+const DonorsWall = defineAsyncComponent(() => import('@/components/business/DonorsWall.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -120,7 +132,9 @@ function collapseContextFolder() {
 }
 
 function onWindowKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') closeFolderContextMenu()
+  if (event.key !== 'Escape') return
+  if (folderContextMenu.value) closeFolderContextMenu()
+  else tocOpen.value = false
 }
 
 // 当前 Tab 下所有文件夹 id（含 section 主文件夹与嵌套子目录）
@@ -148,29 +162,9 @@ const allFoldersOpen = computed(() => {
   return ids.length > 0 && ids.every((id) => expandedMap[id] === true)
 })
 function toggleAllFolders() {
-  const ids = allFolderIds()
-  const target = !allFoldersOpen.value
-  if (!target) {
-    // 收起：保留激活路径（含 section 主文件夹及其下的激活路径）
-    const keep = new Set<string>()
-    const active = activeDoc.value?.id ?? ''
-    currentSections.value.forEach((s) => {
-      const onSection = containsId(s.items, active)
-      if (onSection) keep.add(s.id)
-      const mark = (list: DocItem[], onPath: boolean) =>
-        list.forEach((n) => {
-          if (n.children?.length) {
-            const on = onPath || containsId(n.children, active)
-            if (on) keep.add(n.id)
-            mark(n.children, on)
-          }
-        })
-      mark(s.items, onSection)
-    })
-    ids.forEach((id) => (expandedMap[id] = keep.has(id)))
-  } else {
-    ids.forEach((id) => (expandedMap[id] = true))
-  }
+  const open = !allFoldersOpen.value
+  allFolderIds().forEach((id) => (expandedMap[id] = open))
+  if (!open && activeDoc.value) ensureAncestorsOpen(activeDoc.value.id)
 }
 
 // 移动端目录抽屉开关
@@ -181,7 +175,8 @@ const canAccessKnowledgeBase = computed(() => authStore.isAdmin)
 const sections = shallowRef<Partial<Record<DocTab, DocSection[]>>>({})
 const catalogLoading = ref(true)
 const catalogError = ref('')
-const catalogRetry = ref(0)
+const catalogRevision = reactive({ help: 0, kb: 0 })
+const loadedRevision = { help: -1, kb: -1 }
 const isKnowledgeRoute = computed(() => route.query.tab === 'kb')
 const activeTab = computed<DocTab>(() =>
   canAccessKnowledgeBase.value && isKnowledgeRoute.value ? 'kb' : 'help',
@@ -246,7 +241,7 @@ const activeDoc = computed(() => {
 const activeContent = ref('')
 const docLoading = ref(false)
 const docLoadError = ref('')
-let docLoadVersion = 0
+const docRetry = ref(0)
 
 const html = computed(() => {
   if (!activeContent.value) return ''
@@ -258,66 +253,102 @@ const toc = computed(() => (activeContent.value ? extractToc(activeContent.value
 const activeHeading = ref('')
 
 function scrollToHeading(id: string) {
-  const el = contentRef.value?.querySelector(`#${CSS.escape(id)}`)
+  const el = headingEls.find((heading) => heading.id === id)
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
+function selectHeading(id: string) {
+  tocOpen.value = false
+  if (route.hash === '#' + id) scrollToHeading(id)
+  else void router.replace(docLocation(activeTab.value, activeDoc.value?.id, id))
+}
+
 let headingEls: HTMLElement[] = []
-function collectHeadings() {
+const headingOffset = 88
+function readingPosition() {
+  const el = headingEls.find((heading) => heading.id === activeHeading.value)
+  if (!el) return
+  const top = el.getBoundingClientRect().top
+  if (top <= headingOffset) return { id: el.id, text: el.textContent, top }
+}
+
+function collectHeadings(position?: ReturnType<typeof readingPosition>) {
   const root = contentRef.value
   headingEls = root ? (Array.from(root.querySelectorAll('h2, h3')) as HTMLElement[]) : []
+  if (position && scroller.value) {
+    // 插入新标题可能改变顺序锚点，优先找回同名小节。
+    const indexed = headingEls.find((el) => el.id === position.id)
+    const anchor =
+      indexed?.textContent === position.text
+        ? indexed
+        : (headingEls.find((el) => el.textContent === position.text) ?? indexed)
+    if (anchor) scroller.value.scrollTop += anchor.getBoundingClientRect().top - position.top
+  }
   onScroll()
 }
 function onScroll() {
   if (!headingEls.length) return
-  const offset = 88 // 顶栏高度 + 余量
   let current = headingEls[0].id
   for (const el of headingEls) {
-    if (el.getBoundingClientRect().top - offset <= 0) current = el.id
+    if (el.getBoundingClientRect().top <= headingOffset) current = el.id
     else break
   }
   activeHeading.value = current
 }
 
 watch(
-  activeDoc,
-  async (doc) => {
-    const version = ++docLoadVersion
+  [activeTab, () => activeDoc.value?.id, () => activeDoc.value?.version, docRetry],
+  async ([tab, id], [previousTab, previousId], onCleanup) => {
+    const doc = activeDoc.value
+    // 另一标签页保存时保留正文和滚动位置，不重新跳回最初打开的锚点。
+    const refreshing = id === previousId && tab === previousTab && !!activeContent.value
     closeFolderContextMenu()
-    activeHeading.value = ''
-    activeContent.value = ''
-    docLoadError.value = ''
-    // 切换文档时只打开其所属路径的文件夹，不收起其它文件夹
-    docLoading.value = Boolean(doc)
-    if (!doc) return
-    ensureAncestorsOpen(doc.id)
-    try {
-      const content = doc.content ?? (await doc.loadContent?.()) ?? ''
-      if (version !== docLoadVersion) return
-      activeContent.value = content
-    } catch (error) {
-      if (version !== docLoadVersion) return
-      docLoadError.value = error instanceof Error ? error.message : '文档加载失败'
-    } finally {
-      if (version === docLoadVersion) docLoading.value = false
+    if (!refreshing) {
+      headingEls = []
+      activeHeading.value = ''
+      activeContent.value = ''
     }
+    docLoadError.value = ''
+    docLoading.value = Boolean(doc) && !refreshing
+    if (!doc) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    ensureAncestorsOpen(doc.id)
+    let content: string
+    try {
+      content = doc.content ?? (await doc.loadContent?.(controller.signal)) ?? ''
+      if (controller.signal.aborted) return
+    } catch (error) {
+      if (controller.signal.aborted) return
+      headingEls = []
+      activeContent.value = ''
+      docLoadError.value = error instanceof Error ? error.message : '文档加载失败'
+      return
+    } finally {
+      if (!controller.signal.aborted) docLoading.value = false
+    }
+    const position = refreshing ? readingPosition() : undefined
+    activeContent.value = content
     await nextTick()
-    collectHeadings()
+    if (controller.signal.aborted) return
+    collectHeadings(position)
+    if (!refreshing && route.hash) scrollToHeading(route.hash.slice(1))
   },
   { immediate: true },
 )
 watch(
-  [activeTab, catalogRetry],
-  async ([tab], _, onCleanup) => {
+  [activeTab, () => catalogRevision[activeTab.value]],
+  async ([tab, revision], _, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     catalogError.value = ''
     catalogLoading.value = !sections.value[tab]
     try {
-      if (!sections.value[tab]) {
+      if (!sections.value[tab] || revision !== loadedRevision[tab]) {
         const catalog = await fetchDocCatalog(tab, controller.signal)
         if (controller.signal.aborted) return
         sections.value = { ...sections.value, [tab]: docSections(tab, catalog) }
+        loadedRevision[tab] = revision
       }
       initializeFolderDefaults(tab)
       if (activeDoc.value?.id) ensureAncestorsOpen(activeDoc.value.id)
@@ -331,17 +362,30 @@ watch(
   },
   { immediate: true },
 )
-watch([() => route.hash, activeContent], async ([hash, content]) => {
-  if (!hash || !content) return
-  await nextTick()
-  if (route.hash === hash && activeContent.value === content) scrollToHeading(hash.slice(1))
-})
-watch(canAccessKnowledgeBase, (canAccess) => {
-  if (canAccess) return
-  sections.value = { help: sections.value.help }
-  initializedFolderDefaults.delete('kb')
-  if (isKnowledgeRoute.value) router.replace('/docs')
-})
+watch(
+  () => route.hash,
+  (hash) => {
+    if (hash && activeContent.value) scrollToHeading(hash.slice(1))
+  },
+  { flush: 'post' },
+)
+watch(
+  canAccessKnowledgeBase,
+  (canAccess, _, onCleanup) => {
+    if (canAccess) {
+      onCleanup(
+        listenForDocChanges((tab) => {
+          catalogRevision[tab]++
+        }),
+      )
+    } else {
+      sections.value = { help: sections.value.help }
+      initializedFolderDefaults.delete('kb')
+      if (isKnowledgeRoute.value) router.replace('/docs')
+    }
+  },
+  { immediate: true },
+)
 onMounted(() => {
   // 帮助中心默认全开；知识库默认只开一级分类，再补开当前文档所在路径。
   initializeFolderDefaults(activeTab.value)
@@ -374,6 +418,10 @@ function onContentClick(event: MouseEvent) {
   const href = anchor?.getAttribute('href')
   if (!href?.startsWith('/docs?') || anchor?.target || anchor?.hasAttribute('download')) return
   event.preventDefault()
+  if (route.hash && router.resolve(href).fullPath === route.fullPath) {
+    scrollToHeading(route.hash.slice(1))
+    return
+  }
   void router.push(href).then(() => {
     if (!route.hash) scroller.value?.scrollTo({ top: 0 })
   })
@@ -443,6 +491,18 @@ function onContentClick(event: MouseEvent) {
         </button>
       </nav>
       <div class="docs-header-actions">
+        <RouterLink
+          v-if="authStore.isAdmin && activeDoc && !docLoading && !catalogError && !docLoadError"
+          class="docs-edit"
+          :to="docEditLocation(activeTab, activeDoc.id)"
+          target="_blank"
+          rel="noopener"
+          title="在后台编辑文档"
+          :aria-label="`编辑「${activeDoc.title}」（新标签页）`"
+        >
+          <Pencil :size="16" aria-hidden="true" />
+          <span>编辑</span>
+        </RouterLink>
         <button
           class="docs-theme"
           @click="toggleTheme"
@@ -544,54 +604,63 @@ function onContentClick(event: MouseEvent) {
             ✕
           </button>
         </div>
-        <nav>
-          <section v-for="section in currentSections" :key="section.id" class="docs-nav-section">
-            <!-- 每个 section 本身作为可折叠的主文件夹；展开后才是里面的子目录/文档 -->
-            <DocNavTree
-              :nodes="[{ id: section.id, title: section.title, children: section.items }]"
-              :active-id="activeDoc?.id ?? ''"
-              @select="selectDoc"
-              @folder-contextmenu="openFolderContextMenu"
-            />
-          </section>
-        </nav>
-        <button
-          class="docs-header-btn docs-fab"
-          @click="toggleAllFolders"
-          :title="allFoldersOpen ? '收起全部目录' : '展开全部目录'"
-          :aria-label="allFoldersOpen ? '收起全部目录' : '展开全部目录'"
+        <DocSearch
+          v-if="currentSections.length"
+          :key="activeTab"
+          :sections="currentSections"
+          :headings="toc"
+          @select="selectDoc"
+          @heading="selectHeading"
         >
-          <svg
-            v-if="allFoldersOpen"
-            viewBox="0 0 24 24"
-            width="16"
-            height="16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+          <nav :aria-label="activeTab === 'kb' ? '知识库目录' : '帮助中心目录'">
+            <section v-for="section in currentSections" :key="section.id" class="docs-nav-section">
+              <!-- 每个 section 本身作为可折叠的主文件夹；展开后才是里面的子目录/文档 -->
+              <DocNavTree
+                :nodes="[{ id: section.id, title: section.title, children: section.items }]"
+                :active-id="activeDoc?.id ?? ''"
+                @select="selectDoc"
+                @folder-contextmenu="openFolderContextMenu"
+              />
+            </section>
+          </nav>
+          <button
+            class="docs-header-btn docs-fab"
+            @click="toggleAllFolders"
+            :title="allFoldersOpen ? '收起全部目录' : '展开全部目录'"
+            :aria-label="allFoldersOpen ? '收起全部目录' : '展开全部目录'"
           >
-            <polyline points="7 11 12 6 17 11" />
-            <polyline points="7 18 12 13 17 18" />
-          </svg>
-          <svg
-            v-else
-            viewBox="0 0 24 24"
-            width="16"
-            height="16"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <polyline points="7 13 12 18 17 13" />
-            <polyline points="7 6 12 11 17 6" />
-          </svg>
-        </button>
+            <svg
+              v-if="allFoldersOpen"
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="7 11 12 6 17 11" />
+              <polyline points="7 18 12 13 17 18" />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="7 13 12 18 17 13" />
+              <polyline points="7 6 12 11 17 6" />
+            </svg>
+          </button>
+        </DocSearch>
       </aside>
 
       <main class="docs-content-wrap">
@@ -606,10 +675,13 @@ function onContentClick(event: MouseEvent) {
         </div>
         <div v-else-if="catalogError" class="docs-loading error" role="alert">
           <strong>{{ catalogError }}</strong>
-          <button type="button" class="docs-header-btn" @click="catalogRetry++">重试</button>
+          <button type="button" class="docs-header-btn" @click="catalogRevision[activeTab]++">
+            重试
+          </button>
         </div>
         <div v-else-if="docLoadError" class="docs-loading error" role="alert">
           <strong>{{ docLoadError }}</strong>
+          <button type="button" class="docs-header-btn" @click="docRetry++">重试</button>
         </div>
         <div v-else-if="!activeDoc" class="docs-loading" role="status">
           <strong>{{ route.query.doc ? '文档不存在' : '暂无文档' }}</strong>
@@ -623,6 +695,7 @@ function onContentClick(event: MouseEvent) {
           </button>
         </div>
         <article v-else class="docs-content" ref="contentRef" @click="onContentClick">
+          <DocAccessBadge v-if="activeDoc.superAdminOnly" class="reading-access" />
           <h1 v-if="!/^<h1[\s>]/i.test(html.trimStart())">{{ activeDoc.title }}</h1>
           <div v-html="html"></div>
         </article>
@@ -641,9 +714,15 @@ function onContentClick(event: MouseEvent) {
               class="docs-toc-item"
               :class="[`lv-${item.depth}`, { active: item.id === activeHeading }]"
             >
-              <button class="docs-toc-link" @click="scrollToHeading(item.id)">
+              <RouterLink
+                class="docs-toc-link"
+                :to="docLocation(activeTab, activeDoc?.id, item.id)"
+                replace
+                :aria-current="item.id === activeHeading ? 'location' : undefined"
+                @click="route.hash === '#' + item.id && scrollToHeading(item.id)"
+              >
                 {{ item.text }}
-              </button>
+              </RouterLink>
             </li>
           </ul>
         </div>
@@ -654,6 +733,7 @@ function onContentClick(event: MouseEvent) {
 
 <style scoped>
 .docs-page {
+  --docs-header-height: 69px;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -788,6 +868,7 @@ function onContentClick(event: MouseEvent) {
 }
 .docs-back,
 .docs-theme,
+.docs-edit,
 .docs-settings {
   border: 1px solid var(--border);
   background: var(--bg-glass-soft);
@@ -800,10 +881,12 @@ function onContentClick(event: MouseEvent) {
 }
 .docs-back:hover,
 .docs-theme:hover,
+.docs-edit:hover,
 .docs-settings:hover {
   border-color: var(--accent);
   color: var(--accent-text);
 }
+.docs-edit,
 .docs-settings {
   width: 36px;
   height: 34px;
@@ -811,6 +894,16 @@ function onContentClick(event: MouseEvent) {
   align-items: center;
   justify-content: center;
   padding: 0;
+}
+.docs-edit {
+  width: auto;
+  padding: 0 var(--space-3);
+  gap: 6px;
+  color: var(--accent-text);
+  background: var(--accent-bg);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
 }
 .docs-header-btn {
   width: 32px;
@@ -874,21 +967,21 @@ function onContentClick(event: MouseEvent) {
   background: var(--bg-card);
   padding: var(--space-5) var(--space-3);
   position: sticky;
-  top: 57px;
+  top: var(--docs-header-height);
   align-self: start;
-  height: calc(100vh - 57px);
+  height: calc(100dvh - var(--docs-header-height));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
 }
-/* 侧边栏右下角的悬浮折叠按钮：sticky 吸底，不随目录列表滚动而移动 */
+.docs-sidebar > nav {
+  overflow-y: auto;
+  min-height: 0;
+}
 .docs-fab {
-  position: sticky;
-  bottom: 0;
   align-self: flex-end;
   margin-top: auto;
   flex-shrink: 0;
-  z-index: 2;
 }
 
 .docs-nav-section + .docs-nav-section {
@@ -901,9 +994,9 @@ function onContentClick(event: MouseEvent) {
   background: var(--bg-card);
   padding: var(--space-5) var(--space-4);
   position: sticky;
-  top: 57px;
+  top: var(--docs-header-height);
   align-self: start;
-  height: calc(100vh - 57px);
+  height: calc(100dvh - var(--docs-header-height));
   overflow-y: auto;
 }
 .docs-toc-inner {
@@ -944,6 +1037,8 @@ function onContentClick(event: MouseEvent) {
   display: block;
   width: 100%;
   text-align: left;
+  text-decoration: none;
+  overflow-wrap: anywhere;
   border: none;
   background: transparent;
   color: var(--text-secondary);
@@ -996,6 +1091,10 @@ function onContentClick(event: MouseEvent) {
 .docs-loading.error {
   color: var(--danger-text);
 }
+.docs-loading .docs-header-btn {
+  width: auto;
+  padding: 0 var(--space-3);
+}
 @keyframes docs-spin {
   to {
     transform: rotate(360deg);
@@ -1010,6 +1109,10 @@ function onContentClick(event: MouseEvent) {
   border-radius: var(--radius-lg);
   padding: var(--space-8);
   box-shadow: var(--shadow-sm);
+}
+.reading-access {
+  float: inline-end;
+  margin: var(--space-2) 0 var(--space-2) var(--space-3);
 }
 .docs-content {
   width: 100%;
@@ -1120,25 +1223,29 @@ function onContentClick(event: MouseEvent) {
     display: block;
   }
   .docs-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   /* 侧拉抽屉：默认移出视口左侧，打开时滑入 */
   .docs-sidebar {
     position: fixed;
     top: 0;
     left: 0;
-    height: 100vh;
+    height: 100dvh;
     width: 280px;
     max-width: 82vw;
     z-index: 50;
     transform: translateX(-100%);
-    transition: transform 0.25s ease;
+    visibility: hidden;
+    transition:
+      transform 0.25s ease,
+      visibility 0.25s;
     border-right: 1px solid var(--border-light);
     box-shadow: var(--shadow-lg);
     padding-top: 0;
   }
   .docs-sidebar.is-open {
     transform: translateX(0);
+    visibility: visible;
   }
   /* 抽屉标题栏（含关闭按钮） */
   .docs-drawer-header {
@@ -1203,12 +1310,42 @@ function onContentClick(event: MouseEvent) {
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 520px) {
+  .docs-header {
+    padding-inline: var(--space-2);
+  }
+  .docs-header-left,
+  .docs-header-actions {
+    gap: var(--space-1);
+  }
+  .docs-tab {
+    padding-inline: var(--space-2);
+  }
+  .docs-edit span {
+    display: none;
+  }
+  .docs-edit,
+  .docs-settings,
+  .docs-back,
+  .docs-toc-toggle,
+  .docs-theme {
+    width: 32px;
+    padding: 0;
+  }
   .docs-content {
     padding: var(--space-4);
   }
   .docs-title {
     font-size: var(--font-size-body-lg);
+  }
+}
+@media (max-width: 350px) {
+  .docs-tab {
+    padding-inline: 4px;
+    font-size: var(--font-size-small);
+  }
+  .docs-header {
+    padding-inline: 4px;
   }
 }
 </style>

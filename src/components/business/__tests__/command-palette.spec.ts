@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 
 /** 面板加载期间也必须接收并保留热键和事件触发的打开状态。 */
 const mocks = vi.hoisted(() => ({
+  isAdmin: false,
   fetchApps: vi.fn(),
   fetchDocCatalog: vi.fn(),
   installState: {
@@ -45,7 +46,7 @@ vi.mock('@/stores/workspace', () => ({
 }))
 
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ isAdmin: false, isAuthenticated: false }),
+  useAuthStore: () => ({ isAdmin: mocks.isAdmin, isAuthenticated: mocks.isAdmin }),
 }))
 
 vi.mock('@/docs/api', async (importOriginal) => ({
@@ -99,6 +100,7 @@ async function mountPalette() {
 }
 
 beforeEach(async () => {
+  mocks.isAdmin = false
   mocks.installState.installedApps = [
     {
       id: 1,
@@ -181,6 +183,28 @@ describe('CommandPalette 拆分后的协作契约', () => {
     openCommandPalette('目录测试')
     await vi.waitFor(() => expect(backdrop()?.textContent).toContain('目录测试文档'))
     expect(mocks.fetchDocCatalog.mock.calls.map(([collection]) => collection)).toEqual(['help'])
+  })
+
+  it('文档搜索结果根据服务端标记区分超管专属文档和普通知识库文档', async () => {
+    mocks.isAdmin = true
+    mocks.fetchDocCatalog.mockImplementation(async (collection) => ({
+      folders: [],
+      documents:
+        collection === 'kb'
+          ? [
+              { id: 'private', title: '笔记甲', superAdminOnly: true },
+              { id: 'shared', title: '笔记乙', superAdminOnly: false },
+            ]
+          : [],
+    }))
+    await mountPalette()
+    openCommandPalette('笔记')
+    await vi.waitFor(() => expect(backdrop()?.textContent).toContain('笔记甲'))
+    const items = Array.from(document.querySelectorAll('.palette-item'))
+    const kind = (title: string) =>
+      items.find((el) => el.textContent?.includes(title))?.querySelector('.item-kind')?.textContent
+    expect(kind('笔记甲')).toBe('仅超管')
+    expect(kind('笔记乙')).toBe('文档')
   })
 
   it('Esc 关闭面板，且不清空 store 之外的持久化内容', async () => {

@@ -428,7 +428,7 @@ watch(
               icon: BookOpenText,
               route: router.resolve(docLocation(collection, doc.id)).fullPath,
               keywords: `文档 ${label} docs guide ${doc.title} ${doc.id}`,
-              kindLabel: '文档',
+              kindLabel: doc.superAdminOnly ? '仅超管' : '文档',
             })),
           }
         })

@@ -24,8 +24,10 @@ import { api } from '@/lib/request'
 import { getStorage, setStorage } from '@/lib/storage'
 import { useAuthStore } from '@/stores/auth'
 import type { DocEditorPreferences } from '@/docs/types'
+import { notifyDocsChanged } from '@/docs/changes'
 import {
   docCollectionLabels,
+  docEditLocation,
   fetchDocCatalog,
   type DocCatalog,
   type DocCollection,
@@ -143,10 +145,7 @@ async function pickCollection(tab: DocCollection) {
 }
 
 async function openDocument(id: string) {
-  const result = await router.push({
-    name: 'admin-doc-edit',
-    params: { collection: collection.value, id },
-  })
+  const result = await router.push(docEditLocation(collection.value, id))
   if (!isNavigationFailure(result) || id === activeId.value) sidebarOpen.value = false
 }
 
@@ -163,6 +162,7 @@ async function createDocument(folder: string) {
 }
 
 function updateCatalog(doc: DocSummary) {
+  notifyDocsChanged(collection.value)
   if (!catalog.value) return
   const documents = [...catalog.value.documents]
   const index = documents.findIndex(({ id }) => id === doc.id)
@@ -192,6 +192,7 @@ async function removeDocument(doc: DocSummary) {
   } finally {
     deletingId.value = ''
   }
+  notifyDocsChanged(tab)
   if (collection.value === tab && catalog.value) {
     catalog.value = {
       ...catalog.value,
