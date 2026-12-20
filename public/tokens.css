@@ -16,6 +16,8 @@
   --accent-bg: #eef2ff; /* 浅色强调底（tab/选中行）*/
   --accent-light: #c7d2fe; /* 浅色描边 / 发光 */
   --accent-rgb: 102, 126, 234; /* 供 rgba(var(--accent-rgb), a) 使用 */
+  /* 文本选中底：可视化编辑器用它替代 --accent-bg，否则引用块里选中等于没选 */
+  --selection-bg: #b3c0f6;
 
   /* ---------- 语义色 ---------- */
   --success: #059669;
@@ -148,6 +150,7 @@
   --accent-light: #334155;
   /* 深色底更暗，品牌文字要往亮走才能保住 ≥4.5:1 */
   --accent-text: #9aa9f8;
+  --selection-bg: #3c4c85;
 
   --bg-page: #0f172a;
   --bg-card: #1e293b;

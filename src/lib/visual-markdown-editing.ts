@@ -1,6 +1,6 @@
 import { lift } from '@milkdown/kit/prose/commands'
-import { liftListItem } from '@milkdown/kit/prose/schema-list'
-import { Plugin, Selection, type Command } from '@milkdown/kit/prose/state'
+import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list'
+import { Plugin, Selection, TextSelection, type Command } from '@milkdown/kit/prose/state'
 import { $prose, $shortcut } from '@milkdown/kit/utils'
 
 // Milkdown 的行内代码默认在末尾退出。仅延续用户主动开启的输入状态，
@@ -73,12 +73,48 @@ const outdentListItem: Command = (state, dispatch) => {
   })
 }
 
+const indentOrderedItemAsBullet: Command = (state, dispatch) => {
+  if (!(state.selection instanceof TextSelection)) return false
+  const { $from, $to } = state.selection
+  const { bullet_list: bullet, list_item: item, ordered_list: ordered } = state.schema.nodes
+  if ($from.node(-1).type !== item) return false
+
+  const range = $from.blockRange($to, (node) => node.firstChild?.type === item)
+  if (!range || range.parent.type !== ordered || range.startIndex === 0) return false
+
+  // sinkListItem 会自动并入已有的有序子列表，沿用它的编号。
+  const sibling = range.parent.child(range.startIndex - 1)
+  if (sibling.type !== item || sibling.lastChild?.type === ordered) return false
+  if (!dispatch) return true
+
+  return sinkListItem(item)(state, (tr) => {
+    // 用整组选中项的起点定位新列表，选区端点可能在更深的子列表中。
+    const $start = tr.doc.resolve(tr.mapping.map(range.start))
+    const listPos = $start.before()
+    tr.setNodeMarkup(listPos, bullet, { marker: '-' })
+    // 只同步移入项的标记，保留各项下原有的嵌套列表。
+    $start.parent.forEach((child, offset) => {
+      tr.setNodeMarkup($start.pos + offset, undefined, {
+        ...child.attrs,
+        listType: 'bullet',
+        label: '•',
+      })
+    })
+    // 合并后沿用前一项的无序列表标记，后续 Tab 可继续缩进。
+    if (sibling.lastChild?.type === bullet) tr.join(listPos)
+    dispatch(tr.scrollIntoView())
+  })
+}
+
 export function visualMarkdownEditing() {
   return [
     $prose(() => keepInlineCode),
     $shortcut(() => ({
       // 先于 Milkdown 默认的向前合并处理列表行首的退格。
       Backspace: { key: 'Backspace', priority: 100, onRun: () => outdentListItem },
+      // 先于默认的缩进处理有序列表里的 Tab。
+      Tab: { key: 'Tab', priority: 100, onRun: () => indentOrderedItemAsBullet },
+      'Mod-]': { key: 'Mod-]', priority: 100, onRun: () => indentOrderedItemAsBullet },
     })),
   ]
 }

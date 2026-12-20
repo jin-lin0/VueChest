@@ -10,12 +10,11 @@ import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
 import { topBar } from '@milkdown/crepe/feature/top-bar'
-import { editorViewCtx, editorViewOptionsCtx, serializerCtx } from '@milkdown/kit/core'
+import { editorViewOptionsCtx } from '@milkdown/kit/core'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/classic.css'
 import { useTheme } from '@/composables/useTheme'
-import { isVisualMarkdownEquivalent } from '@/lib/visual-markdown'
 import { visualMarkdownEditing } from '@/lib/visual-markdown-editing'
 
 const props = defineProps<{ label: string; readonly?: boolean }>()
@@ -96,13 +95,6 @@ onMounted(async () => {
       return
     }
 
-    const roundTrip = instance.editor.action((ctx) =>
-      ctx.get(serializerCtx)(ctx.get(editorViewCtx).state.doc),
-    )
-    if (initial && !isVisualMarkdownEquivalent(initial, roundTrip)) {
-      emit('unavailable', '可视化转换会改变部分格式，已切换到 Markdown 以保留原文。')
-      return
-    }
     instance.setReadonly(Boolean(props.readonly))
     ready.value = true
   } catch {
@@ -170,6 +162,11 @@ onUnmounted(() => {
   padding-block: 24px 100px;
   padding-inline: var(--visual-editor-padding-inline, 4px);
   overflow-wrap: anywhere;
+}
+/* Crepe 默认把选中底设成 --crepe-color-selected（即引用块底色），引用里选字看不清 */
+.visual-editor :deep(.milkdown .ProseMirror)::selection,
+.visual-editor :deep(.milkdown .ProseMirror *)::selection {
+  background: var(--selection-bg);
 }
 .visual-editor :deep(.milkdown-top-bar) {
   padding-inline: var(--visual-editor-toolbar-padding-inline, 0px);

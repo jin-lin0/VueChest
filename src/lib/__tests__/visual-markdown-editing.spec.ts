@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { commandsCtx, defaultValueCtx, Editor, editorViewCtx } from '@milkdown/kit/core'
+import { indent } from '@milkdown/kit/plugin/indent'
 import { commonmark, toggleInlineCodeCommand } from '@milkdown/kit/preset/commonmark'
 import { TextSelection } from '@milkdown/kit/prose/state'
 import { getMarkdown } from '@milkdown/kit/utils'
@@ -12,6 +13,7 @@ function createEditor(markdown = '') {
       ctx.set(defaultValueCtx, markdown)
     })
     .use(commonmark)
+    .use(indent)
     .use(visualMarkdownEditing())
     .create()
 }
@@ -49,14 +51,20 @@ it('显式开启行内代码后连续输入，再次切换或移走光标后继�
   }
 })
 
-function placeCaret(editor: Editor, text: string, offset = 0) {
+function paragraphPosition(editor: Editor, text: string, offset = 0) {
   const view = editor.ctx.get(editorViewCtx)
   let start = -1
   view.state.doc.descendants((node, pos) => {
     if (node.type.name === 'paragraph' && node.textContent === text) start = pos + 1
   })
   expect(start).toBeGreaterThan(0)
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start + offset)))
+  return start + offset
+}
+
+function placeCaret(editor: Editor, text: string, offset = 0) {
+  const view = editor.ctx.get(editorViewCtx)
+  const pos = paragraphPosition(editor, text, offset)
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
 }
 
 function pressKey(editor: Editor, key: string) {
@@ -132,6 +140,103 @@ it.each([
   try {
     backspaceAtStart(editor, 'b')
     expect(editor.action(getMarkdown()).trim()).toBe(expected)
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it.each([
+  ['1. first\n2. second', '1. first\n   - second'],
+  ['1. first\n2. second\n3. third', '1. first\n   - second\n2. third'],
+  ['- first\n- second', '- first\n  - second'],
+  ['1. first\n   1. child\n2. second', '1. first\n   1. child\n   2. second'],
+])('Tab 缩进时有序列表的新子列表变成无序列表 %s', async (markdown, expected) => {
+  const editor = await createEditor(markdown)
+  try {
+    placeCaret(editor, 'second', 'second'.length)
+    const { doc, selection } = pressKey(editor, 'Tab')
+    expect(editor.action(getMarkdown()).trim()).toBe(expected)
+    expect(selection.$from.parent.textContent).toBe('second')
+    const sublist = doc.nodeAt(0)?.firstChild?.lastChild
+    if (markdown === '1. first\n   1. child\n2. second') {
+      expect(sublist?.type.name).toBe('ordered_list')
+    } else {
+      expect(sublist?.type.name).toBe('bullet_list')
+      expect(sublist?.firstChild?.attrs.listType).toBe('bullet')
+    }
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it('逐项缩进并入同一个无序子列表，继续按 Tab 可以再降一级', async () => {
+  const editor = await createEditor('1. first\n2. second\n3. third')
+  try {
+    placeCaret(editor, 'second')
+    pressKey(editor, 'Tab')
+    placeCaret(editor, 'third', 'third'.length)
+    const { doc } = pressKey(editor, 'Tab')
+    const parent = doc.firstChild!.firstChild!
+    expect(parent.childCount).toBe(2)
+    expect(parent.lastChild?.childCount).toBe(2)
+    expect(editor.action(getMarkdown()).trim()).toBe('1. first\n   - second\n   - third')
+
+    const nested = pressKey(editor, 'Tab')
+    expect(nested.selection.$from.parent.textContent).toBe('third')
+    expect(editor.action(getMarkdown()).trim()).toBe('1. first\n   - second\n     - third')
+    backspaceAtStart(editor, 'third')
+    backspaceAtStart(editor, 'third')
+    expect(editor.action(getMarkdown()).trim()).toBe('1. first\n   - second\n2. third')
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it.each([
+  ['', '   - second\n   - third', 'bullet'],
+  ['\n   * child', '   * second\n   * third', 'bullet'],
+  ['\n   1. child', '   2. second\n   3. third', 'ordered'],
+])('多选缩进保留选区、已有子列表样式和后续编号 %s', async (existing, moved, listType) => {
+  const editor = await createEditor(`1. first${existing}\n2. second\n3. third\n4. fourth`)
+  try {
+    const view = editor.ctx.get(editorViewCtx)
+    const anchor = paragraphPosition(editor, 'third', 3)
+    const head = paragraphPosition(editor, 'second', 1)
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head)))
+    const { doc, selection } = pressKey(editor, 'Tab')
+    expect(selection.anchor).toBe(paragraphPosition(editor, 'third', 3))
+    expect(selection.head).toBe(paragraphPosition(editor, 'second', 1))
+    const sublist = doc.firstChild!.firstChild!.lastChild!
+    expect(sublist.type.name).toBe(`${listType}_list`)
+    sublist.forEach((child) => expect(child.attrs.listType).toBe(listType))
+    expect(editor.action(getMarkdown()).trim()).toBe(`1. first${existing}\n${moved}\n2. fourth`)
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it('选区从嵌套列表跨到外层下一项时，只转换共同层级的列表项', async () => {
+  const editor = await createEditor('1. first\n2. second\n   1. inner\n3. third')
+  try {
+    const view = editor.ctx.get(editorViewCtx)
+    const from = paragraphPosition(editor, 'inner')
+    const to = paragraphPosition(editor, 'third', 3)
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)))
+    pressKey(editor, 'Tab')
+    expect(editor.action(getMarkdown()).trim()).toBe(
+      '1. first\n   - second\n     1. inner\n   - third',
+    )
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it('缩进出来的无序子项退回后重新接上有序编号', async () => {
+  const editor = await createEditor('1. first\n   - second\n3. third')
+  try {
+    const { selection } = backspaceAtStart(editor, 'second')
+    expect(editor.action(getMarkdown()).trim()).toBe('1. first\n2. second\n3. third')
+    expect(selection.$from.parent.textContent).toBe('second')
   } finally {
     await editor.destroy()
   }

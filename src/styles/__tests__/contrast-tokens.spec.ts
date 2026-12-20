@@ -107,6 +107,15 @@ describe('文字对比度 token', () => {
     expect(failures).toEqual([])
   })
 
+  it.each(THEMES)('$name主题：文本选中底与引用块、卡片底色可区分', ({ block }) => {
+    const selection = block['--selection-bg']
+    expect(selection, '缺 token --selection-bg').toBeTruthy()
+    for (const surface of ['--accent-bg', '--bg-card']) {
+      const ratio = contrast(selection, block[surface])
+      expect(ratio, `${selection} on ${surface}(${block[surface]}) = ${ratio.toFixed(2)}`).toBeGreaterThan(1.5)
+    }
+  })
+
   it('浅色与深色都定义了 --accent-text，且都朝提高对比度的方向取值', () => {
     expect(light['--accent-text']).toBeTruthy()
     expect(dark['--accent-text']).toBeTruthy()
