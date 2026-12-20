@@ -44,6 +44,7 @@ import {
   docManagementLocation,
   fetchDocCatalog,
   locateDoc,
+  locateFolder,
   type DocCatalog,
   type DocCollection,
   type DocFolder,
@@ -102,15 +103,22 @@ watch(entries, (value) => {
   initialCollection.value = value?.collections[0]?.id
 })
 const activeId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''))
-const editing = computed(() => route.name === 'admin-doc-edit' || route.name === 'admin-doc-create')
+const folderQuery = computed(() =>
+  typeof route.query.folder === 'string' ? route.query.folder : undefined,
+)
 const catalog = shallowRef<DocCatalog>()
-const requestedEntry = computed(() => {
-  if (activeId.value) return
-  const tab = route.params.collection ?? route.query.tab
-  if (typeof tab === 'string') return tab
-  return initialCollection.value
+type CatalogTarget = { kind: 'entry' | 'document' | 'folder'; id: string }
+const catalogTarget = computed<CatalogTarget>(() => {
+  if (route.name === 'admin-doc-create') return { kind: 'folder', id: folderQuery.value ?? '' }
+  if (activeId.value) return { kind: 'document', id: activeId.value }
+  const tab = typeof route.query.tab === 'string' ? route.query.tab : initialCollection.value
+  return { kind: 'entry', id: tab ?? '' }
 })
-const collection = computed(() => catalog.value?.entry.id ?? requestedEntry.value ?? '')
+const editing = computed(() => catalogTarget.value.kind !== 'entry')
+const collection = computed(
+  () =>
+    catalog.value?.entry.id ?? (catalogTarget.value.kind === 'entry' ? catalogTarget.value.id : ''),
+)
 const canEnter = computed(() =>
   collectionOptions.value.some(({ value }) => value === collection.value),
 )
@@ -121,14 +129,13 @@ const canCreateDoc = computed(() =>
   catalog.value?.folders.some((folder) => canStoreDocuments(collection.value, folder)),
 )
 const revealedFolder = ref<string>()
-watch([activeId, collection, () => route.query.folder], () => {
+watch([activeId, collection, folderQuery], () => {
   revealedFolder.value = undefined
 })
 const deletingId = ref('')
 const activeFolder = computed(
   () =>
-    catalog.value?.documents.find(({ id }) => id === activeId.value)?.folderId ??
-    (typeof route.query.folder === 'string' ? route.query.folder : undefined),
+    catalog.value?.documents.find(({ id }) => id === activeId.value)?.folderId ?? folderQuery.value,
 )
 const query = ref('')
 const loading = ref(true)
@@ -188,14 +195,27 @@ function updateCompact(event: MediaQueryListEvent) {
 onMounted(() => compactLayout.addEventListener('change', updateCompact))
 onUnmounted(() => compactLayout.removeEventListener('change', updateCompact))
 
+function resolveEntry({ kind, id }: CatalogTarget, signal: AbortSignal) {
+  if (kind === 'document') return locateDoc(id, signal)
+  if (kind === 'folder') return locateFolder(id, signal)
+  return id
+}
+
+function targetError(data: DocCatalog, { kind, id }: CatalogTarget) {
+  if (kind === 'entry') return data.entry.id === id ? '' : '入口已变更，请重试'
+  if (kind === 'document')
+    return data.documents.some((doc) => doc.id === id) ? '' : '文档或入口已变更，请重试'
+  const folder = data.folders.find((item) => item.id === id)
+  if (!folder) return '目录或入口已变更，请重试'
+  return canStoreDocuments(data.entry.id, folder) ? '' : '该目录不能直接存放文档，请选择二级目录'
+}
+
 watch(
-  [entries, entryError, requestedEntry, activeId],
-  async ([list, failure, entry, id], [previous], onCleanup) => {
-    // 同一目录内切换或刚新建的文档已经有归属信息。换账号或重新加载后必须重新定位。
+  [entries, entryError, catalogTarget],
+  async ([list, failure, destination], [previous], onCleanup) => {
+    // 从当前目录树进入新建或编辑可复用已知归属，刷新或切换账号后重新定位。
     const current = catalog.value
-    if (current && list === previous) {
-      if (id ? current.documents.some((doc) => doc.id === id) : current.entry.id === entry) return
-    }
+    if (current && list === previous && !targetError(current, destination)) return
     const controller = new AbortController()
     const { signal } = controller
     onCleanup(() => controller.abort())
@@ -205,20 +225,19 @@ watch(
     query.value = ''
     if (!list) return
     try {
-      const tab = id ? await locateDoc(id, signal) : entry
+      const tab = await resolveEntry(destination, signal)
       if (signal.aborted) return
       if (!tab || !list.collections.some((item) => item.id === tab)) {
-        if (id) error.value = '文档不存在或无权访问'
-        else if (entry || list.collections.length) error.value = '入口不存在或无权访问'
+        if (destination.kind === 'document') error.value = '文档不存在或无权访问'
+        else if (destination.kind === 'folder') error.value = '目录不存在或无权访问'
+        else if (tab || list.collections.length) error.value = '入口不存在或无权访问'
         return
       }
       const result = await fetchDocCatalog(tab, signal)
       if (signal.aborted) return
-      if (result.entry.id !== tab || (id && !result.documents.some((doc) => doc.id === id))) {
-        error.value = '文档或入口已变更，请重试'
-        return
-      }
-      catalog.value = result
+      error.value =
+        result.entry.id === tab ? targetError(result, destination) : '入口已变更，请重试'
+      if (!error.value) catalog.value = result
     } catch (cause) {
       if (!signal.aborted) error.value = cause instanceof Error ? cause.message : '目录加载失败'
     } finally {
@@ -268,7 +287,7 @@ async function transferred(target: DocEntry) {
   if (!dialog) return
   transferDialog.value = undefined
   const { source } = dialog
-  const { documents } = transferScope(source, dialog.catalog)
+  const { children, documents } = transferScope(source, dialog.catalog)
   const documentId =
     source.kind === 'document'
       ? source.item.id
@@ -276,6 +295,15 @@ async function transferred(target: DocEntry) {
   sidebarOpen.value = false
   directoryCollapsed.value = false
   addToast('success', `已移至「${target.name}」`)
+  if (
+    route.name === 'admin-doc-create' &&
+    source.kind === 'folder' &&
+    (source.item.id === folderQuery.value ||
+      children.some((child) => child.id === folderQuery.value))
+  ) {
+    reload()
+    return
+  }
   if (documentId) {
     // 移动后旧目录不再可信。当前文档的地址不变，需主动重新加载权限和正文。
     if (documentId === activeId.value) {
@@ -359,7 +387,7 @@ async function folderChanged(id: string, deleted = false) {
   if (
     collection.value === tab &&
     route.name === 'admin-doc-create' &&
-    route.query.folder === id &&
+    folderQuery.value === id &&
     (deleted ||
       !catalog.value?.folders.some((folder) => folder.id === id && canStoreDocuments(tab, folder)))
   ) {
@@ -411,7 +439,6 @@ async function openDocument(id: string) {
 async function createDocument(folder: string) {
   const result = await router.push({
     name: 'admin-doc-create',
-    params: { collection: collection.value },
     query: { folder },
   })
   if (!isNavigationFailure(result)) {

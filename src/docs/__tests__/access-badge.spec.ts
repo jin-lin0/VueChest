@@ -196,7 +196,7 @@ describe('文档可见范围', () => {
           props: { actionsId: actions.id },
           children: [
             { path: ':id/edit', name: 'admin-doc-edit', component: DocumentEditor },
-            { path: ':collection/new', name: 'admin-doc-create', component: DocumentEditor },
+            { path: 'new', name: 'admin-doc-create', component: DocumentEditor },
           ],
         },
       ],
@@ -207,6 +207,69 @@ describe('文档可见范围', () => {
     if (path === '/admin/docs') await vi.waitFor(() => expect(editEntry()).toBeTruthy())
     return { actions, router }
   }
+
+  it('新建直链只按目录定位，使用所在入口权限和版本，保存后切换到文档地址', async () => {
+    const help = { id: 'help', name: '帮助中心', visibility: 'public', version: 3 }
+    const body = {
+      title: '新文档',
+      folderId: 'group',
+      markdown: '正文',
+      visibility: 'admin',
+    } as const
+    const created = { ...body, id: 'created', version: 0 }
+    const documents = [...catalog.documents]
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs')
+        return { data: { collections: [help, catalog.entry], choices: catalog.choices } }
+      if (path === '/api/docs/admin/folders/group/location') return { data: { collection: 'kb' } }
+      if (path === '/api/docs/kb') return { data: { ...catalog, documents: [...documents] } }
+      if (path === '/api/docs/kb/created') return { data: created }
+      throw new Error(path)
+    })
+    const { router } = await mountManagement('/admin/docs/new?folder=group&tab=help')
+    await vi.waitFor(() =>
+      expect(root.querySelector('.folder-location')?.textContent).toContain('专题'),
+    )
+    expect(select().textContent).toContain('管理员')
+    type('.writing-title', body.title)
+    type('textarea', body.markdown)
+    post.mockImplementationOnce(async () => {
+      documents.push(created)
+      return { data: created }
+    })
+    await nextTick()
+    save().click()
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.fullPath).toBe('/admin/docs/created/edit'),
+    )
+    expect(post).toHaveBeenCalledWith('/api/docs/admin/kb', { ...body, entryVersion: 5 })
+    await vi.waitFor(() => expect(root.querySelector('textarea')?.value).toBe(body.markdown))
+  })
+
+  it('新建链接缺少有效目录、目录不可见或不允许存放文档时不回退到默认入口', async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs')
+        return { data: { collections: [catalog.entry], choices: catalog.choices } }
+      if (path === '/api/docs/admin/folders/hidden/location')
+        throw Object.assign(new Error('不可用'), { status: 404 })
+      if (path === '/api/docs/kb') return { data: catalog }
+      if (path === '/api/docs/admin/folders/root/location') return { data: { collection: 'kb' } }
+      throw new Error(path)
+    })
+    const { router } = await mountManagement('/admin/docs/new')
+    for (const query of ['', '?folder=..', '?folder=group&folder=root', '?folder=hidden']) {
+      if (query) await router.push('/admin/docs/new' + query)
+      await vi.waitFor(() => expect(root.textContent).toContain('目录不存在或无权访问'))
+      expect(root.querySelector('.writing-title')).toBeNull()
+    }
+    expect(get.mock.calls.map(([url]) => url)).toEqual([
+      '/api/docs',
+      '/api/docs/admin/folders/hidden/location',
+    ])
+    await router.push('/admin/docs/new?folder=root')
+    await vi.waitFor(() => expect(root.textContent).toContain('请选择二级目录'))
+    expect(root.querySelector('.writing-title')).toBeNull()
+  })
 
   it('编辑直链按 ID 定位，移动当前文档后地址不变，并按新入口和版本保存', async () => {
     const help = { id: 'help', name: '帮助中心', visibility: 'public' as const, version: 3 }
@@ -843,7 +906,7 @@ describe('文档可见范围', () => {
         history: createMemoryHistory(),
         routes: [
           {
-            path: '/create',
+            path: '/admin/docs/new',
             component: DocumentEditor,
             props: {
               collection: 'kb',
@@ -861,7 +924,7 @@ describe('文档可见范围', () => {
           { path: '/docs', component: {} },
         ],
       })
-      await router.push('/create?folder=group')
+      await router.push('/admin/docs/new?folder=group')
       app = createApp(RouterView).use(router)
       app.mount(root)
       await nextTick()

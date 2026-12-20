@@ -8,6 +8,12 @@ export function isDocCollection(value: unknown): value is DocCollection {
   return typeof value === 'string' && /^(?:help|kb|s-[a-f0-9]{14})$/.test(value)
 }
 
+export function isDocItemId(value: unknown): value is string {
+  return (
+    typeof value === 'string' && value.length <= 120 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
+  )
+}
+
 export function docManagementLocation(collection: DocCollection) {
   return { name: 'admin-docs', query: { tab: collection } }
 }
@@ -50,17 +56,24 @@ export async function fetchDocCatalog(collection: DocCollection, signal?: AbortS
   return data
 }
 
-export async function locateDoc(id: string, signal: AbortSignal) {
+async function locateCollection(path: string, signal: AbortSignal) {
   try {
-    const { data } = await api.get<{ data: { collection: string } }>(
-      '/api/docs/location/' + encodeURIComponent(id),
-      { signal },
-    )
+    const { data } = await api.get<{ data: { collection: string } }>(path, { signal })
     return isDocCollection(data.collection) ? data.collection : undefined
   } catch (cause) {
     if (cause instanceof Error && 'status' in cause && cause.status === 404) return undefined
     throw cause
   }
+}
+
+export async function locateDoc(id: string, signal: AbortSignal) {
+  if (!isDocItemId(id)) return
+  return locateCollection(`/api/docs/location/${id}`, signal)
+}
+
+export async function locateFolder(id: string, signal: AbortSignal) {
+  if (!isDocItemId(id)) return
+  return locateCollection(`/api/docs/admin/folders/${id}/location`, signal)
 }
 
 export async function fetchDoc(collection: DocCollection, id: string, signal?: AbortSignal) {

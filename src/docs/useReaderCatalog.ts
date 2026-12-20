@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
 import type { EntryCatalog } from './access'
-import { docSections, fetchDocCatalog, isDocCollection, locateDoc } from './api'
+import { docSections, fetchDocCatalog, isDocCollection, isDocItemId, locateDoc } from './api'
 import { listenForDocChanges } from './changes'
 import { flattenDocs } from './tree'
 import type { DocSection } from './types'
@@ -16,11 +16,7 @@ export function useReaderCatalog(entries: Ref<EntryCatalog | undefined>, entryEr
   const docId = computed(() => {
     const value = route.query.doc
     if (value === undefined) return undefined
-    return typeof value === 'string' &&
-      value.length <= 120 &&
-      /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
-      ? value
-      : ''
+    return isDocItemId(value) ? value : ''
   })
   const requestedTab = computed(() =>
     docId.value === undefined && isDocCollection(route.query.tab) ? route.query.tab : undefined,
