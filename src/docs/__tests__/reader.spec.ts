@@ -37,11 +37,18 @@ beforeEach(() => {
             : [{ id: 'help', name: '帮助中心' }],
         },
       }
+    if (path === '/api/docs/location/agent') return { data: { collection: 'kb' } }
+    if (path === '/api/docs/location/intro') return { data: { collection: 'help' } }
+    if (path.startsWith('/api/docs/location/'))
+      throw Object.assign(new Error('不可读'), { status: 404 })
     if (path === '/api/docs/kb' || path === '/api/docs/help') {
       return {
         data: {
           folders: [{ id: 'topics', title: '专题', parentId: null }],
-          documents: entries.map((doc) => ({ ...doc, version })),
+          documents:
+            path === '/api/docs/help'
+              ? [{ ...entries[0], id: 'intro', version }]
+              : entries.map((doc) => ({ ...doc, version })),
         },
       }
     }
@@ -63,7 +70,7 @@ async function mount(path: string) {
     history: createMemoryHistory(),
     routes: [
       { path: '/docs', component: Docs },
-      { path: '/admin/docs/:collection/:id/edit', name: 'admin-doc-edit', component: {} },
+      { path: '/admin/docs/:id/edit', name: 'admin-doc-edit', component: {} },
     ],
   })
   await router.push(path)
@@ -77,6 +84,112 @@ async function mount(path: string) {
 const edit = () => root.querySelector<HTMLAnchorElement>('.docs-edit')
 
 describe('文档阅读页', () => {
+  it('普通读者按文档 ID 直达可读入口，并保留小节锚点', async () => {
+    auth.isAdmin = false
+    const load = get.getMockImplementation()!
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs/location/agent') return { data: { collection: 'help' } }
+      if (path === '/api/docs/help') return load('/api/docs/kb')
+      return load(path)
+    })
+    const router = await mount('/docs?doc=agent#part')
+    await vi.waitFor(() => expect(root.textContent).toContain('正文版本 1'))
+    expect(router.currentRoute.value.fullPath).toBe('/docs?doc=agent#part')
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      '/api/docs',
+      '/api/docs/location/agent',
+      '/api/docs/help',
+      '/api/docs/help/agent',
+    ])
+  })
+
+  it('跨入口移动时阅读地址、编辑地址和书签锚点保持不变', async () => {
+    const router = await mount('/docs?doc=agent#part')
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      '/api/docs',
+      '/api/docs/location/agent',
+      '/api/docs/kb',
+      '/api/docs/kb/agent',
+    ])
+    const load = get.getMockImplementation()!
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs/kb') return { data: { folders: [], documents: [] } }
+      if (path === '/api/docs/location/agent') return { data: { collection: 'help' } }
+      if (path === '/api/docs/help') return load('/api/docs/kb')
+      return load(path)
+    })
+    notifyDocsChanged('kb')
+    notifyDocsChanged('help')
+    await vi.waitFor(() =>
+      expect(root.querySelector('.docs-tab.active')?.textContent).toContain('帮助中心'),
+    )
+    await vi.waitFor(() =>
+      expect(get).toHaveBeenCalledWith('/api/docs/help/agent', expect.anything()),
+    )
+    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/agent/edit'))
+    expect(router.currentRoute.value.fullPath).toBe('/docs?doc=agent#part')
+    expect(root.textContent).toContain('正文版本 1')
+  })
+
+  it('正文保留单篇链接、锚点和独立的入口导航', async () => {
+    const load = get.getMockImplementation()!
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs/help/intro')
+        return {
+          data: {
+            markdown: '[文章](/docs?doc=agent#part) [入口](/docs?tab=kb)',
+          },
+        }
+      return load(path)
+    })
+    await mount('/docs?doc=intro')
+    expect(
+      Array.from(root.querySelectorAll('article a'), (link) => link.getAttribute('href')),
+    ).toEqual(['/docs?doc=agent#part', '/docs?tab=kb'])
+  })
+
+  it('未授权或无效的 ID 不回退到首篇文档，迟到的位置查询不能切换页面', async () => {
+    const router = await mount('/docs')
+    const load = get.getMockImplementation()!
+    let release!: () => void
+    const slow = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs/location/agent') await slow
+      return load(path)
+    })
+    await router.push('/docs?doc=agent')
+    await vi.waitFor(() =>
+      expect(get).toHaveBeenCalledWith('/api/docs/location/agent', expect.anything()),
+    )
+    await router.push('/docs?doc=missing')
+    release()
+    await vi.waitFor(() => expect(root.textContent).toContain('文档不存在'))
+    await router.push('/docs?doc=intro&doc=agent')
+    await nextTick()
+    expect(root.querySelector('article')).toBeNull()
+    expect(get.mock.calls.map(([path]) => path)).not.toContain('/api/docs/kb')
+  })
+
+  it('其他设备移动后旧目录中的正文读取失败，按 ID 恢复且不改地址', async () => {
+    const router = await mount('/docs?tab=kb')
+    const load = get.getMockImplementation()!
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs/kb/agent') throw Object.assign(new Error('已移动'), { status: 404 })
+      if (path === '/api/docs/location/agent') return { data: { collection: 'help' } }
+      if (path === '/api/docs/help') return load('/api/docs/kb')
+      return load(path)
+    })
+    await router.push('/docs?doc=agent')
+    await vi.waitFor(() =>
+      expect(get).toHaveBeenCalledWith('/api/docs/help/agent', expect.anything()),
+    )
+    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/agent/edit'))
+    expect(router.currentRoute.value.fullPath).toBe('/docs?doc=agent')
+    expect(get.mock.calls.filter(([path]) => path === '/api/docs/location/agent')).toHaveLength(1)
+  })
+
   it('排序保存时管理页已关闭，阅读页仍能接收更新通知', async () => {
     await mount('/docs')
     const editor = listenForDocChanges(vi.fn())
@@ -88,7 +201,7 @@ describe('文档阅读页', () => {
 
   it('管理员从默认文章和搜索结果能直达各自的编辑器，搜索不下载其他正文', async () => {
     const router = await mount('/docs?tab=kb')
-    expect(edit()?.getAttribute('href')).toBe('/admin/docs/kb/guide/edit')
+    expect(edit()?.getAttribute('href')).toBe('/admin/docs/guide/edit')
     expect(edit()?.target).toBe('_blank')
     expect(edit()?.rel).toContain('noopener')
     const input = root.querySelector<HTMLInputElement>('input[type=search]')!
@@ -97,13 +210,13 @@ describe('文档阅读页', () => {
     await nextTick()
     expect(get).toHaveBeenCalledTimes(3)
     root.querySelector<HTMLButtonElement>('nav.matches button')!.click()
-    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/kb/agent/edit'))
+    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/agent/edit'))
     expect(input.value).toBe('')
-    expect(root.querySelector('.docs-toc-link')?.getAttribute('href')).toBe(
-      '/docs?tab=kb&doc=agent#mdh-0',
-    )
-    await router.push('/docs?doc=guide')
-    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/help/guide/edit'))
+    expect(router.currentRoute.value.fullPath).toBe('/docs?doc=agent')
+    expect(root.querySelector('.docs-toc-link')?.getAttribute('href')).toBe('/docs?doc=agent#mdh-0')
+    expect(get.mock.calls.map(([path]) => path)).not.toContain('/api/docs/location/agent')
+    await router.push('/docs?doc=intro')
+    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/intro/edit'))
     await router.push('/docs?doc=missing')
     expect(edit()).toBeNull()
   })
@@ -115,7 +228,7 @@ describe('文档阅读页', () => {
     expect(get.mock.calls.map(([path]) => path)).toEqual([
       '/api/docs',
       '/api/docs/help',
-      '/api/docs/help/guide',
+      '/api/docs/help/intro',
     ])
   })
 
@@ -132,7 +245,7 @@ describe('文档阅读页', () => {
     expect(root.querySelector('.docs-tab')).toBeNull()
     expect(root.textContent).not.toContain('正文版本 1')
     expect(root.textContent).not.toContain('Agent 开发')
-    await router.push('/docs?tab=kb&doc=agent')
+    await router.push('/docs?doc=agent')
     expect(get.mock.calls.map(([url]) => url)).toEqual([
       '/api/docs',
       '/api/docs/kb',
@@ -141,7 +254,7 @@ describe('文档阅读页', () => {
     ])
   })
 
-  it('自定义入口按服务端名称展示，编辑链接和跨页刷新保留入口 ID', async () => {
+  it('自定义入口按服务端名称展示，编辑链接仅含文档 ID', async () => {
     const id = 's-123456789abcde'
     const load = get.getMockImplementation()!
     get.mockImplementation(async (path: string) => {
@@ -155,12 +268,13 @@ describe('文档阅读页', () => {
             ],
           },
         }
-      if (path === '/api/docs/' + id) return load('/api/docs/help')
+      if (path === '/api/docs/location/guide') return { data: { collection: id } }
+      if (path === '/api/docs/' + id) return load('/api/docs/kb')
       return load(path)
     })
-    await mount('/docs?tab=' + id + '&doc=guide')
+    await mount('/docs?doc=guide')
     expect(root.querySelector('[aria-label="文档入口"]')?.textContent).toContain('团队手册')
-    expect(edit()?.getAttribute('href')).toBe('/admin/docs/' + id + '/guide/edit')
+    expect(edit()?.getAttribute('href')).toBe('/admin/docs/guide/edit')
     version++
     notifyDocsChanged(id)
     await vi.waitFor(() => expect(root.textContent).toContain('正文版本 2'))
@@ -176,19 +290,20 @@ describe('文档阅读页', () => {
     await mount('/docs?tab=kb')
     expect(edit()).toBeNull()
     root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/kb/guide/edit'))
+    await vi.waitFor(() => expect(edit()?.getAttribute('href')).toBe('/admin/docs/guide/edit'))
   })
 
   it('跨页更新只在当前版本变化时重读正文', async () => {
-    await mount('/docs?tab=kb&doc=agent')
+    await mount('/docs?doc=agent')
+    get.mockClear()
     notifyDocsChanged('help')
     notifyDocsChanged('kb')
-    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(4))
-    expect(get.mock.calls[3][0]).toBe('/api/docs/kb')
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    expect(get.mock.calls[0][0]).toBe('/api/docs/kb')
     version++
     notifyDocsChanged('kb')
     await vi.waitFor(() => expect(root.textContent).toContain('正文版本 2'))
-    expect(get.mock.calls.slice(4).map(([path]) => path)).toEqual([
+    expect(get.mock.calls.slice(1).map(([path]) => path)).toEqual([
       '/api/docs/kb',
       '/api/docs/kb/agent',
     ])

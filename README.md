@@ -194,7 +194,7 @@ pnpm publish:market ai-notes   # 只发布指定应用（改了哪个发哪个�
 
 ## 文档维护
 
-在 `/admin/docs` 编辑帮助中心和知识库。链接使用 `/docs?doc=<id>` 或 `/docs?tab=kb&doc=<id>`。
+在 `/admin/docs` 管理文档。单篇阅读地址为 `/docs?doc=<id>`，编辑地址为 `/admin/docs/<id>/edit`。跨入口移动后两个地址都保持不变。链接到小节时在阅读地址后追加 `#<锚点>`，打开整个入口时使用 `/docs?tab=<入口ID>`。
 
 ```sh
 pnpm docs:validate                  # 从同级 VueChestServer 的数据库导出并校验

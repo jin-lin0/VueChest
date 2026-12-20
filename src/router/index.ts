@@ -229,7 +229,7 @@ const router = createRouter({
               component: () => import('../views/admin/DocumentEditor.vue'),
             },
             {
-              path: ':collection([a-z][a-z0-9-]*)/:id/edit',
+              path: ':id/edit',
               name: 'admin-doc-edit',
               component: () => import('../views/admin/DocumentEditor.vue'),
             },

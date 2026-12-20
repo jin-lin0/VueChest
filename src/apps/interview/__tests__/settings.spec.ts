@@ -60,7 +60,7 @@ async function mount(path = '/interview') {
   app?.unmount()
   get.mockImplementation(async (url: string) => {
     if (url === '/api/docs') return { data: { collections: [{ id: 'kb', name: '知识库' }] } }
-    if (url === '/api/docs/kb') return { data: { documents: [{ id: 'niuke' }] } }
+    if (url === '/api/docs/location/niuke') return { data: { collection: 'kb' } }
     if (url.endsWith('/categories')) return [{ id: 3, name: 'JavaScript' }]
     if (url.endsWith('/interviews'))
       return [{ url: source, company: '云杉', round: '一面', position: '前端', questions }]
@@ -118,7 +118,7 @@ it('知识文档入口打开知识库中的牛客面试题库', async () => {
   await vi.waitFor(() => expect(find('[aria-label="知识文档"]')).toBeTruthy())
   find('[aria-label="知识文档"]')!.click()
   await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/docs'))
-  expect(router.currentRoute.value.query).toEqual({ tab: 'kb', doc: 'niuke' })
+  expect(router.currentRoute.value.fullPath).toBe('/docs?doc=niuke')
 })
 
 it('管理员可从每一行的编辑图标直接进入对应题目，隐藏元信息不影响编辑', async () => {

@@ -50,6 +50,19 @@ export async function fetchDocCatalog(collection: DocCollection, signal?: AbortS
   return data
 }
 
+export async function locateDoc(id: string, signal: AbortSignal) {
+  try {
+    const { data } = await api.get<{ data: { collection: string } }>(
+      '/api/docs/location/' + encodeURIComponent(id),
+      { signal },
+    )
+    return isDocCollection(data.collection) ? data.collection : undefined
+  } catch (cause) {
+    if (cause instanceof Error && 'status' in cause && cause.status === 404) return undefined
+    throw cause
+  }
+}
+
 export async function fetchDoc(collection: DocCollection, id: string, signal?: AbortSignal) {
   const { data } = await api.get<{ data: DocDetail }>(
     `/api/docs/${collection}/${encodeURIComponent(id)}`,
@@ -58,16 +71,20 @@ export async function fetchDoc(collection: DocCollection, id: string, signal?: A
   return data
 }
 
-export function docLocation(collection: DocCollection, id?: string, heading?: string) {
+export function docEntryLocation(collection: DocCollection) {
+  return { path: '/docs', query: { tab: collection } }
+}
+
+export function docLocation(id: string, heading?: string) {
   return {
     path: '/docs',
-    query: { tab: collection === 'help' && id ? undefined : collection, doc: id },
+    query: { doc: id },
     hash: heading ? '#' + heading : '',
   }
 }
 
-export function docEditLocation(collection: DocCollection, id: string) {
-  return { name: 'admin-doc-edit', params: { collection, id } }
+export function docEditLocation(id: string) {
+  return { name: 'admin-doc-edit', params: { id } }
 }
 
 export function docSections(collection: DocCollection, catalog: DocCatalog): DocSection[] {

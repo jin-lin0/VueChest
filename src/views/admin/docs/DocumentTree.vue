@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
-import { Check, ChevronRight, Folder, FolderOpen, Pencil, Plus, Trash2 } from '@lucide/vue'
+import {
+  Check,
+  ChevronRight,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  Pencil,
+  Plus,
+  Trash2,
+} from '@lucide/vue'
 import {
   canStoreDocuments,
   type DocCatalog,
@@ -10,6 +19,7 @@ import {
 } from '@/docs/api'
 import { useTreeDrag } from './useTreeDrag'
 import type { TreeMove, TreeRow } from './treeOrder'
+import type { TransferSource } from './documentTransfer'
 import type { DocFolderDepth } from '@/docs/types'
 import { visibilityLabels } from '@/docs/access'
 import { titleColor, type VisibilityColors } from '@/docs/visibilityColors'
@@ -24,11 +34,13 @@ const props = defineProps<{
   defaultDepth?: DocFolderDepth
   visibilityColors?: VisibilityColors
   canDelete?: boolean
+  canTransfer?: boolean
   deletePending?: boolean
   reordering?: boolean
 }>()
 const emit = defineEmits<{
   reorder: [move: TreeMove]
+  transfer: [source: TransferSource]
   open: [id: string]
   create: [folder: string]
   editFolder: [folder: DocFolder]
@@ -172,27 +184,6 @@ function openFolder(folder: DocFolder) {
           <span>{{ row.item.title }}</span>
           <Check v-if="pickFolder && activeFolder === row.item.id" :size="15" aria-hidden="true" />
         </button>
-        <button
-          v-if="!pickFolder"
-          type="button"
-          class="tree-action"
-          :aria-label="`编辑目录「${row.item.title}」`"
-          title="编辑目录"
-          aria-haspopup="dialog"
-          @click="emit('editFolder', row.item)"
-        >
-          <Pencil :size="14" aria-hidden="true" />
-        </button>
-        <button
-          v-if="!pickFolder && canContainDocs(row.item)"
-          type="button"
-          class="tree-action"
-          :aria-label="`在「${row.item.title}」中新建文档`"
-          :title="`在「${row.item.title}」中新建文档`"
-          @click="emit('create', row.item.id)"
-        >
-          <Plus :size="16" aria-hidden="true" />
-        </button>
       </template>
       <template v-else>
         <button
@@ -212,6 +203,42 @@ function openFolder(folder: DocFolder) {
             row.item.title
           }}</span>
         </button>
+      </template>
+      <button
+        v-if="canTransfer && !pickFolder"
+        type="button"
+        class="tree-action"
+        :aria-label="`移动${row.kind === 'folder' ? '目录' : '文档'}「${row.item.title}」`"
+        title="移到其他入口"
+        aria-haspopup="dialog"
+        :disabled="deletePending"
+        @click="emit('transfer', row)"
+      >
+        <FolderInput :size="15" aria-hidden="true" />
+      </button>
+      <template v-if="row.kind === 'folder' && !pickFolder">
+        <button
+          type="button"
+          class="tree-action"
+          :aria-label="`编辑目录「${row.item.title}」`"
+          title="编辑目录"
+          aria-haspopup="dialog"
+          @click="emit('editFolder', row.item)"
+        >
+          <Pencil :size="14" aria-hidden="true" />
+        </button>
+        <button
+          v-if="canContainDocs(row.item)"
+          type="button"
+          class="tree-action"
+          :aria-label="`在「${row.item.title}」中新建文档`"
+          :title="`在「${row.item.title}」中新建文档`"
+          @click="emit('create', row.item.id)"
+        >
+          <Plus :size="16" aria-hidden="true" />
+        </button>
+      </template>
+      <template v-else-if="row.kind === 'document'">
         <button
           v-if="canDelete"
           type="button"

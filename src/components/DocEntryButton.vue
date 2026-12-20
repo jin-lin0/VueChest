@@ -1,41 +1,38 @@
 <script setup lang="ts">
-import { computed, onScopeDispose } from 'vue'
-import { useRouter } from 'vue-router'
+import { shallowRef, watch } from 'vue'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { useToast } from '@/composables/useToast'
 import { useDocEntries } from '@/docs/access'
-import { docLocation, fetchDocCatalog, type DocCollection } from '@/docs/api'
+import { docEntryLocation, docLocation, locateDoc, type DocCollection } from '@/docs/api'
 
 const props = defineProps<{ collection?: DocCollection; preferredDocument?: string }>()
 const router = useRouter()
-const { addToast } = useToast()
 const { entries } = useDocEntries(useAuthStore())
-const target = computed(() =>
-  entries.value?.collections.find(({ id }) => !props.collection || id === props.collection),
-)
-let controller: AbortController | undefined
-onScopeDispose(() => controller?.abort())
+const target = shallowRef<RouteLocationRaw>()
 
-async function open() {
-  const entry = target.value
-  if (!entry) return
-  if (!props.preferredDocument) return router.push(docLocation(entry.id))
-  // 快捷入口的目标文章也可能被单独收紧。此时仍可打开该入口的可读目录。
-  controller?.abort()
-  controller = new AbortController()
-  const { signal } = controller
-  try {
-    const { documents } = await fetchDocCatalog(entry.id, signal)
-    if (signal.aborted || target.value !== entry) return
-    const preferred = documents.find(({ id }) => id === props.preferredDocument)
-    await router.push(docLocation(entry.id, preferred?.id))
-  } catch (error) {
-    if (!signal.aborted)
-      addToast('error', error instanceof Error ? error.message : '文档目录加载失败')
-  }
-}
+// 优先文档可能已迁往别处。文档不可读时，仍可打开原入口的可读目录。
+watch(
+  [entries, () => props.collection, () => props.preferredDocument],
+  async ([list, collection, id], _, onCleanup) => {
+    target.value = undefined
+    if (!list?.collections.length) return
+    const fallback = list.collections.find((item) => !collection || item.id === collection)
+    if (id) {
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+      const current = await locateDoc(id, controller.signal).catch(() => undefined)
+      if (controller.signal.aborted) return
+      if (current && list.collections.some((item) => item.id === current)) {
+        target.value = docLocation(id)
+        return
+      }
+    }
+    if (fallback) target.value = docEntryLocation(fallback.id)
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
-  <button v-if="target" type="button" @click="open"><slot /></button>
+  <button v-if="target" type="button" @click="router.push(target)"><slot /></button>
 </template>

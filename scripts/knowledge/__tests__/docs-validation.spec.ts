@@ -55,21 +55,21 @@ function checkSnapshot(markdown: string, interviewMarkdown = '# 内部') {
 
 describe('数据库文档快照校验', () => {
   it('从 JSON 校验新文档链接并保留代码示例里的文件路径', () => {
-    const result = checkSnapshot(
-      '[内部](/docs?tab=kb&doc=private)\n\n```md\n[示例](./sample.md)\n```',
-    )
+    const result = checkSnapshot('[内部](/docs?doc=private)\n\n```md\n[示例](./sample.md)\n```')
     expect(result.status, result.stderr).toBe(0)
   })
 
   it('自定义入口的文档链接根据稳定 ID 校验', () => {
-    const result = checkSnapshot('[团队](/docs?tab=s-123456789abcde&doc=team)')
+    const result = checkSnapshot('[团队](/docs?doc=team#mdh-0) [知识库](/docs?tab=kb)')
     expect(result.status, result.stderr).toBe(0)
   })
 
   it.each([
-    ['[错误入口](/docs?tab=kb&doc=team)', '站内链接无效'],
+    ['[混用入口](/docs?tab=kb&doc=private#mdh-0)', '单篇文档链接不能包含 tab'],
+    ['[混用入口](/docs?doc=private&tab=help)', '单篇文档链接不能包含 tab'],
+    ['[空标识](/docs?doc=)', '站内链接无效'],
     ['[缺失](/docs?doc=missing)', '站内链接无效'],
-    ['[错误栏目](/docs?doc=private)', '站内链接无效'],
+    ['[多个标识](/docs?doc=private&doc=team)', '站内链接无效'],
     ['[文件路径](./private.md)', '使用了文件路径链接'],
   ])('拒绝失效的数据库文档链接 %s', (markdown, message) => {
     const result = checkSnapshot(markdown)

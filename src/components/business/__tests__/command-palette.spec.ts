@@ -244,6 +244,8 @@ describe('CommandPalette 拆分后的协作契约', () => {
     openCommandPalette('团队手册 指南')
     await vi.waitFor(() => expect(backdrop()?.textContent).toContain('新同事指南'))
     expect(backdrop()?.textContent).toContain('团队手册')
+    backdrop()?.querySelector<HTMLElement>('.palette-item')?.click()
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/docs?doc=welcome'))
   })
 
   it('Esc 关闭面板，且不清空 store 之外的持久化内容', async () => {

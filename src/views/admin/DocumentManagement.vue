@@ -43,6 +43,7 @@ import {
   docEditLocation,
   docManagementLocation,
   fetchDocCatalog,
+  locateDoc,
   type DocCatalog,
   type DocCollection,
   type DocFolder,
@@ -55,6 +56,8 @@ import DocumentFolderDialog from './docs/DocumentFolderDialog.vue'
 import DocumentColorSettings from '@/components/DocumentColorSettings.vue'
 import DocumentFolderPicker from './docs/DocumentFolderPicker.vue'
 import DocumentTree from './docs/DocumentTree.vue'
+import DocumentTransferDialog from './docs/DocumentTransferDialog.vue'
+import { transferScope, type TransferSource } from './docs/documentTransfer'
 import { previewOrder, type TreeMove } from './docs/treeOrder'
 import type DocumentEditor from './DocumentEditor.vue'
 
@@ -70,6 +73,7 @@ const pendingOrder = shallowRef<{ snapshot: DocCatalog; preview: DocCatalog }>()
 const reordering = computed(() => !!pendingOrder.value)
 const entryDialog = shallowRef<{ entry?: DocEntry }>()
 const folderDialog = shallowRef<{ catalog: DocCatalog; folder?: DocFolder }>()
+const transferDialog = shallowRef<{ catalog: DocCatalog; source: TransferSource }>()
 const {
   entries,
   error: entryError,
@@ -78,7 +82,12 @@ const {
   reorderEntries,
 } = useDocEntries(authStore, {
   deferRefresh: computed(
-    () => reordering.value || editorBusy.value || !!entryDialog.value || !!folderDialog.value,
+    () =>
+      reordering.value ||
+      editorBusy.value ||
+      !!entryDialog.value ||
+      !!folderDialog.value ||
+      !!transferDialog.value,
   ),
 })
 const collectionOptions = computed(() =>
@@ -92,17 +101,22 @@ const initialCollection = ref<DocCollection>()
 watch(entries, (value) => {
   initialCollection.value = value?.collections[0]?.id
 })
-const collection = computed<DocCollection>(() => {
-  const tab = route.params.collection ?? route.query.tab
-  if (typeof tab === 'string') return tab
-  return initialCollection.value ?? 'help'
-})
-const canEnter = computed(() =>
-  collectionOptions.value.some(({ value }) => value === collection.value),
-)
 const activeId = computed(() => (typeof route.params.id === 'string' ? route.params.id : ''))
 const editing = computed(() => route.name === 'admin-doc-edit' || route.name === 'admin-doc-create')
 const catalog = shallowRef<DocCatalog>()
+const requestedEntry = computed(() => {
+  if (activeId.value) return
+  const tab = route.params.collection ?? route.query.tab
+  if (typeof tab === 'string') return tab
+  return initialCollection.value
+})
+const collection = computed(() => catalog.value?.entry.id ?? requestedEntry.value ?? '')
+const canEnter = computed(() =>
+  collectionOptions.value.some(({ value }) => value === collection.value),
+)
+const canTransfer = computed(
+  () => !!entries.value?.choices.length && collectionOptions.value.length > 1,
+)
 const canCreateDoc = computed(() =>
   catalog.value?.folders.some((folder) => canStoreDocuments(collection.value, folder)),
 )
@@ -175,32 +189,40 @@ onMounted(() => compactLayout.addEventListener('change', updateCompact))
 onUnmounted(() => compactLayout.removeEventListener('change', updateCompact))
 
 watch(
-  [collection, entries, entryError],
-  async ([tab], _, onCleanup) => {
+  [entries, entryError, requestedEntry, activeId],
+  async ([list, failure, entry, id], [previous], onCleanup) => {
+    // 同一目录内切换或刚新建的文档已经有归属信息。换账号或重新加载后必须重新定位。
+    const current = catalog.value
+    if (current && list === previous) {
+      if (id ? current.documents.some((doc) => doc.id === id) : current.entry.id === entry) return
+    }
     const controller = new AbortController()
+    const { signal } = controller
     onCleanup(() => controller.abort())
     catalog.value = undefined
-    loading.value = true
-    error.value = ''
+    loading.value = !failure
+    error.value = failure
     query.value = ''
-    if (!canEnter.value) {
-      loading.value = !entries.value && !entryError.value
-      if (entryError.value) error.value = entryError.value
-      else if (
-        entries.value &&
-        (collectionOptions.value.length || editing.value || route.query.tab)
-      )
-        error.value = '入口不存在或无权访问'
-      return
-    }
+    if (!list) return
     try {
-      const result = await fetchDocCatalog(tab, controller.signal)
-      if (!controller.signal.aborted) catalog.value = result
+      const tab = id ? await locateDoc(id, signal) : entry
+      if (signal.aborted) return
+      if (!tab || !list.collections.some((item) => item.id === tab)) {
+        if (id) error.value = '文档不存在或无权访问'
+        else if (entry || list.collections.length) error.value = '入口不存在或无权访问'
+        return
+      }
+      const result = await fetchDocCatalog(tab, signal)
+      if (signal.aborted) return
+      if (result.entry.id !== tab || (id && !result.documents.some((doc) => doc.id === id))) {
+        error.value = '文档或入口已变更，请重试'
+        return
+      }
+      catalog.value = result
     } catch (cause) {
-      if (!controller.signal.aborted)
-        error.value = cause instanceof Error ? cause.message : '目录加载失败'
+      if (!signal.aborted) error.value = cause instanceof Error ? cause.message : '目录加载失败'
     } finally {
-      if (!controller.signal.aborted) loading.value = false
+      if (!signal.aborted) loading.value = false
     }
   },
   { immediate: true },
@@ -222,6 +244,55 @@ function openFolderDialog(folder?: DocFolder) {
     return
   }
   folderDialog.value = { catalog: catalog.value, folder }
+}
+
+watch([() => route.fullPath, entries], () => {
+  transferDialog.value = undefined
+})
+function openTransfer(source: TransferSource) {
+  if (!canTransfer.value || !catalog.value || deletingId.value || reordering.value) return
+  if (activeEditor.value?.hasPendingChanges()) {
+    addToast('info', '请先保存文档修改')
+    return
+  }
+  transferDialog.value = { catalog: catalog.value, source }
+}
+
+function transferDocument(id: string) {
+  const item = catalog.value?.documents.find((doc) => doc.id === id)
+  if (item) openTransfer({ kind: 'document', item })
+}
+
+async function transferred(target: DocEntry) {
+  const dialog = transferDialog.value
+  if (!dialog) return
+  transferDialog.value = undefined
+  const { source } = dialog
+  const { documents } = transferScope(source, dialog.catalog)
+  const documentId =
+    source.kind === 'document'
+      ? source.item.id
+      : documents.find((doc) => doc.id === activeId.value)?.id
+  sidebarOpen.value = false
+  directoryCollapsed.value = false
+  addToast('success', `已移至「${target.name}」`)
+  if (documentId) {
+    // 移动后旧目录不再可信。当前文档的地址不变，需主动重新加载权限和正文。
+    if (documentId === activeId.value) {
+      reload()
+      return
+    }
+    catalog.value = undefined
+  }
+  const result = await router.replace(
+    documentId
+      ? docEditLocation(documentId)
+      : { name: 'admin-docs', query: { tab: target.id, folder: source.item.id } },
+  )
+  if (isNavigationFailure(result)) {
+    if (catalog.value) await refreshCatalog(catalog.value)
+    else reload()
+  }
 }
 
 let refreshRound = 0
@@ -333,7 +404,7 @@ async function pickCollection(value: string | number | null) {
 }
 
 async function openDocument(id: string) {
-  const result = await router.push(docEditLocation(collection.value, id))
+  const result = await router.push(docEditLocation(id))
   if (!isNavigationFailure(result) || id === activeId.value) sidebarOpen.value = false
 }
 
@@ -442,6 +513,14 @@ async function removeDocument(doc: DocSummary) {
       @deleted="entryDeleted"
       @close="entryDialog = undefined"
       @saved="entrySaved"
+    />
+    <DocumentTransferDialog
+      v-if="transferDialog && entries"
+      :catalog="transferDialog.catalog"
+      :source="transferDialog.source"
+      :entries="entries.collections"
+      @close="transferDialog = undefined"
+      @moved="transferred"
     />
     <DocumentFolderDialog
       v-if="folderDialog"
@@ -571,6 +650,8 @@ async function removeDocument(doc: DocSummary) {
               preferences.colorByVisibility ? preferences.visibilityColors : undefined
             "
             :can-delete="authStore.isSuperAdmin"
+            :can-transfer="canTransfer"
+            @transfer="openTransfer"
             :delete-pending="Boolean(deletingId) || reordering"
             :reordering="reordering"
             @reorder="reorderTree"
@@ -614,6 +695,8 @@ async function removeDocument(doc: DocSummary) {
           :deleting="Boolean(deletingId) && deletingId === activeId"
           @saved="updateCatalog"
           @request-delete="removeDocument"
+          :can-transfer="canTransfer"
+          @request-transfer="transferDocument"
         >
           <template v-if="showDirectoryTrigger" #directory>
             <button
@@ -640,14 +723,10 @@ async function removeDocument(doc: DocSummary) {
           </template>
           <p v-else-if="loading" role="status">正在加载文档目录</p>
           <p v-else-if="!error && !collectionOptions.length">暂无可用入口</p>
-          <button
-            v-else-if="error && isCompact"
-            class="vc-doc-button"
-            type="button"
-            @click="reload"
-          >
-            目录加载失败，重试
-          </button>
+          <template v-else-if="error && isCompact">
+            <p role="alert">{{ error }}</p>
+            <button class="vc-doc-button" type="button" @click="reload">重试</button>
+          </template>
           <div class="workspace-empty-actions">
             <button
               v-if="showDirectoryTrigger"

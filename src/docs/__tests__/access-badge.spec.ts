@@ -29,9 +29,13 @@ vi.mock('@/components/common/MarkdownEditor.vue', () => ({
   default: {
     props: ['modelValue'],
     emits: ['update:modelValue'],
-    setup(_props: unknown, { emit }: { emit: (name: string, value: string) => void }) {
+    setup(
+      props: { modelValue: string },
+      { emit }: { emit: (name: string, value: string) => void },
+    ) {
       return () =>
         h('textarea', {
+          value: props.modelValue,
           onInput: (e: Event) => emit('update:modelValue', (e.target as HTMLTextAreaElement).value),
         })
     },
@@ -74,6 +78,7 @@ describe('文档可见范围', () => {
     )
     get.mockImplementation(async (path: string) => {
       if (path === '/api/docs') return { data: { collections: [catalog.entry] } }
+      if (path === '/api/docs/location/private') return { data: { collection: 'kb' } }
       if (path === '/api/docs/kb') return { data: catalog }
       return { data: { markdown: path.endsWith('/private') ? '# 笔记\n\n个人' : '共享' } }
     })
@@ -81,10 +86,10 @@ describe('文档可见范围', () => {
       history: createMemoryHistory(),
       routes: [
         { path: '/docs', component: Docs },
-        { path: '/admin/docs/:collection/:id/edit', name: 'admin-doc-edit', component: {} },
+        { path: '/admin/docs/:id/edit', name: 'admin-doc-edit', component: {} },
       ],
     })
-    await router.push('/docs?tab=kb&doc=private')
+    await router.push('/docs?doc=private')
     app = createApp(Docs).use(router)
     app.mount(root)
     await vi.waitFor(() => expect(root.querySelector('article')?.textContent).toContain('个人'))
@@ -105,7 +110,7 @@ describe('文档可见范围', () => {
     )
     input.value = ''
     input.dispatchEvent(new Event('input'))
-    await router.push('/docs?tab=kb&doc=shared')
+    await router.push('/docs?doc=shared')
     await vi.waitFor(() => expect(root.querySelector('article')?.textContent).toContain('共享'))
     expect(headingColor()).toBe('var(--danger-text)')
     expect(activeColor()).toBe('var(--danger-text)')
@@ -176,27 +181,129 @@ describe('文档可见范围', () => {
     await nextTick()
     return options.map((item) => item.textContent?.trim())
   }
-  async function mountManagement() {
+  async function mountManagement(path = '/admin/docs') {
     const actions = document.createElement('div')
     actions.id = 'test-doc-actions'
     document.body.append(actions)
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
+        { path: '/docs', component: {} },
         {
           path: '/admin/docs',
           name: 'admin-docs',
           component: DocumentManagement,
           props: { actionsId: actions.id },
+          children: [
+            { path: ':id/edit', name: 'admin-doc-edit', component: DocumentEditor },
+            { path: ':collection/new', name: 'admin-doc-create', component: DocumentEditor },
+          ],
         },
       ],
     })
-    await router.push('/admin/docs')
+    await router.push(path)
     app = createApp(RouterView).use(router)
     app.mount(root)
-    await vi.waitFor(() => expect(editEntry()).toBeTruthy())
+    if (path === '/admin/docs') await vi.waitFor(() => expect(editEntry()).toBeTruthy())
     return { actions, router }
   }
+
+  it('编辑直链按 ID 定位，移动当前文档后地址不变，并按新入口和版本保存', async () => {
+    const help = { id: 'help', name: '帮助中心', visibility: 'public' as const, version: 3 }
+    const before = { ...catalog.documents[1]!, markdown: '原文' }
+    const after = { ...before, folderId: 'guide', version: 1 }
+    let moved = false
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs')
+        return { data: { collections: [help, catalog.entry], choices: catalog.choices } }
+      if (path === '/api/docs/location/shared')
+        return { data: { collection: moved ? 'help' : 'kb' } }
+      if (path === '/api/docs/kb') return { data: catalog }
+      if (path === '/api/docs/kb/shared') return { data: before }
+      if (path === '/api/docs/help')
+        return {
+          data: {
+            ...catalog,
+            entry: help,
+            folders: [{ ...catalog.folders[0], id: 'guide', title: '指南' }],
+            documents: moved ? [after] : [],
+          },
+        }
+      if (path === '/api/docs/help/shared') return { data: after }
+      throw new Error(path)
+    })
+    const { router } = await mountManagement('/admin/docs/shared/edit')
+    await vi.waitFor(() => expect(root.querySelector('textarea')?.value).toBe('原文'))
+    expect(root.querySelector('.folder-location')?.textContent).toContain('知识库')
+    expect(get.mock.calls.map(([url]) => url)).toEqual([
+      '/api/docs',
+      '/api/docs/location/shared',
+      '/api/docs/kb',
+      '/api/docs/kb/shared',
+    ])
+    put.mockImplementationOnce(async () => {
+      moved = true
+      return {
+        data: {
+          status: 'moved',
+          kind: 'document',
+          id: 'shared',
+          collection: 'help',
+          folderId: 'guide',
+        },
+      }
+    })
+    root.querySelector<HTMLButtonElement>('.folder-location')!.click()
+    await nextTick()
+    document.querySelector<HTMLButtonElement>('[role=dialog] .transfer')!.click()
+    await vi.waitFor(() => expect(select('目标目录').textContent).toContain('指南'))
+    document.querySelector<HTMLButtonElement>('[role=dialog] .primary')!.click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('.folder-location')?.textContent).toContain('指南'),
+    )
+    expect(router.currentRoute.value.fullPath).toBe('/admin/docs/shared/edit')
+    expect(root.querySelector('.folder-location')?.textContent).toContain('帮助中心')
+    put.mockResolvedValueOnce({ data: { ...after, version: 2, markdown: '新正文' } })
+    type('textarea', '新正文')
+    await nextTick()
+    save().click()
+    await vi.waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith('/api/docs/admin/help/shared', {
+        entryVersion: 3,
+        version: 1,
+        folderId: 'guide',
+        markdown: '新正文',
+        title: '笔记',
+      }),
+    )
+  })
+
+  it('不可访问的编辑直链不使用默认入口，迟到的位置查询不会打开旧文档', async () => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs')
+        return { data: { collections: [catalog.entry], choices: catalog.choices } }
+      if (path === '/api/docs/location/shared') {
+        await pending
+        return { data: { collection: 'kb' } }
+      }
+      throw Object.assign(new Error('文档不可用'), { status: 404 })
+    })
+    const { router } = await mountManagement('/admin/docs/shared/edit')
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+    await router.push('/admin/docs/private/edit?tab=kb')
+    release()
+    await vi.waitFor(() => expect(root.textContent).toContain('文档不存在或无权访问'))
+    expect(root.querySelector('.writing-title')).toBeNull()
+    expect(get.mock.calls.map(([url]) => url)).toEqual([
+      '/api/docs',
+      '/api/docs/location/shared',
+      '/api/docs/location/private',
+    ])
+  })
 
   it('入口下拉只展示可访问项，切换目录同步更新地址、搜索和最低权限', async () => {
     const help = { id: 'help', name: '帮助中心', visibility: 'public', version: 0 }
@@ -255,6 +362,50 @@ describe('文档可见范围', () => {
     await choose('帮助中心', '文档入口')
     await vi.waitFor(() => expect(router.currentRoute.value.query.tab).toBe('help'))
     expect(trigger.textContent).toContain('帮助中心')
+  })
+
+  it('跨入口移动整棵目录，取消扩大权限时不跳转，确认后定位新目录', async () => {
+    const help = { id: 'help', name: '帮助中心', visibility: 'public', version: 3 }
+    const destination = { ...catalog, entry: help, folders: [], documents: [] }
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs')
+        return { data: { collections: [catalog.entry, help], choices: catalog.choices } }
+      return { data: path === '/api/docs/kb' ? catalog : destination }
+    })
+    const warning = { data: { status: 'confirm', changes: [{ visibility: 'public', count: 1 }] } }
+    put
+      .mockResolvedValueOnce(warning)
+      .mockResolvedValueOnce(warning)
+      .mockResolvedValueOnce({
+        data: { status: 'moved', kind: 'folder', id: 'root', collection: 'help', folderId: null },
+      })
+    confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const { router } = await mountManagement()
+    root.querySelector<HTMLButtonElement>('[aria-label="移动目录「知识文档」"]')!.click()
+    await vi.waitFor(() => expect(select('上级目录').textContent).toContain('一级目录'))
+    const move = document.querySelector<HTMLButtonElement>('[role=dialog] .primary')!
+    move.click()
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('公开')))
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.query.tab).toBeUndefined()
+    expect(move.disabled).toBe(false)
+    move.click()
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.query).toEqual({ tab: 'help', folder: 'root' }),
+    )
+    expect(put).toHaveBeenLastCalledWith('/api/docs/admin/transfer/kb', {
+      kind: 'folder',
+      id: 'root',
+      version: 0,
+      entryVersion: 5,
+      destination: { collection: 'help', entryVersion: 3, folder: null },
+      children: [{ id: 'group', version: 0 }],
+      documents: [
+        { id: 'private', version: 0 },
+        { id: 'shared', version: 0 },
+      ],
+      confirmExpansion: true,
+    })
   })
 
   it('入口列表筛选后禁止排序，清空搜索恢复排序', async () => {
@@ -573,7 +724,7 @@ describe('文档可见范围', () => {
       history: createMemoryHistory(),
       routes: [
         {
-          path: '/admin/docs/:collection/:id/edit',
+          path: '/admin/docs/:id/edit',
           name: 'admin-doc-edit',
           component: DocumentEditor,
           props: {
@@ -595,7 +746,7 @@ describe('文档可见范围', () => {
         { path: '/docs', component: {} },
       ],
     })
-    await router.push('/admin/docs/' + collection + '/' + id + '/edit')
+    await router.push('/admin/docs/' + id + '/edit')
     app = createApp(RouterView).use(router)
     app.mount(root)
     await vi.waitFor(() => expect(root.querySelector('.writing-title')).not.toBeNull())
@@ -703,7 +854,7 @@ describe('文档可见范围', () => {
             },
           },
           {
-            path: '/edit/:collection/:id',
+            path: '/admin/docs/:id/edit',
             name: 'admin-doc-edit',
             component: { render: () => null },
           },
@@ -738,6 +889,9 @@ describe('文档可见范围', () => {
         visibility: isSuperAdmin ? 'super_admin' : 'admin',
       })
       expect(saved.mock.calls[0]?.[0].visibility).toBe(isSuperAdmin ? 'super_admin' : 'admin')
+      await vi.waitFor(() =>
+        expect(router.currentRoute.value.fullPath).toBe('/admin/docs/new/edit'),
+      )
     },
   )
 })

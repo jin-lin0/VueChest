@@ -9,9 +9,10 @@ const props = defineProps<{
   collection: DocCollection
   current?: string
   moving?: boolean
+  canTransfer?: boolean
 }>()
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ select: [folder: string] }>()
+const emit = defineEmits<{ select: [folder: string]; transfer: [] }>()
 const selected = ref('')
 const search = ref('')
 
@@ -22,6 +23,10 @@ watch(open, (active) => {
 })
 
 const action = computed(() => (props.moving ? '移到这里' : '在此新建'))
+function transfer() {
+  open.value = false
+  emit('transfer')
+}
 function pick() {
   if (!selected.value) return
   open.value = false
@@ -50,6 +55,9 @@ function pick() {
       />
     </div>
     <template #footer>
+      <button v-if="canTransfer" class="vc-doc-button transfer" type="button" @click="transfer">
+        移到其他入口
+      </button>
       <button class="vc-doc-button" type="button" @click="open = false">取消</button>
       <button
         class="vc-doc-button primary"
@@ -64,6 +72,9 @@ function pick() {
 </template>
 
 <style scoped>
+.transfer {
+  margin-right: auto;
+}
 .folder-search {
   width: 100%;
   padding: 9px 12px;

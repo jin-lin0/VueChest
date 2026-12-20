@@ -37,8 +37,13 @@ const props = defineProps<{
   preferences: DocEditorPreferences
   deleting: boolean
   reordering?: boolean
+  canTransfer?: boolean
 }>()
-const emit = defineEmits<{ saved: [doc: DocSummary]; 'request-delete': [doc: DocSummary] }>()
+const emit = defineEmits<{
+  saved: [doc: DocSummary]
+  'request-delete': [doc: DocSummary]
+  'request-transfer': [id: string]
+}>()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -215,7 +220,7 @@ async function save() {
     })
     addToast('success', '文档已保存')
     if (!editId) {
-      await router.replace(docEditLocation(props.collection, data.id))
+      await router.replace(docEditLocation(data.id))
     }
   } catch (cause) {
     saveError.value = cause instanceof Error ? cause.message : '文档保存失败'
@@ -333,7 +338,7 @@ onUnmounted(() => {
         <RouterLink
           v-if="id"
           class="vc-doc-button view-document"
-          :to="docLocation(collection, id)"
+          :to="docLocation(id)"
           target="_blank"
           rel="noopener"
           title="打开阅读页"
@@ -395,6 +400,8 @@ onUnmounted(() => {
         :collection="collection"
         :current="form.folderId"
         :moving="Boolean(id || form.folderId)"
+        :can-transfer="canTransfer && !!id"
+        @transfer="emit('request-transfer', id)"
         @select="form.folderId = $event"
       />
     </template>

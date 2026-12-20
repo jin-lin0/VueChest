@@ -59,12 +59,12 @@ export function validateDocsStructure({ collections, folders, documents }) {
       }
       if (!token.href.startsWith('/docs?')) return
       const { searchParams } = new URL(token.href, 'https://vuechest.invalid')
-      const targetId = searchParams.get('doc')
-      if (!targetId) return
-      const target = documentsById.get(targetId)
-      const targetCollection = target && foldersById.get(target.folderId)?.collection
-      const linkedCollection = searchParams.get('tab') ?? 'help'
-      if (targetCollection !== linkedCollection) errors.push(`${id} 的站内链接无效：${token.href}`)
+      const ids = searchParams.getAll('doc')
+      if (ids.length && searchParams.has('tab')) {
+        errors.push(`${id} 的单篇文档链接不能包含 tab：${token.href}`)
+      } else if (ids.length && (ids.length !== 1 || !documentsById.has(ids[0]))) {
+        errors.push(`${id} 的站内链接无效：${token.href}`)
+      }
     })
   }
 

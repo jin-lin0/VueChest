@@ -9,23 +9,21 @@ import {
   nextTick,
   reactive,
   provide,
-  shallowRef,
 } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { Pencil } from '@lucide/vue'
-import { containsId, flattenDocs, folderIdsOfSections } from '../docs/tree'
-import type { DocItem, DocSection } from '../docs/types'
+import { containsId, folderIdsOfSections } from '../docs/tree'
+import type { DocItem } from '../docs/types'
 import { isFolder } from '../docs/types'
 import {
   docEditLocation,
   isDocCollection,
   docLocation,
-  docSections,
-  fetchDocCatalog,
+  docEntryLocation,
   type DocCollection,
 } from '@/docs/api'
 import { useDocEntries, visibilityLabels } from '@/docs/access'
-import { listenForDocChanges } from '@/docs/changes'
+import { useReaderCatalog } from '@/docs/useReaderCatalog'
 import { useTheme } from '../composables/useTheme'
 import { renderMarkdown, extractToc } from '@/lib/markdown'
 import '@/styles/markdown-editor-typography.css'
@@ -172,29 +170,22 @@ const tocOpen = ref(false)
 // ---- 文档入口 ----
 const { entries, error: entryError, reload: reloadEntries } = useDocEntries(authStore)
 const available = computed(() => entries.value?.collections ?? [])
-const sections = shallowRef<Partial<Record<DocTab, DocSection[]>>>({})
-const catalogLoading = ref(true)
-const catalogError = ref('')
-const catalogRevision = reactive<Record<DocTab, number>>({})
-const loadedRevision: Record<DocTab, number> = {}
-function invalidateCatalog(tab: DocTab) {
-  catalogRevision[tab] = (catalogRevision[tab] ?? 0) + 1
-}
-const activeTab = computed<DocTab>(() => {
-  if (isDocCollection(route.query.tab)) return route.query.tab
-  if (route.query.doc) return 'help'
-  return available.value[0]?.id ?? 'help'
-})
+const {
+  activeTab,
+  currentSections,
+  activeDoc,
+  catalogLoading,
+  catalogError,
+  retryCatalog,
+  recoverMissingDoc,
+} = useReaderCatalog(entries, entryError)
 const activeEntry = computed(() => available.value.find(({ id }) => id === activeTab.value))
-const canEnter = computed(() => !!activeEntry.value)
 const entryOptions = computed(() =>
   available.value.map(({ id, name }) => ({ value: id, label: name })),
 )
 const useEntryPicker = computed(
   () => available.value.length > 2 || available.value.some(({ name }) => name.length > 5),
 )
-const currentSections = computed(() => sectionsOf(activeTab.value))
-const currentAllDocs = computed(() => flattenDocs(currentSections.value.flatMap((s) => s.items)))
 const initializedFolderDefaults = new Set<DocTab>()
 
 function folderDepthLimit(preference: FolderDepthPreference): number | 'all' {
@@ -203,12 +194,8 @@ function folderDepthLimit(preference: FolderDepthPreference): number | 'all' {
   return Number(preference)
 }
 
-function sectionsOf(tab: DocTab): DocSection[] {
-  return sections.value[tab] ?? []
-}
-
 function applyFolderDepth(tab: DocTab) {
-  const sections = sectionsOf(tab)
+  const sections = currentSections.value
   if (!sections.length) return false
 
   folderIdsOfSections(sections).forEach((id) => (expandedMap[id] = false))
@@ -239,16 +226,8 @@ function updateFolderDepth(tab: DocTab, value: string | number) {
 }
 
 function selectTab(tab: string | number | null) {
-  if (isDocCollection(tab)) navigateDoc(tab)
+  if (isDocCollection(tab)) navigateDoc(docEntryLocation(tab))
 }
-
-const activeDoc = computed(() => {
-  const hasBody = (doc: DocItem) => Boolean(doc.content || doc.loadContent)
-  const id = route.query.doc
-  return id
-    ? currentAllDocs.value.find((doc) => doc.id === id && hasBody(doc))
-    : currentAllDocs.value.find(hasBody)
-})
 
 const activeTitleColor = computed(() => titleColor(activeDoc.value?.visibility, titleColors.value))
 const activeContent = ref('')
@@ -273,7 +252,7 @@ function scrollToHeading(id: string) {
 function selectHeading(id: string) {
   tocOpen.value = false
   if (route.hash === '#' + id) scrollToHeading(id)
-  else void router.replace(docLocation(activeTab.value, activeDoc.value?.id, id))
+  else if (activeDoc.value) void router.replace(docLocation(activeDoc.value.id, id))
 }
 
 let headingEls: HTMLElement[] = []
@@ -335,6 +314,13 @@ watch(
       if (controller.signal.aborted) return
       headingEls = []
       activeContent.value = ''
+      if (
+        error instanceof Error &&
+        'status' in error &&
+        error.status === 404 &&
+        recoverMissingDoc(doc.id)
+      )
+        return
       docLoadError.value = error instanceof Error ? error.message : '文档加载失败'
       return
     } finally {
@@ -349,46 +335,12 @@ watch(
   },
   { immediate: true },
 )
-// 两个目录都可能含超管文档，切换身份时不能复用之前的目录和正文。
-watch(
-  entries,
-  () => {
-    sections.value = {}
-    initializedFolderDefaults.clear()
-  },
-  { flush: 'sync' },
-)
-watch(
-  [activeTab, () => catalogRevision[activeTab.value] ?? 0, entries, entryError],
-  async ([tab, revision], _, onCleanup) => {
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    catalogError.value = entryError.value
-    if (!canEnter.value) {
-      catalogLoading.value = !entries.value && !entryError.value
-      if (entries.value) catalogError.value = '入口不存在或无权访问'
-      return
-    }
-    catalogLoading.value = !sections.value[tab]
-    try {
-      if (!sections.value[tab] || revision !== loadedRevision[tab]) {
-        const catalog = await fetchDocCatalog(tab, controller.signal)
-        if (controller.signal.aborted) return
-        sections.value = { ...sections.value, [tab]: docSections(tab, catalog) }
-        loadedRevision[tab] = revision
-      }
-      initializeFolderDefaults(tab)
-      if (activeDoc.value?.id) ensureAncestorsOpen(activeDoc.value.id)
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        catalogError.value = error instanceof Error ? error.message : '文档目录加载失败'
-      }
-    } finally {
-      if (!controller.signal.aborted) catalogLoading.value = false
-    }
-  },
-  { immediate: true },
-)
+watch(entries, () => initializedFolderDefaults.clear(), { flush: 'sync' })
+watch(currentSections, (sections) => {
+  if (!sections.length) return
+  initializeFolderDefaults(activeTab.value)
+  if (activeDoc.value) ensureAncestorsOpen(activeDoc.value.id)
+})
 watch(
   () => route.hash,
   (hash) => {
@@ -396,10 +348,6 @@ watch(
   },
   { flush: 'post' },
 )
-const changes = listenForDocChanges((tab) => {
-  if (tab !== 'entries') invalidateCatalog(tab)
-})
-onUnmounted(changes.close)
 onMounted(() => {
   // 帮助中心默认全开；知识库默认只开一级分类，再补开当前文档所在路径。
   initializeFolderDefaults(activeTab.value)
@@ -415,14 +363,14 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onWindowKeydown)
 })
 
-function navigateDoc(tab: DocTab, id?: string) {
-  router.push(docLocation(tab, id))
+function navigateDoc(location: RouteLocationRaw) {
+  router.push(location)
   nextTick(() => scroller.value?.scrollTo({ top: 0 }))
   tocOpen.value = false
 }
 
 function selectDoc(id: string) {
-  navigateDoc(activeTab.value, id)
+  navigateDoc(docLocation(id))
 }
 
 function onContentClick(event: MouseEvent) {
@@ -514,7 +462,7 @@ function onContentClick(event: MouseEvent) {
         <RouterLink
           v-if="authStore.isAdmin && activeDoc && !docLoading && !catalogError && !docLoadError"
           class="docs-edit"
-          :to="docEditLocation(activeTab, activeDoc.id)"
+          :to="docEditLocation(activeDoc.id)"
           target="_blank"
           rel="noopener"
           title="在后台编辑文档"
@@ -698,7 +646,9 @@ function onContentClick(event: MouseEvent) {
           <button
             type="button"
             class="docs-header-btn"
-            @click="canEnter ? invalidateCatalog(activeTab) : reloadEntries()"
+            @click="
+              available.length && (activeTab || route.query.doc) ? retryCatalog() : reloadEntries()
+            "
           >
             重试
           </button>
@@ -708,12 +658,12 @@ function onContentClick(event: MouseEvent) {
           <button type="button" class="docs-header-btn" @click="docRetry++">重试</button>
         </div>
         <div v-else-if="!activeDoc" class="docs-loading" role="status">
-          <strong>{{ route.query.doc ? '文档不存在' : '暂无文档' }}</strong>
+          <strong>{{ route.query.doc !== undefined ? '文档不存在' : '暂无文档' }}</strong>
           <button
-            v-if="route.query.doc"
+            v-if="route.query.doc !== undefined"
             type="button"
             class="docs-header-btn"
-            @click="selectTab(activeTab)"
+            @click="router.push('/docs')"
           >
             返回目录
           </button>
@@ -739,7 +689,7 @@ function onContentClick(event: MouseEvent) {
       </main>
 
       <!-- 本页目录（右侧大纲） -->
-      <aside v-if="toc.length" class="docs-toc">
+      <aside v-if="toc.length && activeDoc" class="docs-toc">
         <div class="docs-toc-inner">
           <h4 class="docs-toc-title">本页目录</h4>
           <ul class="docs-toc-list">
@@ -751,7 +701,7 @@ function onContentClick(event: MouseEvent) {
             >
               <RouterLink
                 class="docs-toc-link"
-                :to="docLocation(activeTab, activeDoc?.id, item.id)"
+                :to="docLocation(activeDoc.id, item.id)"
                 replace
                 :aria-current="item.id === activeHeading ? 'location' : undefined"
                 @click="route.hash === '#' + item.id && scrollToHeading(item.id)"

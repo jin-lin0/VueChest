@@ -430,7 +430,7 @@ watch(
               label: doc.title,
               description: label,
               icon: BookOpenText,
-              route: router.resolve(docLocation(collection, doc.id)).fullPath,
+              route: router.resolve(docLocation(doc.id)).fullPath,
               keywords: `文档 ${label} docs guide ${doc.title} ${doc.id}`,
               kindLabel: '文档',
               labelColor: colors.enabled ? titleColor(doc.visibility, colors.colors) : undefined,
