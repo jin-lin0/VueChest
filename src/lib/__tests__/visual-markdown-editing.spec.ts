@@ -5,7 +5,7 @@ import { commonmark, toggleInlineCodeCommand } from '@milkdown/kit/preset/common
 import { TextSelection } from '@milkdown/kit/prose/state'
 import { getMarkdown } from '@milkdown/kit/utils'
 import { expect, it } from 'vitest'
-import { visualMarkdownEditing } from '../visual-markdown-editing'
+import { insertVisualDocumentLink, visualMarkdownEditing } from '../visual-markdown-editing'
 
 function createEditor(markdown = '') {
   return Editor.make()
@@ -331,6 +331,42 @@ it('空列表项也能退格退出列表，光标留在空段落', async () => {
     expect(selection.$from.parent).toBe(doc.child(1))
     expect(doc.child(2).attrs.order).toBe(2)
     expect(doc.child(2).firstChild?.attrs.label).toBe('2.')
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it('文档引用使用真实链接，插入后继续输入正文，不延续链接', async () => {
+  const editor = await createEditor('见：')
+  try {
+    const view = editor.ctx.get(editorViewCtx)
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)))
+    await insertVisualDocumentLink(view, async () => ({
+      title: '开发规范',
+      href: '/docs?doc=spec',
+    }))
+    view.dispatch(view.state.tr.insertText('。'))
+    expect(editor.action(getMarkdown()).trim()).toBe('见：[开发规范](/docs?doc=spec)。')
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it('选中文字引用时沿用选区，取消不改正文，也不把多段重写成链接', async () => {
+  const editor = await createEditor('参考这篇文章。\n\n第二段')
+  try {
+    const view = editor.ctx.get(editorViewCtx)
+    const select = (from: number, to: number) =>
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)))
+    const pick = async () => ({ title: '目标', href: '/docs?doc=guide' })
+    select(1, 10)
+    expect(await insertVisualDocumentLink(view, pick)).toBe(false)
+    select(3, 7)
+    const original = view.state.doc
+    await insertVisualDocumentLink(view, async () => undefined)
+    expect(view.state.doc).toBe(original)
+    await insertVisualDocumentLink(view, pick)
+    expect(editor.action(getMarkdown()).trim()).toBe('参考[这篇文章](/docs?doc=guide)。\n\n第二段')
   } finally {
     await editor.destroy()
   }

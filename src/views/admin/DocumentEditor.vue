@@ -29,7 +29,7 @@ import Popover from '@/components/common/Popover.vue'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import { documentWidths, useDocumentWidth } from '@/docs/useDocumentWidth'
 import CustomSelect from '@/components/common/CustomSelect.vue'
-import { visibilityLabels, visibilityOptions } from '@/docs/access'
+import { visibilityLabels, visibilityOptions, type DocEntry } from '@/docs/access'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import { api } from '@/lib/request'
@@ -45,11 +45,14 @@ import {
   type DocDetail,
   type DocSummary,
 } from '@/docs/api'
+import type { DocumentLink, PickDocument } from '@/lib/markdown-document-link'
+import DocumentReferencePicker from './docs/DocumentReferencePicker.vue'
 import DocumentFolderPicker from './docs/DocumentFolderPicker.vue'
 
 const props = defineProps<{
   collection: DocCollection
   catalog: DocCatalog
+  entries?: DocEntry[]
   preferences: DocEditorPreferences
   deleting: boolean
   reordering?: boolean
@@ -79,6 +82,22 @@ const moreOpen = ref(false)
 const moreTrigger = useTemplateRef<HTMLButtonElement>('moreTrigger')
 const modeTarget = 'doc-modes-' + useId()
 const titleInput = useTemplateRef<HTMLInputElement>('titleInput')
+
+const linkRequest = shallowRef<(value?: DocumentLink) => void>()
+const pickDocument: PickDocument = () =>
+  new Promise((resolve) => {
+    linkRequest.value = resolve
+  })
+function finishLink(doc?: Pick<DocSummary, 'id' | 'title'>) {
+  const resolve = linkRequest.value
+  linkRequest.value = undefined
+  // 等弹窗释放焦点后，再让原编辑器恢复选区。
+  void nextTick(() =>
+    resolve?.(
+      doc ? { title: doc.title, href: router.resolve(docLocation(doc.id)).href } : undefined,
+    ),
+  )
+}
 
 const options = computed(() => visibilityOptions(props.catalog.choices))
 function newForm(folderId = '') {
@@ -302,6 +321,10 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
   if (dirty.value) event.preventDefault()
 }
 function onShortcut(event: KeyboardEvent) {
+  if (linkRequest.value) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') event.preventDefault()
+    return
+  }
   if (
     event.key === 'Escape' &&
     !event.isComposing &&
@@ -320,6 +343,7 @@ onMounted(() => {
   window.addEventListener('keydown', onShortcut)
 })
 onUnmounted(() => {
+  linkRequest.value?.()
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onShortcut)
 })
@@ -477,6 +501,7 @@ onUnmounted(() => {
             ref="bodyEditor"
             v-model="form.markdown"
             label="文档正文"
+            :pick-document="pickDocument"
             :mode-target="'#' + modeTarget"
             :preferred-mode="preferences.defaultMode"
             :hide-mode-switcher="preferences.hideModeSwitcher"
@@ -484,6 +509,14 @@ onUnmounted(() => {
           />
         </div>
       </div>
+      <DocumentReferencePicker
+        v-if="linkRequest"
+        :entries="entries ?? []"
+        :catalog="catalog"
+        :current-id="id"
+        @select="finishLink"
+        @close="finishLink()"
+      />
       <DocumentFolderPicker
         v-model:open="pickingFolder"
         :catalog="catalog"

@@ -10,18 +10,21 @@ import { listItem } from '@milkdown/crepe/feature/list-item'
 import { placeholder } from '@milkdown/crepe/feature/placeholder'
 import { table } from '@milkdown/crepe/feature/table'
 import { topBar } from '@milkdown/crepe/feature/top-bar'
-import { editorViewOptionsCtx } from '@milkdown/kit/core'
+import { editorViewCtx, editorViewOptionsCtx } from '@milkdown/kit/core'
 import { uploadConfig } from '@milkdown/kit/plugin/upload'
 import '@milkdown/crepe/theme/common/style.css'
 import '@milkdown/crepe/theme/classic.css'
 import { useTheme } from '@/composables/useTheme'
-import { visualMarkdownEditing } from '@/lib/visual-markdown-editing'
+import type { PickDocument } from '@/lib/markdown-document-link'
+import { useToast } from '@/composables/useToast'
+import { insertVisualDocumentLink, visualMarkdownEditing } from '@/lib/visual-markdown-editing'
 
-const props = defineProps<{ label: string; readonly?: boolean }>()
+const props = defineProps<{ label: string; readonly?: boolean; pickDocument?: PickDocument }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ unavailable: [message: string] }>()
 const root = useTemplateRef<HTMLElement>('root')
 const { isDark } = useTheme()
+const { addToast } = useToast()
 const ready = ref(false)
 let editor: CrepeBuilder | undefined
 let disposed = false
@@ -36,6 +39,7 @@ const toolNames: Record<string, string> = {
   'ordered-list': '有序列表',
   'task-list': '任务列表',
   link: '链接',
+  'document-link': '引用文档',
   table: '表格',
   'code-block': '代码块',
   quote: '引用',
@@ -50,9 +54,22 @@ function labelTools() {
     .forEach((button, index) => {
       const name = toolNames[toolKeys[index]]
       if (!name) return
+      // Crepe 的工具按钮原生只响应 pointerdown，保留键盘激活能力。
+      if (toolKeys[index] === 'document-link')
+        button.onclick = (event) => {
+          if (event.detail === 0) void referenceDocument()
+        }
       button.title = name
       button.setAttribute('aria-label', name)
     })
+}
+
+async function referenceDocument() {
+  if (!props.pickDocument || !editor || props.readonly || !ready.value) return
+  const view = editor.editor.ctx.get(editorViewCtx)
+  if (!(await insertVisualDocumentLink(view, props.pickDocument))) {
+    addToast('info', '请在同一段正文中引用文档')
+  }
 }
 
 function flush() {
@@ -70,6 +87,15 @@ onMounted(async () => {
     })
       .addFeature(topBar, {
         buildTopBar(builder) {
+          if (props.pickDocument) {
+            builder.getGroup('insert').addItem('document-link', {
+              icon: '<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9h4m-4 4h4m6-4h4m-4 4h4"/></svg>',
+              active: () => false,
+              onRun: () => {
+                void referenceDocument()
+              },
+            })
+          }
           toolKeys = builder
             .build()
             .flatMap((group) => group.items.filter((item) => item.onRun).map((item) => item.key))

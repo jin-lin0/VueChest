@@ -720,6 +720,7 @@ async function removeDocument(doc: DocSummary) {
           :collection="collection"
           :catalog="catalog"
           :preferences="preferences"
+          :entries="entries?.collections"
           :reordering="reordering"
           :deleting="Boolean(deletingId) && deletingId === activeId"
           @saved="updateCatalog"

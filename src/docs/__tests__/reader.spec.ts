@@ -305,7 +305,9 @@ describe('文档阅读页', () => {
       return load(path)
     })
     await mount('/docs?doc=guide')
-    expect(root.querySelector('[aria-label="文档入口"]')?.textContent).toContain('团队手册')
+    await vi.waitFor(() =>
+      expect(root.querySelector('[aria-label="文档入口"]')?.textContent).toContain('团队手册'),
+    )
     expect(edit()?.getAttribute('href')).toBe('/admin/docs/guide/edit')
     version++
     notifyDocsChanged(id)

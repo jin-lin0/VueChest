@@ -8,6 +8,7 @@ export interface MarkdownEditorPreferences {
 </script>
 
 <script setup lang="ts">
+import type { PickDocument } from '@/lib/markdown-document-link'
 import DOMPurify from 'dompurify'
 import { defineAsyncComponent, defineComponent, ref, useTemplateRef, watch } from 'vue'
 import '@/styles/markdown-editor-typography.css'
@@ -21,6 +22,7 @@ const props = withDefaults(
     preferredMode?: MarkdownEditorMode
     hideModeSwitcher?: boolean
     modeTarget?: string
+    pickDocument?: PickDocument
     readonly?: boolean
   }>(),
   { preferredMode: 'visual' },
@@ -109,6 +111,7 @@ function sanitizePreview(html: string) {
         v-model="model"
         :label="label"
         :readonly="readonly"
+        :pick-document="pickDocument"
         @unavailable="useSource"
       />
       <template #fallback><p class="editor-status" role="status">正在加载编辑器</p></template>
@@ -121,6 +124,7 @@ function sanitizePreview(html: string) {
         :hide-heading="Boolean(heading || modeTarget)"
         :placeholder="placeholder"
         :readonly="readonly"
+        :pick-document="pickDocument"
         :sanitize="sanitizePreview"
       />
       <template #fallback

@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { WandSparkles } from '@lucide/vue'
+import { BookOpenText, WandSparkles } from '@lucide/vue'
 import { onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from 'vue'
 import { MdEditor, NormalToolbar, type ExposeParam, type ToolbarNames } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
+import { insertSourceDocumentLink, type PickDocument } from '@/lib/markdown-document-link'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     heading?: string
     placeholder?: string
     sanitize?: (html: string) => string
     hideHeading?: boolean
+    pickDocument?: PickDocument
     readonly?: boolean
   }>(),
   {
@@ -72,6 +74,14 @@ async function formatMarkdown() {
   }
 }
 
+async function referenceDocument() {
+  const view = editor.value?.getEditorView()
+  if (!view || !props.pickDocument || props.readonly || viewMode.value === 'preview') return
+  if (!(await insertSourceDocumentLink(view, props.pickDocument))) {
+    addToast('info', '请在同一行引用文档')
+  }
+}
+
 const toolbars: ToolbarNames[] = [
   'bold',
   'italic',
@@ -86,6 +96,7 @@ const toolbars: ToolbarNames[] = [
   'orderedList',
   'table',
   'link',
+  ...(props.pickDocument ? [2] : []),
   'image',
   '-',
   'revoke',
@@ -141,6 +152,14 @@ const toolbars: ToolbarNames[] = [
             </div>
           </Teleport>
         </div>
+        <NormalToolbar
+          v-if="pickDocument"
+          title="引用文档"
+          :disabled="readonly || viewMode === 'preview'"
+          @on-click="referenceDocument"
+        >
+          <BookOpenText :size="16" aria-hidden="true" />
+        </NormalToolbar>
       </template>
     </MdEditor>
   </section>

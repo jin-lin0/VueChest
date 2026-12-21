@@ -9,7 +9,40 @@ import {
   type Command,
   type EditorState,
 } from '@milkdown/kit/prose/state'
+import type { EditorView } from '@milkdown/kit/prose/view'
+import type { PickDocument } from './markdown-document-link'
 import { $prose, $shortcut } from '@milkdown/kit/utils'
+
+export async function insertVisualDocumentLink(view: EditorView, pick: PickDocument) {
+  const { doc, selection, schema } = view.state
+  const { from, to, $from, $to } = selection
+  const link = schema.marks.link
+  if (
+    !(selection instanceof TextSelection) ||
+    !$from.sameParent($to) ||
+    $from.parent.type.spec.code ||
+    !$from.parent.type.allowsMarkType(link)
+  )
+    return false
+
+  const target = await pick()
+  if (view.isDestroyed || !view.editable || view.state.doc !== doc) return true
+  if (target) {
+    const mark = link.create({ href: target.href })
+    const tr = view.state.tr
+    if (selection.empty) {
+      tr.insert(from, schema.text(target.title, mark.addToSet($from.marks())))
+    } else {
+      // 直接给选区加链接，保留已经存在的粗体等行内样式。
+      tr.addMark(from, to, mark)
+    }
+    const end = selection.empty ? from + target.title.length : to
+    tr.setSelection(TextSelection.create(tr.doc, end)).removeStoredMark(link)
+    view.dispatch(tr.scrollIntoView())
+  }
+  view.focus()
+  return true
+}
 
 // Milkdown 的行内代码默认在末尾退出。仅延续用户主动开启的输入状态，
 // 不改变光标移到已有代码末尾时继续输入正文的行为。
