@@ -1,27 +1,74 @@
 import { lift } from '@milkdown/kit/prose/commands'
+import { isHistoryTransaction } from '@milkdown/kit/prose/history'
+import type { Mark } from '@milkdown/kit/prose/model'
 import { liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list'
-import { Plugin, Selection, TextSelection, type Command } from '@milkdown/kit/prose/state'
+import {
+  Plugin,
+  Selection,
+  TextSelection,
+  type Command,
+  type EditorState,
+} from '@milkdown/kit/prose/state'
 import { $prose, $shortcut } from '@milkdown/kit/utils'
 
 // Milkdown 的行内代码默认在末尾退出。仅延续用户主动开启的输入状态，
 // 不改变光标移到已有代码末尾时继续输入正文的行为。
-const keepInlineCode = new Plugin({
-  appendTransaction(transactions, before, after) {
-    const code = before.storedMarks?.find((mark) => mark.type.name === 'inlineCode')
-    if (!code || after.storedMarks || !transactions.some((tr) => tr.docChanged)) return
+function storedCode(state: EditorState) {
+  return state.storedMarks?.find((mark) => mark.type.name === 'inlineCode')
+}
 
-    const { empty, $from } = after.selection
-    if (
-      empty &&
-      $from.pos > before.selection.from &&
-      $from.start() === before.selection.$from.start() &&
-      $from.nodeBefore?.isText &&
-      code.isInSet($from.nodeBefore.marks)
-    ) {
-      return after.tr.setStoredMarks([code])
-    }
-  },
-})
+function keepInlineCode() {
+  let composingCode: Mark | undefined
+
+  return new Plugin({
+    props: {
+      handleDOMEvents: {
+        compositionstart(view) {
+          composingCode = storedCode(view.state)
+        },
+        compositionend(view) {
+          const code = composingCode
+          composingCode = undefined
+          const { state } = view
+          if (!code || !state.selection.empty || state.storedMarks) return
+          // ProseMirror 在 DOM 事件处理结束后才退出组词，此前设置 storedMarks 会打断输入法。
+          queueMicrotask(() => {
+            if (view.isDestroyed || view.composing || view.state !== state) return
+            view.dispatch(state.tr.setStoredMarks([code]))
+          })
+        },
+      },
+      handleTextInput(view, from, _to, text, defaultTr) {
+        const code = view.composing ? composingCode : storedCode(view.state)
+        if (!code) return false
+        // 保留浏览器的候选词替换与选区，跳过空格触发的 Markdown 输入规则。
+        const tr = defaultTr()
+        if (view.composing) tr.addMark(from, from + text.length, code)
+        view.dispatch(tr)
+        return true
+      },
+    },
+    appendTransaction(transactions, before, after) {
+      const code = storedCode(before)
+      if (!code || composingCode || after.storedMarks) return
+      if (!transactions.some((tr) => tr.docChanged) || transactions.some(isHistoryTransaction))
+        return
+
+      const { empty, $from } = after.selection
+      const prev = before.selection.$from
+      if (!empty || $from.start() !== prev.start()) return
+      const typed =
+        $from.pos > prev.pos && $from.nodeBefore?.isText && code.isInSet($from.nodeBefore.marks)
+      // 退格删掉最后一个代码字符后也允许重输，但不能延续到前面的正文。
+      const erased =
+        $from.pos < prev.pos &&
+        prev.nodeBefore?.isText &&
+        code.isInSet(prev.nodeBefore.marks) &&
+        $from.pos >= prev.pos - prev.nodeBefore.nodeSize
+      if (typed || erased) return after.tr.setStoredMarks([code])
+    },
+  })
+}
 
 const outdentListItem: Command = (state, dispatch) => {
   const { empty, $from } = state.selection
@@ -108,7 +155,7 @@ const indentOrderedItemAsBullet: Command = (state, dispatch) => {
 
 export function visualMarkdownEditing() {
   return [
-    $prose(() => keepInlineCode),
+    $prose(keepInlineCode),
     $shortcut(() => ({
       // 先于 Milkdown 默认的向前合并处理列表行首的退格。
       Backspace: { key: 'Backspace', priority: 100, onRun: () => outdentListItem },

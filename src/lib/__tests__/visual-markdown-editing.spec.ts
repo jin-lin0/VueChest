@@ -51,6 +51,87 @@ it('显式开启行内代码后连续输入，再次切换或移走光标后继�
   }
 })
 
+// 模拟 ProseMirror 从 DOM 接收文本，候选词更新会替换前一段拼音。
+function inputText(editor: Editor, text: string, replace = 0) {
+  const view = editor.ctx.get(editorViewCtx)
+  const to = view.state.selection.to
+  const from = to - replace
+  const insert = () => {
+    const tr = view.state.tr.insertText(text, from, to)
+    return view.composing ? tr.setMeta('composition', 1) : tr
+  }
+  if (!view.someProp('handleTextInput', (handle) => handle(view, from, to, text, insert))) {
+    view.dispatch(insert())
+  }
+}
+
+it('行内代码输入中文时保持组词，确认后可以继续输入或显式退出', async () => {
+  const editor = await createEditor()
+  try {
+    const view = editor.ctx.get(editorViewCtx)
+    const toggle = () => editor.ctx.get(commandsCtx).call(toggleInlineCodeCommand.key)
+    toggle()
+    for (const [initial, rest, word] of [
+      ['n', 'i', '你'],
+      ['h', 'ao', '好'],
+    ] as const) {
+      view.dom.dispatchEvent(new Event('compositionstart'))
+      inputText(editor, initial)
+      expect(view.composing).toBe(true)
+      inputText(editor, rest)
+      inputText(editor, word, initial.length + rest.length)
+      expect(view.composing).toBe(true)
+      view.dom.dispatchEvent(new Event('compositionend'))
+      await Promise.resolve()
+    }
+    inputText(editor, ' ')
+    inputText(editor, 'x')
+    toggle()
+    inputText(editor, '后')
+    expect(editor.action(getMarkdown()).trim()).toBe('`你好 x`后')
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it('退格修正和删空后重输都保持行内代码，移出后不延续', async () => {
+  const editor = await createEditor()
+  try {
+    const view = editor.ctx.get(editorViewCtx)
+    const erase = () => {
+      const { from } = view.state.selection
+      view.dispatch(view.state.tr.delete(from - 1, from))
+    }
+    inputText(editor, '前')
+    editor.ctx.get(commandsCtx).call(toggleInlineCodeCommand.key)
+    inputText(editor, 'ab')
+    erase()
+    inputText(editor, 'c')
+    expect(editor.action(getMarkdown()).trim()).toBe('前`ac`')
+    erase()
+    erase()
+    inputText(editor, '改')
+    expect(editor.action(getMarkdown()).trim()).toBe('前`改`')
+    erase()
+    erase()
+    inputText(editor, '正文')
+    expect(editor.action(getMarkdown()).trim()).toBe('正文')
+  } finally {
+    await editor.destroy()
+  }
+})
+
+it('行内代码中的空格不触发 Markdown 列表规则', async () => {
+  const editor = await createEditor()
+  try {
+    editor.ctx.get(commandsCtx).call(toggleInlineCodeCommand.key)
+    for (const char of '1. x') inputText(editor, char)
+    expect(editor.action(getMarkdown()).trim()).toBe('`1. x`')
+  } finally {
+    await editor.destroy()
+  }
+})
+
 function paragraphPosition(editor: Editor, text: string, offset = 0) {
   const view = editor.ctx.get(editorViewCtx)
   let start = -1
