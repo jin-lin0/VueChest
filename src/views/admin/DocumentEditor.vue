@@ -7,11 +7,27 @@ import {
   ref,
   shallowRef,
   useTemplateRef,
+  useId,
   watch,
 } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
-import { ChevronDown, ExternalLink, FolderOpen, Pencil, Trash2 } from '@lucide/vue'
+import {
+  BookPlus,
+  ChevronDown,
+  Ellipsis,
+  ExternalLink,
+  FolderOpen,
+  House,
+  Maximize,
+  Minimize,
+  Pencil,
+  Settings,
+  Trash2,
+} from '@lucide/vue'
 import MarkdownEditor from '@/components/common/MarkdownEditor.vue'
+import Popover from '@/components/common/Popover.vue'
+import SettingChoices from '@/components/common/SettingChoices.vue'
+import { documentWidths, useDocumentWidth } from '@/docs/useDocumentWidth'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import { visibilityLabels, visibilityOptions } from '@/docs/access'
 import { useConfirm } from '@/composables/useConfirm'
@@ -38,9 +54,12 @@ const props = defineProps<{
   deleting: boolean
   reordering?: boolean
   canTransfer?: boolean
+  canCreateEntry?: boolean
 }>()
 const emit = defineEmits<{
   saved: [doc: DocSummary]
+  'request-settings': []
+  'request-entry': []
   'request-delete': [doc: DocSummary]
   'request-transfer': [id: string]
 }>()
@@ -54,6 +73,11 @@ const startFolder = computed(() =>
   typeof route.query.folder === 'string' ? route.query.folder : '',
 )
 const bodyEditor = useTemplateRef<InstanceType<typeof MarkdownEditor>>('bodyEditor')
+const { width, maxWidth } = useDocumentWidth()
+const focused = ref(false)
+const moreOpen = ref(false)
+const moreTrigger = useTemplateRef<HTMLButtonElement>('moreTrigger')
+const modeTarget = 'doc-modes-' + useId()
 const titleInput = useTemplateRef<HTMLInputElement>('titleInput')
 
 const options = computed(() => visibilityOptions(props.catalog.choices))
@@ -254,7 +278,14 @@ function refreshAfterReorder(documents: DocSummary[]) {
   const current = documents.find((doc) => doc.id === id.value)
   if (!current || current.version !== original.value?.version) retry.value++
 }
-defineExpose({ saving, dirty, hasPendingChanges, discardDeletedDocument, refreshAfterReorder })
+defineExpose({
+  moreTrigger,
+  saving,
+  dirty,
+  hasPendingChanges,
+  discardDeletedDocument,
+  refreshAfterReorder,
+})
 
 function confirmLeave() {
   if (props.deleting) return false
@@ -271,6 +302,14 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
   if (dirty.value) event.preventDefault()
 }
 function onShortcut(event: KeyboardEvent) {
+  if (
+    event.key === 'Escape' &&
+    !event.isComposing &&
+    !event.defaultPrevented &&
+    !pickingFolder.value
+  ) {
+    focused.value = false
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
     event.preventDefault()
     void save()
@@ -287,9 +326,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="writing-workspace">
+  <div
+    class="writing-workspace"
+    :class="{ 'is-focused': focused && showEditorControls }"
+    :style="{ '--doc-width': maxWidth }"
+  >
     <header v-if="$slots.directory || showEditorControls" class="writing-header">
-      <div class="writing-location">
+      <div v-if="!focused" class="writing-location">
         <slot name="directory" />
         <button
           v-if="showEditorControls"
@@ -308,20 +351,16 @@ onUnmounted(() => {
           <ChevronDown :size="14" aria-hidden="true" />
         </button>
       </div>
-      <div v-if="showEditorControls" class="visibility">
-        <span>文档权限</span>
-        <CustomSelect
-          v-model="form.visibility"
-          :options="options"
-          :disabled="busy || options.length < 2"
-          aria-label="文档权限"
-          size="sm"
-          width="112px"
-        />
-      </div>
+      <span v-else class="focus-title">{{ form.title || '新文档' }}</span>
+      <div
+        v-if="showEditorControls && !preferences.hideModeSwitcher"
+        v-show="!focused"
+        :id="modeTarget"
+        class="writing-modes"
+      ></div>
       <div v-if="showEditorControls" class="writing-actions">
-        <span class="save-state" role="status">{{
-          deleting ? '正在删除' : saving ? '正在保存' : dirty ? '有未保存修改' : id ? '已保存' : ''
+        <span class="save-state" :class="{ dirty }" role="status">{{
+          deleting ? '正在删除' : saving ? '正在保存' : dirty ? '未保存' : id ? '已保存' : ''
         }}</span>
         <button
           v-if="id && preferences.hideTitle"
@@ -335,26 +374,15 @@ onUnmounted(() => {
         >
           <Pencil :size="16" aria-hidden="true" />
         </button>
-        <RouterLink
-          v-if="id"
-          class="vc-doc-button view-document"
-          :to="docLocation(id)"
-          target="_blank"
-          rel="noopener"
-          title="打开阅读页"
-          aria-label="打开阅读页"
-          ><ExternalLink :size="16" aria-hidden="true"
-        /></RouterLink>
         <button
-          v-if="id && authStore.isSuperAdmin"
-          class="vc-doc-button delete-document"
           type="button"
-          title="删除文档"
-          aria-label="删除文档"
-          :disabled="busy"
-          @click="requestDelete"
+          class="vc-doc-button focus-toggle"
+          :title="focused ? '退出专注写作' : '专注写作'"
+          :aria-label="focused ? '退出专注写作' : '专注写作'"
+          :aria-pressed="focused"
+          @click="focused = !focused"
         >
-          <Trash2 :size="16" aria-hidden="true" />
+          <Minimize v-if="focused" :size="17" /><Maximize v-else :size="17" />
         </button>
         <button
           class="vc-doc-button primary"
@@ -364,6 +392,67 @@ onUnmounted(() => {
         >
           保存
         </button>
+        <Popover v-if="!focused" v-model:open="moreOpen">
+          <template #trigger="{ open, toggle }">
+            <button
+              ref="moreTrigger"
+              class="vc-doc-button"
+              type="button"
+              title="更多操作"
+              aria-label="更多操作"
+              :aria-expanded="open"
+              @click="toggle"
+            >
+              <Ellipsis :size="19" />
+            </button>
+          </template>
+          <template #default="{ close }">
+            <div class="document-more">
+              <div class="more-row">
+                <span>正文宽度</span>
+                <SettingChoices v-model="width" label="正文宽度" :options="documentWidths" />
+              </div>
+              <div class="more-row">
+                <span>文档权限</span>
+                <CustomSelect
+                  v-model="form.visibility"
+                  :options="options"
+                  :disabled="busy || options.length < 2"
+                  aria-label="文档权限"
+                  size="sm"
+                  width="112px"
+                />
+              </div>
+              <div class="more-links" @click="close">
+                <RouterLink
+                  v-if="id"
+                  class="view-document"
+                  :to="docLocation(id)"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  <ExternalLink :size="16" />打开阅读页
+                </RouterLink>
+                <button type="button" @click="emit('request-settings')">
+                  <Settings :size="16" />文档编辑设置
+                </button>
+                <button v-if="canCreateEntry" type="button" @click="emit('request-entry')">
+                  <BookPlus :size="16" />新建入口
+                </button>
+                <RouterLink to="/"><House :size="16" />返回前台</RouterLink>
+                <button
+                  v-if="id && authStore.isSuperAdmin"
+                  class="delete-document"
+                  type="button"
+                  :disabled="busy"
+                  @click="requestDelete"
+                >
+                  <Trash2 :size="16" />删除文档
+                </button>
+              </div>
+            </div>
+          </template>
+        </Popover>
       </div>
     </header>
     <p v-if="loading" class="writing-status" role="status">正在加载文档</p>
@@ -388,6 +477,7 @@ onUnmounted(() => {
             ref="bodyEditor"
             v-model="form.markdown"
             label="文档正文"
+            :mode-target="'#' + modeTarget"
             :preferred-mode="preferences.defaultMode"
             :hide-mode-switcher="preferences.hideModeSwitcher"
             :readonly="busy"
@@ -422,8 +512,8 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 57px;
-  padding: 9px clamp(12px, 3vw, 28px);
+  min-height: 56px;
+  padding: 8px clamp(12px, 1.6vw, 24px);
   border-bottom: 1px solid var(--border-light);
 }
 .writing-location {
@@ -433,27 +523,70 @@ onUnmounted(() => {
   min-width: 0;
   gap: 8px;
 }
-.visibility {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
+.focus-title {
   color: var(--text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-size-body);
+}
+.writing-modes {
+  flex: none;
+}
+.writing-actions :is(.vc-doc-button:not(.primary)) {
+  border: 0;
+  color: var(--text-secondary);
+  padding-inline: 8px;
+}
+.writing-actions .vc-doc-button[aria-pressed='true'],
+.writing-actions .vc-doc-button[aria-expanded='true'] {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+.document-more {
+  width: min(300px, calc(100vw - 28px));
+  max-height: calc(100dvh - 110px);
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow-md);
   font-size: var(--font-size-small);
+  color: var(--text-primary);
 }
-@media (max-width: 480px) {
-  .visibility > span {
-    display: none;
-  }
+.more-row,
+.more-links > * {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
 }
-@media (max-width: 680px) {
-  .writing-header:has(.visibility) {
-    flex-wrap: wrap;
-    gap: 4px 8px;
-  }
-  .writing-header:has(.visibility) .writing-location {
-    flex-basis: 100%;
-  }
+.more-row {
+  justify-content: space-between;
+}
+.more-links {
+  border-top: 1px solid var(--border-light);
+  margin-top: 8px;
+  padding-top: 6px;
+}
+.more-links > * {
+  width: 100%;
+  min-height: 36px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+.more-links > *:hover {
+  background: var(--bg-hover);
+}
+.more-links .delete-document {
+  margin-top: 6px;
+  color: var(--danger-text);
 }
 .folder-location {
   display: flex;
@@ -485,13 +618,17 @@ onUnmounted(() => {
 .writing-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
 }
 .writing-actions .primary {
   min-width: 58px;
 }
-.delete-document:hover {
-  color: var(--danger-text);
+.writing-actions .primary:not(:disabled) {
+  color: white;
+  background: var(--accent-strong);
+}
+.save-state.dirty {
+  color: var(--accent-text);
 }
 .save-state {
   margin-right: 4px;
@@ -507,9 +644,13 @@ onUnmounted(() => {
   min-width: 0;
   min-height: 0;
   overflow: auto;
+  padding-inline: clamp(20px, 3vw, 48px);
 }
 .writing-paper {
-  padding: clamp(18px, 3vw, 32px) clamp(18px, 1.75vw, 28px) 40px;
+  --visual-editor-padding-inline: 0px;
+  max-width: var(--doc-width);
+  margin-inline: auto;
+  padding-block: clamp(18px, 2vw, 28px) 40px;
 }
 .writing-paper.without-title {
   padding-block-start: var(--space-3);
@@ -517,13 +658,13 @@ onUnmounted(() => {
 .writing-title {
   display: block;
   width: 100%;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: clamp(26px, 3.2vw, 38px);
+  font-size: clamp(26px, 2.4vw, 34px);
   font-weight: 700;
   line-height: 1.28;
 }
@@ -538,13 +679,47 @@ onUnmounted(() => {
   font-size: var(--font-size-small);
   color: var(--danger-text);
 }
-@media (max-width: 500px) {
+@media (max-width: 680px) {
   .writing-header {
-    gap: 6px;
-  }
-  .writing-actions {
     gap: 5px;
+    padding: 7px 10px;
+    flex-wrap: wrap;
+    min-height: 50px;
   }
+  .writing-location,
+  .writing-actions {
+    gap: 2px;
+  }
+  .writing-modes {
+    order: 1;
+    flex-basis: 100%;
+    display: flex;
+    justify-content: center;
+  }
+  .writing-actions .primary {
+    min-width: 50px;
+  }
+  .save-state {
+    margin-right: 0;
+  }
+  .folder-location {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .writing-scroll {
+    padding-inline: 18px;
+  }
+}
+@media (max-width: 465px) {
+  .folder-location span,
+  .folder-location svg:last-child {
+    display: none;
+  }
+  .folder-location {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 370px) {
   .writing-actions .save-state {
     display: none;
   }

@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import Drawer from '@/components/common/Drawer.vue'
 import Popover from '@/components/common/Popover.vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import { useAuthStore } from '@/stores/auth'
@@ -18,6 +17,8 @@ import NotificationPanel from './NotificationPanel.vue'
  * 硬把宽屏也做成抽屉，会让「点铃铛扫一眼通知」变成压暗整屏 + 锁死滚动，是倒退。
  */
 defineOptions({ name: 'NotificationCenter' })
+
+const Drawer = defineAsyncComponent(() => import('@/components/common/Drawer.vue'))
 
 /**
  * 窄屏断点。

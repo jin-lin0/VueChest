@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { languages } from '@codemirror/language-data'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { CrepeBuilder } from '@milkdown/crepe/builder'
@@ -27,6 +27,34 @@ let editor: CrepeBuilder | undefined
 let disposed = false
 let created = false
 
+const toolNames: Record<string, string> = {
+  bold: '加粗',
+  italic: '斜体',
+  strikethrough: '删除线',
+  code: '行内代码',
+  'bullet-list': '无序列表',
+  'ordered-list': '有序列表',
+  'task-list': '任务列表',
+  link: '链接',
+  table: '表格',
+  'code-block': '代码块',
+  quote: '引用',
+  hr: '分隔线',
+}
+let toolKeys: string[] = []
+
+// Crepe 切换只读时会销毁工具按钮，重新可编辑后按实际启用的命令补回名称。
+function labelTools() {
+  root.value
+    ?.querySelectorAll<HTMLButtonElement>('.milkdown-top-bar .top-bar-item')
+    .forEach((button, index) => {
+      const name = toolNames[toolKeys[index]]
+      if (!name) return
+      button.title = name
+      button.setAttribute('aria-label', name)
+    })
+}
+
 function flush() {
   if (!disposed && editor && ready.value) model.value = editor.getMarkdown()
 }
@@ -41,6 +69,11 @@ onMounted(async () => {
       preserveSource: true,
     })
       .addFeature(topBar, {
+        buildTopBar(builder) {
+          toolKeys = builder
+            .build()
+            .flatMap((group) => group.items.filter((item) => item.onRun).map((item) => item.key))
+        },
         headingOptions: [
           { label: '正文', level: null },
           ...[1, 2, 3, 4, 5, 6].map((level) => ({ label: `标题 ${level}`, level })),
@@ -97,6 +130,7 @@ onMounted(async () => {
 
     instance.setReadonly(Boolean(props.readonly))
     ready.value = true
+    void nextTick(labelTools)
   } catch {
     if (!disposed) emit('unavailable', '可视化编辑器加载失败，已打开 Markdown。')
     if (!created && editor) void editor.destroy().catch(() => {})
@@ -106,7 +140,9 @@ onMounted(async () => {
 watch(
   () => props.readonly,
   (readonly) => {
-    if (ready.value) editor?.setReadonly(Boolean(readonly))
+    if (!ready.value) return
+    editor?.setReadonly(Boolean(readonly))
+    if (!readonly) void nextTick(labelTools)
   },
 )
 
@@ -170,6 +206,26 @@ onUnmounted(() => {
 }
 .visual-editor :deep(.milkdown-top-bar) {
   padding-inline: var(--visual-editor-toolbar-padding-inline, 0px);
+}
+.visual-editor :deep(.milkdown-top-bar .top-bar-item) {
+  margin: 3px 2px;
+  border-radius: 6px;
+}
+.visual-editor :deep(.milkdown-top-bar .top-bar-item svg) {
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+  fill: currentColor;
+}
+.visual-editor :deep(.milkdown-top-bar .top-bar-item.active) {
+  background: var(--accent-bg);
+}
+.visual-editor :deep(.milkdown-top-bar .top-bar-item.active svg) {
+  color: var(--accent-text);
+}
+.visual-editor :deep(.milkdown-top-bar .top-bar-divider) {
+  height: 18px;
+  margin: 0 7px;
 }
 .visual-editor :deep(.milkdown-code-block) {
   --crepe-color-surface: var(--bg-subtle);

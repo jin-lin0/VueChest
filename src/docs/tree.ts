@@ -61,3 +61,15 @@ export function folderIdsOfSections(
   sections.forEach((section) => walk(section.items, 2))
   return result
 }
+
+export type ReaderDocument = Pick<DocItem, 'id' | 'title' | 'visibility'> & { path: string }
+
+/** 搜索、阅读路径和上下篇共用当前入口的目录顺序，无需加载正文。 */
+export function readerDocuments(sections: DocSection[]): ReaderDocument[] {
+  function visit(items: DocItem[], path: string): ReaderDocument[] {
+    return items.flatMap(({ id, title, children, visibility }) =>
+      children ? visit(children, path + ' / ' + title) : [{ id, title, path, visibility }],
+    )
+  }
+  return sections.flatMap((section) => visit(section.items, section.title))
+}

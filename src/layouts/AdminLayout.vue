@@ -172,7 +172,13 @@ const isQuestionEditor = computed(
 const isDocumentWorkspace = computed(() => route.matched.some(({ name }) => name === 'admin-docs'))
 const pageActionProps = computed(() => {
   if (isQuestionEditor.value) return { actionsId: questionActionsId }
-  if (isDocumentWorkspace.value) return { actionsId: documentActionsId }
+  if (isDocumentWorkspace.value)
+    return {
+      actionsId: documentActionsId,
+      onOpenNavigation: () => {
+        mobileOpen.value = true
+      },
+    }
   return {}
 })
 const currentPageTitle = computed(() => route.meta.title ?? '仪表盘')
@@ -381,6 +387,11 @@ function goToHome() {
   flex: 1;
   overflow-y: auto;
   padding: 24px;
+}
+
+.docs-workspace:has(.writing-actions) .top-header,
+.docs-workspace:has(.writing-workspace.is-focused) > .sidebar {
+  display: none;
 }
 
 .docs-workspace .page-content {

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Search, X } from '@lucide/vue'
-import type { DocItem, DocSection } from '@/docs/types'
+import type { ReaderDocument } from '@/docs/tree'
 import { visibilityLabels } from '@/docs/access'
 import { titleColor, type VisibilityColors } from '@/docs/visibilityColors'
 
 const props = defineProps<{
-  sections: DocSection[]
+  documents: ReaderDocument[]
   visibilityColors?: VisibilityColors
   headings: { id: string; text: string }[]
 }>()
@@ -15,23 +15,11 @@ const query = ref('')
 const input = ref<HTMLInputElement>()
 const keyword = computed(() => query.value.trim().toLowerCase())
 
-type SearchDoc = Pick<DocItem, 'id' | 'title' | 'visibility'> & { path: string }
-
-// 只用已有的目录和当前页大纲，不预加载其他文档。
-const documents = computed(() => {
-  function visit(items: DocItem[], path: string): SearchDoc[] {
-    return items.flatMap(({ id, title, children, visibility }) =>
-      children ? visit(children, path + ' / ' + title) : [{ id, title, path, visibility }],
-    )
-  }
-  return props.sections.flatMap((section) => visit(section.items, section.title))
-})
-
 const results = computed(() => {
   const words = keyword.value.split(/\s+/)
   const matches = (text: string) => words.every((word) => text.toLowerCase().includes(word))
   return [
-    ...documents.value
+    ...props.documents
       .filter(({ title, path }) => matches(title + ' ' + path))
       .map((doc) => ({ ...doc, heading: false as const })),
     ...props.headings
@@ -55,20 +43,23 @@ function clear() {
 </script>
 
 <template>
-  <div class="directory-search">
-    <Search :size="16" aria-hidden="true" />
-    <input
-      ref="input"
-      v-model="query"
-      type="search"
-      aria-label="搜索文档、目录或本页小节"
-      placeholder="搜索文档或本页小节"
-      @keydown.esc.stop="clear"
-      @keydown.enter="!$event.isComposing && keyword && select(results[0])"
-    />
-    <button v-if="query" type="button" aria-label="清空搜索" @click="clear">
-      <X :size="15" aria-hidden="true" />
-    </button>
+  <div class="search-row">
+    <div class="directory-search">
+      <Search :size="16" aria-hidden="true" />
+      <input
+        ref="input"
+        v-model="query"
+        type="search"
+        aria-label="搜索文档、目录或本页小节"
+        placeholder="搜索文档或本页小节"
+        @keydown.esc.stop="clear"
+        @keydown.enter="!$event.isComposing && keyword && select(results[0])"
+      />
+      <button v-if="query" type="button" aria-label="清空搜索" @click="clear">
+        <X :size="15" aria-hidden="true" />
+      </button>
+    </div>
+    <slot name="tools" v-if="!keyword" />
   </div>
   <slot v-if="!keyword" />
   <nav v-else-if="results.length" class="matches" aria-label="文档搜索结果">
@@ -92,12 +83,20 @@ function clear() {
 </template>
 
 <style scoped>
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--space-3);
+}
 .directory-search {
+  min-width: 0;
+  flex: 1;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-2);
-  margin-bottom: var(--space-3);
+
   min-height: 36px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

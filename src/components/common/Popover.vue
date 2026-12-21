@@ -49,6 +49,11 @@ function onDocumentMouseDown(event: MouseEvent) {
   const target = event.target
   if (!(target instanceof Node)) return
   if (rootRef.value?.contains(target)) return
+  // CustomSelect 等控件会把下拉面板挂到 body，仍属于当前浮层。
+  const owner =
+    target instanceof Element &&
+    target.closest<HTMLElement>('[data-overlay-owner]')?.dataset.overlayOwner
+  if (owner && rootRef.value?.contains(document.getElementById(owner))) return
   close()
 }
 
@@ -58,7 +63,7 @@ function onDocumentMouseDown(event: MouseEvent) {
  * 未打开时直接返回，不拦截——否则会挡住外层弹层的 ESC。
  */
 function onDocumentKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || !props.open) return
+  if (event.key !== 'Escape' || !props.open || event.defaultPrevented || event.isComposing) return
   event.stopPropagation()
   close()
 }

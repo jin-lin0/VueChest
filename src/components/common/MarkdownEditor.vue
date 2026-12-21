@@ -20,6 +20,7 @@ const props = withDefaults(
     error?: string
     preferredMode?: MarkdownEditorMode
     hideModeSwitcher?: boolean
+    modeTarget?: string
     readonly?: boolean
   }>(),
   { preferredMode: 'visual' },
@@ -72,26 +73,33 @@ function sanitizePreview(html: string) {
 
 <template>
   <section class="markdown-editor" :aria-label="heading || label">
-    <div v-if="heading || !hideModeSwitcher" class="editor-header">
+    <div v-if="heading || !hideModeSwitcher" :class="{ 'editor-header': heading || !modeTarget }">
       <h2 v-if="heading">{{ heading }}</h2>
-      <div v-if="!hideModeSwitcher" class="editor-modes" role="group" aria-label="编辑模式">
-        <button
-          type="button"
-          :aria-pressed="mode === 'visual'"
-          :disabled="readonly"
-          @click="useVisual"
+      <Teleport v-if="!hideModeSwitcher" defer :disabled="!modeTarget" :to="modeTarget || 'body'">
+        <div
+          class="editor-modes"
+          :class="{ compact: modeTarget }"
+          role="group"
+          aria-label="编辑模式"
         >
-          可视化
-        </button>
-        <button
-          type="button"
-          :aria-pressed="mode === 'source'"
-          :disabled="readonly"
-          @click="useSource()"
-        >
-          Markdown
-        </button>
-      </div>
+          <button
+            type="button"
+            :aria-pressed="mode === 'visual'"
+            :disabled="readonly"
+            @click="useVisual"
+          >
+            可视化
+          </button>
+          <button
+            type="button"
+            :aria-pressed="mode === 'source'"
+            :disabled="readonly"
+            @click="useSource()"
+          >
+            Markdown
+          </button>
+        </div>
+      </Teleport>
     </div>
     <p v-if="error" class="editor-error" role="alert">{{ error }}</p>
     <p v-if="sourceNotice" class="editor-status" role="status">{{ sourceNotice }}</p>
@@ -110,7 +118,7 @@ function sanitizePreview(html: string) {
         v-model="model"
         class="markdown-source-preview"
         :heading="heading || 'Markdown 正文'"
-        :hide-heading="Boolean(heading)"
+        :hide-heading="Boolean(heading || modeTarget)"
         :placeholder="placeholder"
         :readonly="readonly"
         :sanitize="sanitizePreview"
@@ -161,6 +169,23 @@ function sanitizePreview(html: string) {
   border-color: var(--accent);
   color: var(--accent-text);
   font-weight: 600;
+}
+.editor-modes.compact {
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-subtle);
+  border-radius: 9px;
+}
+.compact button {
+  padding: 0 10px;
+  min-height: 28px;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+}
+.compact button[aria-pressed='true'] {
+  background: var(--bg-card);
+  box-shadow: var(--shadow-sm);
 }
 .editor-modes button:disabled {
   opacity: 0.5;

@@ -281,7 +281,7 @@ describe('NotificationCenter 窄屏容器', () => {
     await mount()
     await openPanel()
 
-    expect(document.querySelector('.vc-drawer.bottom')).not.toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('.vc-drawer.bottom')).not.toBeNull())
     expect(document.querySelector('.vc-popover__panel')).toBeNull()
     // 钉住 kebab 形式 aria-label 的传递：单测里用 camelCase 传参并不能证明生产代码
     // 那句 `aria-label="通知中心"` 生效，一旦 prop 解析出问题会静默退化成默认文案
@@ -294,7 +294,7 @@ describe('NotificationCenter 窄屏容器', () => {
 
     await mount()
     await openPanel()
-    expect(document.querySelector('.vc-drawer')).not.toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('.vc-drawer')).not.toBeNull())
 
     document
       .querySelector('.vc-drawer-overlay')!
@@ -316,7 +316,7 @@ describe('NotificationCenter 窄屏容器', () => {
 
     await media.cross(true)
 
-    expect(document.querySelector('.vc-drawer.bottom')).not.toBeNull()
+    await vi.waitFor(() => expect(document.querySelector('.vc-drawer.bottom')).not.toBeNull())
     expect(document.querySelector('.vc-popover__panel')).toBeNull()
   })
 })

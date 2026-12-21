@@ -18,6 +18,7 @@ import {
   LoaderCircle,
   Pencil,
   Library,
+  Menu,
   PanelLeftOpen,
   Plus,
   Search,
@@ -63,6 +64,7 @@ import { previewOrder, type TreeMove } from './docs/treeOrder'
 import type DocumentEditor from './DocumentEditor.vue'
 
 defineProps<{ actionsId: string }>()
+const emit = defineEmits<{ 'open-navigation': [] }>()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -561,7 +563,7 @@ async function removeDocument(doc: DocSummary) {
       v-model="preferences"
       v-model:open="settingsOpen"
       title="文档编辑设置"
-      :return-focus="settingsTrigger"
+      :return-focus="activeEditor?.moreTrigger ?? settingsTrigger"
     >
       <template #before="{ draft }">
         <SettingRow label="默认展开层级">
@@ -721,11 +723,22 @@ async function removeDocument(doc: DocSummary) {
           :reordering="reordering"
           :deleting="Boolean(deletingId) && deletingId === activeId"
           @saved="updateCatalog"
+          :can-create-entry="Boolean(entries?.choices.length)"
+          @request-entry="openEntryDialog()"
+          @request-settings="settingsOpen = true"
           @request-delete="removeDocument"
           :can-transfer="canTransfer"
           @request-transfer="transferDocument"
         >
           <template v-if="showDirectoryTrigger" #directory>
+            <button
+              type="button"
+              class="vc-doc-button admin-trigger"
+              aria-label="打开后台导航"
+              @click="emit('open-navigation')"
+            >
+              <Menu :size="18" />
+            </button>
             <button
               ref="directoryTrigger"
               type="button"
@@ -736,7 +749,7 @@ async function removeDocument(doc: DocSummary) {
               :aria-controls="directoryId"
               @click="openDirectory"
             >
-              <PanelLeftOpen :size="16" aria-hidden="true" /> 目录
+              <PanelLeftOpen :size="17" aria-hidden="true" /><span>目录</span>
             </button>
           </template>
         </component>
@@ -765,7 +778,7 @@ async function removeDocument(doc: DocSummary) {
               :aria-controls="directoryId"
               @click="openDirectory"
             >
-              <PanelLeftOpen :size="16" aria-hidden="true" /> 目录
+              <PanelLeftOpen :size="17" aria-hidden="true" /><span>目录</span>
             </button>
             <button
               v-if="!Component && canCreateDoc"
@@ -860,8 +873,29 @@ async function removeDocument(doc: DocSummary) {
 .directory-edge-toggle {
   z-index: 12;
 }
-.directory-trigger {
+.directory-trigger,
+.admin-trigger {
   flex: none;
+  background: transparent;
+  border: 0;
+  padding-inline: 8px;
+  color: var(--text-secondary);
+}
+@media (min-width: 769px) {
+  .admin-trigger {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .directory-trigger span {
+    display: none;
+  }
+}
+.doc-workspace:has(.writing-workspace.is-focused) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.doc-workspace:has(.writing-workspace.is-focused) > aside {
+  display: none;
 }
 .doc-workspace.compact {
   grid-template-columns: minmax(0, 1fr);

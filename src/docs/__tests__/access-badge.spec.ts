@@ -85,6 +85,7 @@ describe('文档可见范围', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
+        { path: '/', component: {} },
         { path: '/docs', component: Docs },
         { path: '/admin/docs/:id/edit', name: 'admin-doc-edit', component: {} },
       ],
@@ -163,6 +164,11 @@ describe('文档可见范围', () => {
     expect(readVisibilityColors(null)).toEqual(defaultVisibilityColors)
   })
 
+  async function openDocumentMenu() {
+    root.querySelector<HTMLButtonElement>('[aria-label="更多操作"]')!.click()
+    await nextTick()
+  }
+
   const select = (name = '文档权限') =>
     (root.querySelector<HTMLElement>(`[role=combobox][aria-label="${name}"]`) ??
       document.querySelector<HTMLElement>(`[role=dialog] [role=combobox][aria-label="${name}"]`))!
@@ -188,6 +194,7 @@ describe('文档可见范围', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
+        { path: '/', component: {} },
         { path: '/docs', component: {} },
         {
           path: '/admin/docs',
@@ -230,6 +237,7 @@ describe('文档可见范围', () => {
     await vi.waitFor(() =>
       expect(root.querySelector('.folder-location')?.textContent).toContain('专题'),
     )
+    await openDocumentMenu()
     expect(select().textContent).toContain('管理员')
     type('.writing-title', body.title)
     type('textarea', body.markdown)
@@ -786,6 +794,7 @@ describe('文档可见范围', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
+        { path: '/', component: {} },
         {
           path: '/admin/docs/:id/edit',
           name: 'admin-doc-edit',
@@ -813,8 +822,34 @@ describe('文档可见范围', () => {
     app = createApp(RouterView).use(router)
     app.mount(root)
     await vi.waitFor(() => expect(root.querySelector('.writing-title')).not.toBeNull())
+    await openDocumentMenu()
     return { saved, router }
   }
+
+  it('切换正文宽度与专注写作保留未保存的文档，退出后恢复操作', async () => {
+    get.mockResolvedValue({ data: { ...catalog.documents[0]!, markdown: '正文' } })
+    await mountEditor('private')
+    const paper = root.querySelector('.writing-workspace')!
+    const text = root.querySelector('textarea')
+    type('textarea', '未保存的修改')
+    root.querySelector<HTMLButtonElement>('[aria-label="正文宽度"] button')!.click()
+    await nextTick()
+    expect(setStorage).toHaveBeenCalledWith(STORAGE_KEYS.DOCS_WIDTH, 'comfortable')
+    expect(paper.getAttribute('style')).toContain('760px')
+    await openDocumentMenu()
+    expect(root.querySelector('.delete-document')).toBeNull()
+    root.querySelector<HTMLButtonElement>('[aria-label="专注写作"]')!.click()
+    await nextTick()
+    expect(paper.classList.contains('is-focused')).toBe(true)
+    expect(save().disabled).toBe(false)
+    expect(root.querySelector('.folder-location')).toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(root.querySelector('.folder-location')).toBeTruthy()
+    expect(root.querySelector('textarea')).toBe(text)
+    expect(text?.value).toBe('未保存的修改')
+    expect(put).not.toHaveBeenCalled()
+  })
 
   it('后台改名时保留现有权限，保存后不再显示未保存状态', async () => {
     const doc = { ...catalog.documents[0]!, markdown: '正文' }
@@ -905,6 +940,7 @@ describe('文档可见范围', () => {
       const router = createRouter({
         history: createMemoryHistory(),
         routes: [
+          { path: '/', component: {} },
           {
             path: '/admin/docs/new',
             component: DocumentEditor,
@@ -928,6 +964,7 @@ describe('文档可见范围', () => {
       app = createApp(RouterView).use(router)
       app.mount(root)
       await nextTick()
+      await openDocumentMenu()
       if (isSuperAdmin) {
         expect(select().textContent).toContain('管理员')
         expect(await choose('仅超管')).toEqual(['管理员', '仅超管'])

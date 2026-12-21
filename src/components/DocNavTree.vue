@@ -5,6 +5,7 @@ export const DOC_EXPANDED_KEY = 'doc-expanded-map'
 
 <script setup lang="ts">
 import { inject } from 'vue'
+import { ChevronRight } from '@lucide/vue'
 import type { DocItem } from '@/docs/types'
 import { isFolder } from '@/docs/types'
 import { visibilityLabels } from '@/docs/access'
@@ -52,12 +53,13 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
       <template v-if="isFolder(n)">
         <button
           class="doc-nav-folder"
+          :aria-expanded="isOpen(n)"
           :class="{ open: isOpen(n) }"
           title="右键可展开全部层级"
           @click="toggle(n)"
           @contextmenu.prevent.stop="openFolderContextMenu($event, n)"
         >
-          <span class="doc-caret">▸</span>
+          <ChevronRight class="doc-caret" :size="15" aria-hidden="true" />
           <span class="doc-folder-title">{{ n.title }}</span>
         </button>
         <div v-show="isOpen(n)" class="doc-nav-children">
@@ -75,6 +77,7 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
       <button
         v-else
         class="doc-nav-item"
+        :aria-current="n.id === activeId ? 'page' : undefined"
         :style="{ color: titleColor(n.visibility, visibilityColors) }"
         :title="n.visibility ? n.title + ' · ' + visibilityLabels[n.visibility] : n.title"
         :class="{ active: n.id === activeId }"
@@ -123,7 +126,7 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
 }
 .doc-caret {
   display: inline-block;
-  font-size: var(--font-size-caption);
+  flex: none;
   color: var(--text-muted, #999);
   transition: transform 0.18s ease;
   transform: rotate(0deg);
@@ -133,6 +136,7 @@ function openFolderContextMenu(event: MouseEvent, node: DocItem) {
 }
 .doc-folder-title {
   flex: 1;
+  overflow-wrap: anywhere;
 }
 
 .doc-nav-item {

@@ -23,6 +23,10 @@ let version: number
 
 beforeEach(() => {
   vi.stubGlobal('BroadcastChannel', BroadcastChannel)
+  ;(window as unknown as import('happy-dom').Window).happyDOM.setViewport({
+    width: 1440,
+    height: 900,
+  })
   version = 1
   auth.isAdmin = true
   get.mockReset().mockImplementation(async (path: string) => {
@@ -69,6 +73,7 @@ async function mount(path: string) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
+      { path: '/', component: {} },
       { path: '/docs', component: Docs },
       { path: '/admin/docs/:id/edit', name: 'admin-doc-edit', component: {} },
     ],
@@ -84,6 +89,33 @@ async function mount(path: string) {
 const edit = () => root.querySelector<HTMLAnchorElement>('.docs-edit')
 
 describe('文档阅读页', () => {
+  it('阅读路径、相邻文档和小节使用当前入口，退出专注阅读还原独立折叠状态', async () => {
+    const load = get.getMockImplementation()!
+    get.mockImplementation(async (path: string) =>
+      path.endsWith('/guide')
+        ? { data: { markdown: '# 测试文档\n\n## 查看 `foo` 和 **bar**' } }
+        : load(path),
+    )
+    await mount('/docs?tab=kb')
+    await vi.waitFor(() =>
+      expect(root.querySelector('.docs-toc-link')?.textContent).toBe('查看 foo 和 bar'),
+    )
+    expect(root.querySelector('.docs-path')?.textContent).toContain('专题')
+    expect(root.querySelector('.docs-pagination .next')?.getAttribute('href')).toBe(
+      '/docs?doc=agent',
+    )
+    root.querySelector<HTMLButtonElement>('[aria-label="收起目录"]')!.click()
+    await nextTick()
+    root.querySelector<HTMLButtonElement>('[aria-label="专注阅读"]')!.click()
+    await nextTick()
+    expect(root.querySelector<HTMLElement>('.docs-toc')?.hidden).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(root.querySelector<HTMLElement>('.docs-sidebar')?.hidden).toBe(true)
+    expect(root.querySelector<HTMLElement>('.docs-toc')?.hidden).toBe(false)
+    expect(get).toHaveBeenCalledTimes(3)
+  })
+
   it('普通读者按文档 ID 直达可读入口，并保留小节锚点', async () => {
     auth.isAdmin = false
     const load = get.getMockImplementation()!
@@ -279,6 +311,28 @@ describe('文档阅读页', () => {
     notifyDocsChanged(id)
     await vi.waitFor(() => expect(root.textContent).toContain('正文版本 2'))
     expect(get.mock.calls[get.mock.calls.length - 1]?.[0]).toBe('/api/docs/' + id + '/guide')
+  })
+
+  it('慢速切换只显示正文占位，加载后恢复文章与本页目录', async () => {
+    const router = await mount('/docs?tab=kb')
+    const load = get.getMockImplementation()!
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/docs/kb/agent') await pending
+      return load(path)
+    })
+    await router.push('/docs?doc=agent')
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role="status"][aria-label="正在加载文档"]')).toBeTruthy(),
+    )
+    expect(root.querySelector('.docs-skeleton .skeleton')).toBeTruthy()
+    expect(root.querySelector('article, .docs-toc-link, .docs-pagination')).toBeNull()
+    finish()
+    await vi.waitFor(() => expect(root.querySelector('.docs-toc-link')).toBeTruthy())
+    expect(root.querySelector('.docs-skeleton')).toBeNull()
   })
 
   it('加载失败可重试，成功后恢复编辑入口', async () => {
