@@ -56,21 +56,8 @@ export const scenery = {
   ],
 } as const
 
-export function backgroundImage(background: HomeBackground, photo: string) {
-  if (background.preset === 'photo') return photo ? 'url("' + photo + '")' : 'none'
-  if (background.preset === 'solid')
-    return 'linear-gradient(' + background.color + ',' + background.color + ')'
-  return scenery[background.preset][1]
-}
-export function surfaceStyle(bg: HomeBackground, photo: string) {
-  const isDefault = bg.preset === 'default' || (bg.preset === 'photo' && !photo)
-  return {
-    '--wallpaper-image': isDefault ? 'none' : backgroundImage(bg, photo),
-    '--wallpaper-position': bg.position,
-    '--wallpaper-blur': bg.blur + 'px',
-    '--wallpaper-intensity': bg.intensity / 100,
-    '--card-opacity': (isDefault ? 100 : bg.opacity) + '%',
-  }
+export function hasBackground(bg: HomeBackground, photo: string) {
+  return bg.preset !== 'default' && (bg.preset !== 'photo' || !!photo)
 }
 export function accentStyle(color: WorkspaceAppearance['color']) {
   const [, light, dark] = accents[color]

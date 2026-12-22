@@ -28,16 +28,16 @@ import {
   Check,
   Ellipsis,
   GripVertical,
-  Moon,
   Plus,
   Search,
   Settings,
-  Sun,
   Zap,
 } from '@lucide/vue'
-import { marks, accentStyle, surfaceStyle } from './workspace/appearance'
+import { marks, accentStyle, hasBackground } from './workspace/appearance'
+import WorkspacePaper from './workspace/WorkspacePaper.vue'
+import CardSurface from './workspace/CardSurface.vue'
 import './workspace/wallpaper.css'
-import type { AppearancePreview } from '@/lib/workspace-appearance'
+import { resolveAppearance, type AppearancePreview } from '@/lib/workspace-appearance'
 import { APP_MODULES } from '@/config'
 import EmptyState from '@/components/common/EmptyState.vue'
 import AppIcon from '@/components/business/AppIcon.vue'
@@ -54,7 +54,6 @@ import {
 import LoginDropdown from '@/components/business/LoginDropdown.vue'
 import Modal from '@/components/common/Modal.vue'
 import draggable from 'vuedraggable'
-import { useTheme } from '@/composables/useTheme'
 import { useConfirm } from '@/composables/useConfirm'
 import { openCommandPalette, useCommandPaletteQuery } from '@/lib/command-palette'
 import { resolveCloudSyncStatus } from '@/lib/cloud-sync-status'
@@ -68,9 +67,6 @@ const WorkspaceAppManager = defineAsyncComponent(
 )
 const NotificationCenter = defineAsyncComponent(
   () => import('@/components/business/NotificationCenter.vue'),
-)
-const WorkspacePersonalization = defineAsyncComponent(
-  () => import('./workspace/WorkspacePersonalization.vue'),
 )
 const WorkspaceSettings = defineAsyncComponent(
   () => import('@/components/business/WorkspaceSettings.vue'),
@@ -86,7 +82,6 @@ const DocEntryButton = defineAsyncComponent(() => import('@/components/DocEntryB
 const cloudSyncStore = useCloudSyncStore()
 const marketStore = useMarketStore()
 const workspaceStore = useWorkspaceStore()
-const { isDark, toggleTheme } = useTheme()
 const { confirm } = useConfirm()
 
 const dataManager = useDataManager({ confirm })
@@ -95,23 +90,22 @@ const { showDataManager, openDataManager } = dataManager
 workspaceStore.init()
 
 const query = ref('')
-const showGlobalSettings = ref(false)
 const showAppManager = ref(false)
 const organizing = ref(false)
 const customize = ref<'space' | 'home'>()
 const preview = shallowRef<AppearancePreview>()
 const active = computed(() => workspaceStore.activeWorkspace)
-const look = computed(() => preview.value?.appearance ?? active.value.appearance)
+const look = computed(
+  () =>
+    preview.value?.appearance ??
+    resolveAppearance(active.value.appearance, workspaceStore.config.preferences),
+)
 function workspaceIcon(space: WorkspaceDefinition) {
   return marks[space.id === active.value.id ? look.value.icon : space.appearance.icon][1]
 }
-const compact = computed(
-  () => (look.value.cardDensity ?? workspaceStore.config.preferences.cardDensity) === 'compact',
-)
+const compact = computed(() => look.value.cardDensity === 'compact')
 const showDescriptions = computed(
-  () =>
-    look.value.layout !== 'icons' &&
-    (look.value.showAppDescriptions ?? workspaceStore.config.preferences.showAppDescriptions),
+  () => look.value.layout !== 'icons' && look.value.showAppDescriptions,
 )
 const wallpaper = computed(() => {
   if (preview.value) return preview.value
@@ -123,22 +117,25 @@ const wallpaper = computed(() => {
       : ''
   return { background, photo }
 })
+const hasWallpaper = computed(() =>
+  hasBackground(wallpaper.value.background, wallpaper.value.photo),
+)
 const pageStyle = computed(() => ({
-  ...surfaceStyle(wallpaper.value.background, wallpaper.value.photo),
   ...accentStyle(look.value.color),
   '--space-columns': look.value.columns || undefined,
 }))
-const hasWallpaper = computed(() => pageStyle.value['--wallpaper-image'] !== 'none')
 function closeCustomization() {
   customize.value = undefined
   preview.value = undefined
 }
 function openCustomization(scope: 'space' | 'home') {
   dismissMenu()
-  showGlobalSettings.value = false
   customize.value = scope
 }
-watch([active, () => workspaceStore.ownerId], closeCustomization)
+watch(active, () => {
+  if (customize.value === 'space') closeCustomization()
+})
+watch(() => workspaceStore.ownerId, closeCustomization)
 const hasQuery = computed(() => !!query.value.trim())
 useCommandPaletteQuery(query)
 const searchField = ref<HTMLInputElement>()
@@ -322,6 +319,7 @@ function openAppManager() {
 }
 
 const openCreateWorkspace = () => {
+  closeCustomization()
   workspaceEditorMode.value = 'create'
   workspaceName.value = ''
   showWorkspaceEditor.value = true
@@ -354,11 +352,12 @@ const deleteCurrentWorkspace = async () => {
 }
 
 const openSettingsPage = (path: string) => {
-  showGlobalSettings.value = false
+  closeCustomization()
   router.push(path)
 }
 
 const openSyncSettings = () => {
+  closeCustomization()
   if (authStore.isAuthenticated) {
     router.push('/settings/account')
   } else {
@@ -368,9 +367,8 @@ const openSyncSettings = () => {
 
 const openRequestedPanel = (panel: unknown) => {
   let handled = true
-  if (panel === 'settings') showGlobalSettings.value = true
+  if (panel === 'settings' || panel === 'background') openCustomization('home')
   else if (panel === 'personalize') openCustomization('space')
-  else if (panel === 'background') openCustomization('home')
   else if (panel === 'organize') setOrganizing(true)
   else if (panel === 'create-workspace') openCreateWorkspace()
   else handled = false
@@ -405,7 +403,6 @@ onActivated(() => {
 
 onDeactivated(() => {
   closeCustomization()
-  showGlobalSettings.value = false
   showAppManager.value = false
   showWorkspaceEditor.value = false
   showDataManager.value = false
@@ -423,22 +420,29 @@ onDeactivated(() => {
       'compact-cards': compact,
       'custom-columns': look.layout !== 'list' && !!look.columns,
       'has-wallpaper': hasWallpaper,
+      previewing: !!preview,
       'hide-app-descriptions': !showDescriptions,
       organizing,
     }"
     @keydown.esc="!$event.isComposing && setOrganizing(false)"
   >
-    <div v-if="hasWallpaper" class="workspace-paper" aria-hidden="true"></div>
+    <WorkspacePaper
+      v-if="hasWallpaper"
+      :background="wallpaper.background"
+      :photo="wallpaper.photo"
+    />
     <header class="topbar">
-      <button
-        class="brand"
-        type="button"
-        aria-label="VueChest 数据管理入口"
-        @click="handleLogoClick"
-      >
-        <span class="brand-mark"><Zap :size="23" fill="currentColor" aria-hidden="true" /></span>
-        VueChest
-      </button>
+      <div class="brand-area">
+        <button
+          class="brand"
+          type="button"
+          aria-label="VueChest 数据管理入口"
+          @click="handleLogoClick"
+        >
+          <span class="brand-mark"><Zap :size="23" fill="currentColor" aria-hidden="true" /></span>
+          VueChest
+        </button>
+      </div>
 
       <div class="command-trigger">
         <Search :size="18" aria-hidden="true" />
@@ -477,18 +481,12 @@ onDeactivated(() => {
         <span class="divider" aria-hidden="true"></span>
         <button
           class="icon-action"
-          :title="isDark ? '切换亮色模式' : '切换暗色模式'"
-          :aria-label="isDark ? '切换亮色模式' : '切换暗色模式'"
-          @click="toggleTheme"
-        >
-          <component :is="isDark ? Sun : Moon" :size="18" aria-hidden="true" />
-        </button>
-        <button
-          class="icon-action"
+          type="button"
           title="全局设置"
           aria-label="全局设置"
           aria-haspopup="dialog"
-          @click="showGlobalSettings = true"
+          :aria-expanded="customize === 'home'"
+          @click="openCustomization('home')"
         >
           <Settings :size="18" aria-hidden="true" />
         </button>
@@ -568,6 +566,7 @@ onDeactivated(() => {
       <nav v-if="recentApps.length" class="recent-apps" aria-label="最近使用">
         <span><History :size="15" aria-hidden="true" />最近使用</span>
         <RouterLink v-for="app in recentApps" :key="app.appKey" :to="app.route">
+          <CardSurface v-if="hasWallpaper" :background="wallpaper.background" />
           <AppIcon :app-key="app.appKey" :icon="app.icon" :size="23" /><span>{{ app.name }}</span>
         </RouterLink>
       </nav>
@@ -590,6 +589,7 @@ onDeactivated(() => {
               @keydown.alt.up.prevent="moveByKeyboard($event, app.appKey, -1)"
               @keydown.alt.down.prevent="moveByKeyboard($event, app.appKey, 1)"
             >
+              <CardSurface v-if="hasWallpaper" :background="wallpaper.background" />
               <component
                 :is="organizing ? 'div' : RouterLink"
                 :to="organizing ? undefined : app.route"
@@ -599,7 +599,13 @@ onDeactivated(() => {
                 draggable="false"
               >
                 <AppIcon :app-key="app.appKey" :icon="app.icon" />
-                <strong>{{ app.name }}</strong>
+                <strong>
+                  <CardSurface
+                    v-if="hasWallpaper && look.layout === 'icons'"
+                    :background="wallpaper.background"
+                  />
+                  {{ app.name }}
+                </strong>
                 <span v-if="showDescriptions" class="description">
                   {{ app.summary || app.description }}
                 </span>
@@ -640,6 +646,7 @@ onDeactivated(() => {
           :icon="hasQuery ? Search : LayoutGrid"
           :title="hasQuery ? '没有匹配的应用' : '这个工作区还是空的'"
         >
+          <CardSurface v-if="hasWallpaper" :background="wallpaper.background" />
           <div class="empty-actions" v-if="hasQuery">
             <button class="tool-button" @click="clearSearch">清除筛选</button>
             <button class="tool-button" @click="openCommandPalette(query)">全局搜索</button>
@@ -695,18 +702,18 @@ onDeactivated(() => {
       </template>
     </div>
 
-    <WorkspacePersonalization
+    <WorkspaceSettings
       v-if="customize"
       :key="customize"
       :scope="customize"
+      :sync-label="syncLabel"
+      :command-shortcut="commandShortcut"
       @preview="preview = $event"
       @close="closeCustomization"
-    />
-    <WorkspaceSettings
-      v-if="showGlobalSettings"
-      v-model:open="showGlobalSettings"
-      @customize="openCustomization"
+      @personalize="openCustomization('space')"
       @navigate="openSettingsPage"
+      @new-workspace="openCreateWorkspace"
+      @sync="openSyncSettings"
     />
     <WorkspaceAppManager v-if="showAppManager" v-model:open="showAppManager" :apps="allApps" />
     <Modal
@@ -1035,7 +1042,7 @@ onDeactivated(() => {
   position: relative;
   border: 1px solid var(--border-light);
   border-radius: 18px;
-  background: var(--card-surface);
+  background: var(--bg-card);
   box-shadow: var(--surface-shadow);
   transition:
     transform var(--transition),
@@ -1261,9 +1268,12 @@ onDeactivated(() => {
 @media (max-width: 850px) {
   .topbar {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 16px;
     padding: 18px 0 6px;
+  }
+  .brand-area {
+    container: workspace-brand / inline-size;
   }
   .command-trigger {
     grid-area: 2/1/3/-1;
@@ -1397,10 +1407,7 @@ onDeactivated(() => {
     gap: 8px;
   }
 }
-@media (max-width: 380px) {
-  .workspace-page {
-    --gutter: 12px;
-  }
+@media (max-width: 420px) {
   .topbar {
     column-gap: 4px;
   }
@@ -1409,6 +1416,8 @@ onDeactivated(() => {
     min-width: 32px;
     width: 32px;
   }
+}
+@container workspace-brand (max-width: 132px) {
   .workspace-page .brand {
     font-size: var(--font-size-title);
   }
@@ -1416,15 +1425,22 @@ onDeactivated(() => {
     width: 28px;
     height: 28px;
   }
+}
+@container workspace-brand (max-width: 110px) {
+  .workspace-page .brand {
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media (max-width: 390px) {
+  .workspace-page {
+    --gutter: 12px;
+  }
+}
+@media (max-width: 380px) {
   .workspace-page .workspace-tab svg,
   .organizing .tool-button svg {
     display: none;
-  }
-}
-@media (max-width: 350px) {
-  .topbar:has(.notification-center) .brand {
-    font-size: 0;
-    gap: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

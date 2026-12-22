@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { normalizeBackground, normalizeAppearance } from '@/lib/workspace-appearance'
+import {
+  normalizeBackground,
+  normalizeAppearance,
+  normalizeLayout,
+  resolveAppearance,
+} from '@/lib/workspace-appearance'
 import { createPinia, setActivePinia } from 'pinia'
 const mocks = vi.hoisted(() => ({
   storage: new Map<string, unknown>(),
@@ -118,7 +123,13 @@ describe('工作区个性化', () => {
     const store = useWorkspaceStore()
     store.switchToUser(7)
     const id = store.activeWorkspace.id
-    const background = normalizeBackground({ preset: 'mint', opacity: 72 })
+    const background = normalizeBackground({
+      preset: 'mint',
+      opacity: 72.4,
+      blur: 3.24,
+      intensity: 69.5,
+    })
+    expect(background).toMatchObject({ opacity: 72.4, blur: 3.2, intensity: 69.5 })
     const appearance = normalizeAppearance({
       layout: 'list',
       color: 'purple',
@@ -126,9 +137,10 @@ describe('工作区个性化', () => {
       cardDensity: 'compact',
       showAppDescriptions: false,
       showRecent: true,
-      background: normalizeBackground({ preset: 'sky' }),
+      background: normalizeBackground({ preset: 'sky', blur: 5.7, opacity: 89.1 }),
     })
-    await store.saveAppearance({ background, photo: '' })
+    const layout = normalizeLayout({ layout: 'icons', columns: 6, showRecent: true })
+    await store.saveAppearance({ background, photo: '', layout })
     await store.saveAppearance({ id, appearance, photo: '' })
     const template = store.exportActiveWorkspace()
     expect(template.appearance).toEqual(appearance)
@@ -139,16 +151,31 @@ describe('工作区个性化', () => {
     await store.pushToServer(true)
     const cloud = mocks.put.mock.calls.at(-1)?.[1].config
     expect(cloud.background).toEqual(background)
+    expect(cloud.preferences).toEqual(layout)
+    expect(cloud.workspaces[0].appearance.useGlobalLayout).toBe(false)
     expect(cloud.workspaces[0].appearance).toEqual(appearance)
     setActivePinia(createPinia())
     const restored = useWorkspaceStore()
     restored.switchToUser(7)
     expect(restored.activeWorkspace.id).toBe(second)
+    expect(restored.activeWorkspace.appearance.useGlobalLayout).toBe(true)
+    expect(
+      resolveAppearance(restored.activeWorkspace.appearance, restored.config.preferences),
+    ).toMatchObject(layout)
     expect(restored.config.background).toEqual(background)
-    await restored.applyCloudWorkspace({ ...cloud, background: { ...background, preset: 'lilac' } })
+    restored.updatePreferences({ showWorkspaceBar: false })
+    await restored.applyCloudWorkspace({
+      ...cloud,
+      preferences: { ...layout, columns: 3 },
+      background: { ...background, preset: 'lilac' },
+    })
+    expect(restored.config.preferences).toEqual({ ...layout, columns: 3, showWorkspaceBar: false })
     expect(restored.config.background.preset).toBe('lilac')
     restored.setActiveWorkspace(id)
     expect(restored.activeWorkspace.appearance).toEqual(appearance)
+    expect(
+      resolveAppearance(restored.activeWorkspace.appearance, restored.config.preferences),
+    ).toEqual(appearance)
   })
 
   it('照片按账号和工作区分开，图片数据不进入布局、模板和云请求，删除或换背景时释放', async () => {
@@ -191,6 +218,7 @@ describe('工作区个性化', () => {
     await store.applyCloudWorkspace({
       version: 1,
       updatedAt: 1,
+      preferences: store.config.preferences,
       background,
       workspaces: [{ ...store.activeWorkspace, appearance: normalizeAppearance({ background }) }],
     })

@@ -1,22 +1,15 @@
 <script setup lang="ts">
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import {
-  Check,
-  Grid2X2,
-  ImagePlus,
-  LayoutGrid,
-  List,
-  RotateCcw,
-  SwatchBook,
-  Image as ImageIcon,
-} from '@lucide/vue'
-import Drawer from '@/components/common/Drawer.vue'
+import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
+import { Check, Grid2X2, ImagePlus, LayoutGrid, List, Sun, Moon, Monitor } from '@lucide/vue'
+import { useTheme } from '@/composables/useTheme'
 import SettingRow from '@/components/common/SettingRow.vue'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import {
   normalizeAppearance,
+  normalizeLayout,
+  resolveAppearance,
   normalizeBackground,
   workspaceColors,
   workspaceIcons,
@@ -24,18 +17,38 @@ import {
   type AppearancePreview,
   type HomeBackground,
 } from '@/lib/workspace-appearance'
-import { accents, marks, scenery, accentStyle, surfaceStyle } from './appearance'
+import { accents, marks, scenery, accentStyle, hasBackground } from './appearance'
+import WorkspacePaper from './WorkspacePaper.vue'
 import { prepareWallpaper } from './photo'
 import { useToast } from '@/composables/useToast'
 
-const props = defineProps<{ scope: 'space' | 'home' }>()
-const emit = defineEmits<{ preview: [preview: AppearancePreview]; close: [] }>()
+const props = defineProps<{ scope: 'space' | 'home'; visible: boolean }>()
+const emit = defineEmits<{ preview: [preview: AppearancePreview | undefined]; close: [] }>()
 const store = useWorkspaceStore()
 const { addToast } = useToast()
-const space = store.activeWorkspace
+const space = computed(() => store.activeWorkspace)
+const { themeMode, setThemeMode, previewTheme } = useTheme()
+const theme = ref(themeMode.value)
+const themes = [
+  { value: 'light', label: '浅色', icon: Sun },
+  { value: 'dark', label: '深色', icon: Moon },
+  { value: 'system', label: '跟随系统', icon: Monitor },
+] as const
 const home = props.scope === 'home'
-const id = home ? undefined : space.id
-const appearance = ref(normalizeAppearance(space.appearance))
+const id = home ? undefined : space.value.id
+const defaults = computed(() => store.config.preferences)
+function initialAppearance() {
+  const own = space.value.appearance
+  return home
+    ? { ...own, ...normalizeLayout(defaults.value), useGlobalLayout: false }
+    : { ...resolveAppearance(own, defaults.value) }
+}
+const appearance = ref(initialAppearance())
+const effective = computed(() => resolveAppearance(appearance.value, defaults.value))
+if (home) {
+  watch([theme, () => props.visible], ([mode, visible]) => previewTheme(visible ? mode : undefined))
+  onBeforeUnmount(() => previewTheme())
+}
 const follow = ref(!home && !appearance.value.background)
 // 独立背景从当前样式开始，首页的本机照片不复制到工作区。
 const initial = home ? store.config.background : appearance.value.background
@@ -45,19 +58,33 @@ const paper = ref(
   ),
 )
 const photo = ref(store.getPhoto(id))
-const page = ref<'design' | 'paper'>(home ? 'paper' : 'design')
 const upload = ref<HTMLInputElement>()
 const processing = ref(false)
 const saving = ref(false)
 const error = ref('')
+// 输入和保存都读取最新草稿，首页和缩略图共用每帧最后一次调整。
+const previewPaper = reactive({ ...paper.value })
+let frame: number | undefined
+function refreshPreview() {
+  frame = undefined
+  Object.assign(previewPaper, paper.value)
+}
+watch(
+  () => ({ ...paper.value }),
+  (draft) => {
+    if (draft.preset !== previewPaper.preset || draft.position !== previewPaper.position) {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      refreshPreview()
+    } else if (frame === undefined) {
+      frame = requestAnimationFrame(refreshPreview)
+    }
+  },
+)
 let active = true
 onBeforeUnmount(() => {
+  if (frame !== undefined) cancelAnimationFrame(frame)
   active = false
 })
-const tabs = [
-  { label: '外观与布局', value: 'design', icon: SwatchBook },
-  { label: '背景', value: 'paper', icon: ImageIcon },
-] as const
 const layouts = [
   { value: 'cards', label: '卡片', icon: Grid2X2 },
   { value: 'list', label: '列表', icon: List },
@@ -65,14 +92,8 @@ const layouts = [
 ] as const
 const columns = columnChoices.map((value) => ({ value, label: value ? value + ' 列' : '自动' }))
 const density = [
-  { value: 'default', label: '跟随全局' },
   { value: 'standard', label: '标准' },
   { value: 'compact', label: '紧凑' },
-] as const
-const descriptions = [
-  { value: 'default', label: '跟随全局' },
-  { value: 'show', label: '显示' },
-  { value: 'hide', label: '隐藏' },
 ] as const
 const positions = [
   { value: 'top', label: '顶部' },
@@ -80,20 +101,41 @@ const positions = [
   { value: 'bottom', label: '底部' },
 ] as const
 const presetKeys = Object.keys(scenery) as (keyof typeof scenery)[]
-const currentBackground = computed(() => (follow.value ? store.config.background : paper.value))
+const sliders = [
+  { key: 'intensity', label: '背景浓度', min: 0, max: 100, unit: '%' },
+  { key: 'blur', label: '模糊程度', min: 0, max: 24, unit: ' px' },
+  { key: 'opacity', label: '卡片不透明度', min: 65, max: 100, unit: '%' },
+] as const
+const visibleSliders = computed(() =>
+  paper.value.preset === 'solid' ? sliders.filter(({ key }) => key !== 'blur') : sliders,
+)
+const currentBackground = computed(() => (follow.value ? store.config.background : previewPaper))
 const currentPhoto = computed(() =>
   currentBackground.value.preset === 'photo' ? (follow.value ? store.getPhoto() : photo.value) : '',
 )
+const hasWallpaper = computed(() => hasBackground(currentBackground.value, currentPhoto.value))
 const styles = computed(() => ({
   ...accentStyle(appearance.value.color),
-  ...surfaceStyle(currentBackground.value, currentPhoto.value),
+  '--card-opacity': hasWallpaper.value ? currentBackground.value.opacity + '%' : undefined,
 }))
-const preview = computed(() => ({
-  appearance: appearance.value,
-  background: currentBackground.value,
-  photo: currentPhoto.value,
-}))
-watch(preview, (value) => emit('preview', value), { immediate: true, deep: true })
+const preview = computed(() => {
+  const own = space.value.appearance
+  const independent = home && own.background
+  return {
+    appearance: home ? resolveAppearance(own, effective.value) : effective.value,
+    background: independent || currentBackground.value,
+    photo: independent
+      ? independent.preset === 'photo'
+        ? store.getPhoto(space.value.id)
+        : ''
+      : currentPhoto.value,
+  }
+})
+watch(
+  [preview, () => props.visible],
+  ([value, visible]) => emit('preview', visible ? value : undefined),
+  { immediate: true },
+)
 
 function choose(preset: HomeBackground['preset']) {
   follow.value = false
@@ -119,33 +161,33 @@ async function loadImage(event: Event) {
   }
 }
 function reset() {
-  if (page.value === 'design') {
-    appearance.value = normalizeAppearance()
-  } else {
-    paper.value = normalizeBackground()
-    follow.value = !home
-  }
+  appearance.value = home
+    ? { ...initialAppearance(), ...normalizeLayout() }
+    : { ...normalizeAppearance(), ...normalizeLayout(defaults.value) }
+  if (home) theme.value = 'system'
+  paper.value = normalizeBackground()
+  follow.value = !home
   error.value = ''
-}
-function close() {
-  if (!saving.value) emit('close')
 }
 async function save() {
   if (saving.value || processing.value) return
   saving.value = true
   try {
-    if (home) await store.saveAppearance({ background: paper.value, photo: photo.value })
-    else
+    if (home) {
       await store.saveAppearance({
-        id: space.id,
+        background: paper.value,
+        photo: photo.value,
+        layout: appearance.value,
+      })
+      if (active) setThemeMode(theme.value)
+    } else
+      await store.saveAppearance({
+        id: space.value.id,
         appearance: { ...appearance.value, background: follow.value ? undefined : paper.value },
         photo: photo.value,
       })
     if (active) {
-      const savedHome = space.appearance.background
-        ? '首页背景已保存，当前工作区使用独立背景'
-        : '已保存首页背景'
-      addToast('success', home ? savedHome : '已保存工作区外观')
+      addToast('success', home ? '已保存全局外观' : '已保存工作区外观')
       emit('close')
     }
   } catch (e) {
@@ -154,222 +196,245 @@ async function save() {
     saving.value = false
   }
 }
+defineExpose({ save, reset, saving, processing })
 </script>
 <template>
-  <Drawer
-    open
-    side="right"
-    :width="408"
-    class="customize-panel"
-    :title="home ? '首页背景' : '工作区个性化'"
-    :close-on-overlay="!saving"
-    :show-close="!saving"
-    @close="close"
-  >
-    <div class="customize">
-      <div class="sample workspace-scene" :style="styles" aria-hidden="true">
-        <div class="workspace-paper"></div>
-        <strong><component :is="marks[appearance.icon][1]" :size="15" />{{ space.name }}</strong>
-        <div
-          class="sample-grid"
-          :class="appearance.layout"
-          :style="{ '--sample-columns': appearance.columns || 4 }"
-        >
-          <i v-for="n in appearance.layout === 'list' ? 3 : appearance.columns || 4" :key="n"></i>
-        </div>
+  <div class="customize" :class="{ global: home }">
+    <section v-if="home">
+      <h3>主题模式</h3>
+      <SettingChoices v-model="theme" label="主题模式" :options="themes" prominent />
+    </section>
+    <div
+      v-if="!home || hasWallpaper"
+      class="sample workspace-scene previewing"
+      :style="styles"
+      aria-hidden="true"
+    >
+      <WorkspacePaper v-if="hasWallpaper" :background="currentBackground" :photo="currentPhoto" />
+      <strong
+        ><component :is="marks[appearance.icon][1]" :size="15" />{{
+          home ? '首页预览' : space.name
+        }}</strong
+      >
+      <div
+        class="sample-grid"
+        :class="effective.layout"
+        :style="{ '--sample-columns': effective.columns || 4 }"
+      >
+        <i v-for="n in effective.layout === 'list' ? 3 : effective.columns || 4" :key="n"></i>
       </div>
-      <SettingChoices v-if="!home" v-model="page" label="个性化选项" :options="tabs" prominent />
-      <template v-if="page === 'design'">
-        <section>
-          <h3>工作区图标</h3>
-          <div class="picks" :style="accentStyle(appearance.color)">
-            <button
-              v-for="icon in workspaceIcons"
-              :key="icon"
-              :aria-label="marks[icon][0]"
-              :title="marks[icon][0]"
-              :aria-pressed="appearance.icon === icon"
-              @click="appearance.icon = icon"
-            >
-              <component :is="marks[icon][1]" :size="18" aria-hidden="true" />
-            </button>
-          </div>
-        </section>
-        <section>
-          <h3>主题色</h3>
-          <div class="picks colors">
-            <button
-              v-for="color in workspaceColors"
-              :key="color"
-              :aria-label="accents[color][0]"
-              :title="accents[color][0]"
-              :style="{ '--swatch': accents[color][1] }"
-              :aria-pressed="appearance.color === color"
-              @click="appearance.color = color"
-            >
-              <Check v-if="appearance.color === color" :size="17" aria-hidden="true" />
-            </button>
-          </div>
-        </section>
-        <section>
-          <h3>应用布局</h3>
-          <SettingChoices
-            v-model="appearance.layout"
-            label="应用布局"
-            :options="layouts"
-            prominent
-          />
-          <div class="rows">
-            <SettingRow v-if="appearance.layout !== 'list'" label="桌面列数"
-              ><CustomSelect
-                v-model="appearance.columns"
-                :options="columns"
-                width="108px"
-                size="sm"
-                aria-label="桌面列数"
-            /></SettingRow>
-            <SettingRow label="密度">
-              <SettingChoices
-                label="布局密度"
-                :options="density"
-                :model-value="appearance.cardDensity ?? 'default'"
-                @update:model-value="
-                  appearance.cardDensity = $event === 'default' ? undefined : $event
-                "
-              />
-            </SettingRow>
-            <SettingRow v-if="appearance.layout !== 'icons'" label="应用描述">
-              <SettingChoices
-                label="应用描述"
-                :options="descriptions"
-                :model-value="
-                  appearance.showAppDescriptions === undefined
-                    ? 'default'
-                    : appearance.showAppDescriptions
-                      ? 'show'
-                      : 'hide'
-                "
-                @update:model-value="
-                  appearance.showAppDescriptions =
-                    $event === 'default' ? undefined : $event === 'show'
-                "
-              />
-            </SettingRow>
-            <SettingRow label="最近使用" v-model="appearance.showRecent" />
-          </div>
-        </section>
-      </template>
-      <template v-else>
-        <SettingRow v-if="!home" v-model="follow" label="跟随首页背景" />
-        <template v-if="!follow">
-          <section>
-            <h3>背景样式</h3>
-            <div class="wall-grid">
-              <button
-                v-for="key in presetKeys"
-                :key="key"
-                :aria-pressed="paper.preset === key"
-                @click="choose(key)"
-              >
-                <i :style="{ background: scenery[key][1] }"
-                  ><Check v-if="paper.preset === key" :size="17"
-                /></i>
-                {{ scenery[key][0] }}
-              </button>
-              <button :aria-pressed="paper.preset === 'solid'" @click="choose('solid')">
-                <i :style="{ background: paper.color }"
-                  ><Check v-if="paper.preset === 'solid'" :size="17" /></i
-                >纯色
-              </button>
-              <button
-                :disabled="processing"
-                :aria-pressed="paper.preset === 'photo'"
-                @click="photo ? choose('photo') : upload?.click()"
-              >
-                <i class="photo-swatch"
-                  ><img v-if="photo" :src="photo" alt="" /><ImagePlus v-else :size="20" /></i
-                >{{ processing ? '处理中' : '本机图片' }}
-              </button>
-              <input
-                ref="upload"
-                type="file"
-                hidden
-                accept="image/png,image/jpeg,image/webp"
-                aria-label="选择背景图片"
-                @change="loadImage"
-              />
-            </div>
-          </section>
-          <section v-if="paper.preset !== 'default'" class="adjust">
-            <SettingRow v-if="paper.preset === 'solid'" label="背景色">
-              <label class="color-code"
-                >{{ paper.color.toUpperCase()
-                }}<input type="color" v-model="paper.color" aria-label="背景色"
-              /></label>
-            </SettingRow>
-            <template v-if="paper.preset === 'photo'">
-              <SettingRow label="本机图片">
-                <button class="pick-photo" :disabled="processing" @click="upload?.click()">
-                  {{ photo ? '更换图片' : '选择图片' }}
-                </button>
-              </SettingRow>
-              <SettingRow label="图片位置"
-                ><SettingChoices label="图片位置" :options="positions" v-model="paper.position"
-              /></SettingRow>
-            </template>
-            <label
-              >背景浓度<input
-                aria-label="背景浓度"
-                v-model.number="paper.intensity"
-                type="range"
-                min="0"
-                max="100"
-              /><output>{{ paper.intensity }}%</output></label
-            >
-            <label v-if="paper.preset !== 'solid'"
-              >模糊程度<input
-                aria-label="模糊程度"
-                v-model.number="paper.blur"
-                type="range"
-                min="0"
-                max="24"
-              /><output>{{ paper.blur }} px</output></label
-            >
-            <label
-              >卡片不透明度<input
-                aria-label="卡片不透明度"
-                v-model.number="paper.opacity"
-                type="range"
-                min="65"
-                max="100"
-              /><output>{{ paper.opacity }}%</output></label
-            >
-          </section>
-        </template>
-      </template>
-      <p v-if="error" role="alert">{{ error }}</p>
     </div>
-    <template #footer>
-      <button class="reset" :disabled="saving || processing" @click="reset">
-        <RotateCcw :size="15" />恢复默认
-      </button>
-      <button class="vc-modal-action" :disabled="saving" @click="close">取消</button>
-      <button class="vc-modal-action primary" :disabled="processing || saving" @click="save">
-        {{ saving ? '保存中' : '保存' }}
-      </button>
+    <template v-if="!home">
+      <section>
+        <h3>工作区图标</h3>
+        <div class="picks" :style="accentStyle(appearance.color)">
+          <button
+            v-for="icon in workspaceIcons"
+            :key="icon"
+            :aria-label="marks[icon][0]"
+            :title="marks[icon][0]"
+            :aria-pressed="appearance.icon === icon"
+            @click="appearance.icon = icon"
+          >
+            <component :is="marks[icon][1]" :size="18" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+      <section>
+        <h3>主题色</h3>
+        <div class="picks colors">
+          <button
+            v-for="color in workspaceColors"
+            :key="color"
+            :aria-label="accents[color][0]"
+            :title="accents[color][0]"
+            :style="{ '--swatch': accents[color][1] }"
+            :aria-pressed="appearance.color === color"
+            @click="appearance.color = color"
+          >
+            <Check v-if="appearance.color === color" :size="17" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+      <SettingRow label="使用全局布局" v-model="appearance.useGlobalLayout" />
     </template>
-  </Drawer>
+    <section v-if="!appearance.useGlobalLayout" class="layout-options">
+      <h3>应用布局</h3>
+      <SettingChoices v-model="appearance.layout" label="应用布局" :options="layouts" prominent />
+      <div class="rows">
+        <SettingRow v-if="appearance.layout !== 'list'" label="桌面列数"
+          ><CustomSelect
+            v-model="appearance.columns"
+            :options="columns"
+            width="108px"
+            size="sm"
+            aria-label="桌面列数"
+        /></SettingRow>
+        <SettingRow label="卡片密度">
+          <SettingChoices label="卡片密度" :options="density" v-model="appearance.cardDensity" />
+        </SettingRow>
+        <SettingRow
+          v-if="appearance.layout !== 'icons'"
+          label="显示应用描述"
+          v-model="appearance.showAppDescriptions"
+        />
+        <SettingRow label="最近使用" v-model="appearance.showRecent" />
+      </div>
+    </section>
+    <SettingRow v-if="!home" v-model="follow" label="使用全局背景" />
+    <template v-if="!follow">
+      <section>
+        <h3>{{ home ? '首页背景' : '背景样式' }}</h3>
+        <div class="wall-grid">
+          <button
+            v-for="key in presetKeys"
+            :key="key"
+            :aria-pressed="paper.preset === key"
+            @click="choose(key)"
+          >
+            <i :style="{ background: scenery[key][1] }"
+              ><Check v-if="paper.preset === key" :size="17"
+            /></i>
+            {{ scenery[key][0] }}
+          </button>
+          <button :aria-pressed="paper.preset === 'solid'" @click="choose('solid')">
+            <i :style="{ background: paper.color }"
+              ><Check v-if="paper.preset === 'solid'" :size="17" /></i
+            >纯色
+          </button>
+          <button
+            :disabled="processing"
+            :aria-pressed="paper.preset === 'photo'"
+            @click="photo ? choose('photo') : upload?.click()"
+          >
+            <i class="photo-swatch"
+              ><img v-if="photo" :src="photo" alt="" /><ImagePlus v-else :size="20" /></i
+            >{{ processing ? '处理中' : '本机图片' }}
+          </button>
+          <input
+            ref="upload"
+            type="file"
+            hidden
+            accept="image/png,image/jpeg,image/webp"
+            aria-label="选择背景图片"
+            @change="loadImage"
+          />
+        </div>
+      </section>
+      <section v-if="paper.preset !== 'default'" class="adjust">
+        <SettingRow v-if="paper.preset === 'solid'" label="背景色">
+          <label class="color-code"
+            >{{ paper.color.toUpperCase()
+            }}<input type="color" v-model="paper.color" aria-label="背景色"
+          /></label>
+        </SettingRow>
+        <template v-if="paper.preset === 'photo'">
+          <SettingRow label="本机图片">
+            <button class="pick-photo" :disabled="processing" @click="upload?.click()">
+              {{ photo ? '更换图片' : '选择图片' }}
+            </button>
+          </SettingRow>
+          <SettingRow label="图片位置"
+            ><SettingChoices label="图片位置" :options="positions" v-model="paper.position"
+          /></SettingRow>
+        </template>
+        <label v-for="slider in visibleSliders" :key="slider.key">
+          {{ slider.label }}
+          <input
+            :aria-label="slider.label"
+            v-model.number="paper[slider.key]"
+            type="range"
+            :min="slider.min"
+            :max="slider.max"
+            step="0.1"
+          />
+          <output>{{ paper[slider.key] }}{{ slider.unit }}</output>
+        </label>
+      </section>
+    </template>
+    <p v-if="error" role="alert">{{ error }}</p>
+  </div>
 </template>
 <style scoped>
-:global(.customize-panel) {
-  --vc-drawer-overlay: rgba(15, 23, 42, 0.1);
-  --vc-drawer-body-pad: 18px 22px 24px;
-  --vc-drawer-header-pad: 16px 22px;
-  --vc-drawer-footer-pad: 14px 22px;
-  --vc-drawer-footer-gap: 10px;
+.global .wall-grid {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 9px;
 }
-:global(.dark .customize-panel) {
-  color-scheme: dark;
+.global .wall-grid i {
+  aspect-ratio: 1.1;
+}
+.global .wall-grid button {
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  min-width: 0;
+}
+.global .rows :deep(.setting-row) {
+  min-height: 43px;
+}
+.global .sample,
+.global .adjust {
+  order: 1;
+}
+.global .sample {
+  padding: 12px;
+  align-self: center;
+  width: 100%;
+  min-width: 0;
+}
+.global .sample-grid {
+  gap: 5px;
+}
+.global .sample-grid i {
+  height: 45px;
+}
+.global .sample-grid.list i {
+  height: 18px;
+}
+.global .sample-grid.icons i::before {
+  width: 20px;
+  height: 20px;
+}
+.global .sample-grid i::before {
+  max-width: 100%;
+}
+.global .adjust {
+  padding: 0;
+  border: 0;
+}
+@media (min-width: 741px) {
+  .customize.global:has(.sample) {
+    grid-template-columns: minmax(0, 1fr) minmax(307px, 1.7fr);
+  }
+  .global > :not(.sample, .adjust) {
+    grid-column: 1/-1;
+  }
+}
+.global .layout-options {
+  order: 2;
+  border-top: 1px solid var(--border-light);
+  padding-top: 18px;
+}
+.global [role='alert'] {
+  order: 3;
+}
+@media (max-width: 740px) {
+  .global .wall-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .global .wall-grid i {
+    aspect-ratio: 1.65;
+  }
+}
+@media (max-width: 480px) {
+  .global :deep(.prominent) {
+    gap: 6px;
+  }
+  .global :deep(.prominent button) {
+    padding-inline: 2px;
+    gap: 4px;
+    white-space: nowrap;
+    font-size: var(--font-size-control);
+  }
 }
 .customize {
   display: grid;
@@ -379,6 +444,7 @@ async function save() {
   grid-template-columns: minmax(0, 1fr);
 }
 .sample {
+  --blur-scale: 0.35;
   position: relative;
   display: grid;
   align-content: center;
@@ -395,9 +461,6 @@ async function save() {
     color-mix(in srgb, var(--bg-page) 85%, transparent),
     transparent 74%
   );
-}
-.sample .workspace-paper::before {
-  filter: blur(calc(var(--wallpaper-blur) * 0.35));
 }
 .sample strong {
   display: flex;
@@ -416,7 +479,7 @@ async function save() {
   gap: 9px;
 }
 .sample-grid i {
-  background: var(--card-surface);
+  background: color-mix(in srgb, var(--bg-card) var(--card-opacity, 100%), transparent);
   border: 1px solid var(--border-light);
   border-radius: 10px;
   height: 58px;
@@ -487,16 +550,14 @@ h3 {
   grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 7px;
 }
-.customize button,
-.reset {
+.customize button {
   cursor: pointer;
   color: var(--text-secondary);
   border: none;
   font: inherit;
   background: none;
 }
-.customize button:disabled,
-.reset:disabled {
+.customize button:disabled {
   opacity: 0.56;
   cursor: default;
 }
@@ -589,7 +650,7 @@ h3 {
 }
 .adjust > label {
   display: grid;
-  grid-template-columns: 6.1em minmax(42px, 1fr) 46px;
+  grid-template-columns: 6.1em minmax(42px, 1fr) 54px;
   align-items: center;
   gap: 9px;
   min-height: 42px;
@@ -601,13 +662,13 @@ h3 {
   cursor: pointer;
 }
 .adjust output {
+  white-space: nowrap;
   text-align: right;
   color: var(--text-secondary);
   font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
 }
-.color-code,
-.reset {
+.color-code {
   display: inline-flex;
   gap: 8px;
   align-items: center;
@@ -620,23 +681,13 @@ h3 {
   width: 46px;
   height: 32px;
 }
-.customize .pick-photo,
-.reset:hover {
+.customize .pick-photo {
   color: var(--accent-text);
-}
-.reset {
-  margin-right: auto;
 }
 [role='alert'] {
   color: var(--danger-text);
 }
 @media (max-width: 450px) {
-  :global(.customize-panel) {
-    --vc-drawer-body-pad: 16px;
-    --vc-drawer-header-pad: 12px 16px;
-    --vc-drawer-footer-pad: 12px 16px;
-    --vc-drawer-footer-gap: 8px;
-  }
   .picks {
     gap: 4px;
   }

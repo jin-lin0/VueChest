@@ -5,8 +5,10 @@ import { getStorage, setStorage, applyStoragePatch, removeStorage } from '@/lib/
 import {
   normalizeAppearance,
   normalizeBackground,
+  normalizeLayout,
   type HomeBackground,
   type WorkspaceAppearance,
+  type WorkspaceLayout,
 } from '@/lib/workspace-appearance'
 import { api } from '@/lib/request'
 
@@ -26,10 +28,8 @@ export interface RecentWorkspaceApp {
   openedAt: number
 }
 
-export interface WorkspacePreferences {
+export interface WorkspacePreferences extends WorkspaceLayout {
   showWorkspaceBar: boolean
-  showAppDescriptions: boolean
-  cardDensity: 'standard' | 'compact'
 }
 
 export interface WorkspaceConfig {
@@ -47,6 +47,7 @@ export interface WorkspaceCloudConfig {
   version: 1
   workspaces: WorkspaceDefinition[]
   background: HomeBackground
+  preferences: WorkspaceLayout
   updatedAt: number
 }
 
@@ -139,8 +140,7 @@ function createInitialConfig(): WorkspaceConfig {
     knownApps: availableKeys,
     preferences: {
       showWorkspaceBar: true,
-      showAppDescriptions: true,
-      cardDensity: 'standard',
+      ...normalizeLayout(),
     },
     background: normalizeBackground(),
     layoutUpdatedAt: 0,
@@ -152,6 +152,7 @@ function normalizeConfig(value: unknown): WorkspaceConfig {
   if (!value || typeof value !== 'object') return fallback
 
   const raw = value as Partial<WorkspaceConfig>
+  const defaults = normalizeLayout(raw.preferences)
   const workspaces = Array.isArray(raw.workspaces)
     ? raw.workspaces
         .slice(0, MAX_WORKSPACES)
@@ -160,7 +161,7 @@ function normalizeConfig(value: unknown): WorkspaceConfig {
           id: typeof item.id === 'string' && item.id ? item.id.slice(0, 64) : createId(),
           name: normalizeWorkspaceName(item.name, '未命名工作区'),
           items: normalizeWorkspaceItems(item.items),
-          appearance: normalizeAppearance(item.appearance),
+          appearance: normalizeAppearance(item.appearance, defaults),
         }))
     : []
 
@@ -193,8 +194,7 @@ function normalizeConfig(value: unknown): WorkspaceConfig {
       : availableBuiltinAppKeys(),
     preferences: {
       showWorkspaceBar: raw.preferences?.showWorkspaceBar !== false,
-      showAppDescriptions: raw.preferences?.showAppDescriptions !== false,
-      cardDensity: raw.preferences?.cardDensity === 'compact' ? 'compact' : 'standard',
+      ...defaults,
     },
     background: normalizeBackground(raw.background),
     layoutUpdatedAt: Number.isFinite(raw.layoutUpdatedAt) ? Number(raw.layoutUpdatedAt) : 0,
@@ -208,6 +208,7 @@ function normalizeCloudConfig(value: unknown): WorkspaceCloudConfig {
     version: 1,
     workspaces: normalized.workspaces,
     background: normalized.background,
+    preferences: normalizeLayout(normalized.preferences),
     updatedAt: Number.isFinite(raw?.updatedAt) ? Number(raw?.updatedAt) : 0,
   }
 }
@@ -261,6 +262,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       version: 1,
       workspaces: clone(config.value.workspaces),
       background: clone(config.value.background),
+      preferences: normalizeLayout(config.value.preferences),
       updatedAt: config.value.layoutUpdatedAt,
     }
   }
@@ -339,6 +341,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         if (remote.updatedAt > config.value.layoutUpdatedAt) {
           config.value.workspaces = remote.workspaces
           config.value.background = remote.background
+          Object.assign(config.value.preferences, remote.preferences)
           config.value.layoutUpdatedAt = remote.updatedAt
           if (!remote.workspaces.some((item) => item.id === config.value.activeWorkspaceId)) {
             config.value.activeWorkspaceId = remote.workspaces[0].id
@@ -399,6 +402,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const cloud = normalizeCloudConfig(remote)
     next.workspaces = cloud.workspaces
     next.background = cloud.background
+    Object.assign(next.preferences, cloud.preferences)
     next.layoutUpdatedAt = remote.updatedAt
     if (!next.workspaces.some((item) => item.id === next.activeWorkspaceId)) {
       next.activeWorkspaceId = next.workspaces[0].id
@@ -465,7 +469,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function saveAppearance(
     change:
       | { id: string; appearance: WorkspaceAppearance; photo: string }
-      | { background: HomeBackground; photo: string },
+      | { background: HomeBackground; photo: string; layout?: WorkspaceLayout },
   ) {
     const owner = ownerId.value
     const current = config.value
@@ -495,7 +499,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
     }
     if (space && appearance) space.appearance = appearance
-    else if (background) current.background = background
+    else if (background) {
+      current.background = background
+      if ('layout' in change && change.layout)
+        Object.assign(current.preferences, normalizeLayout(change.layout))
+    }
     saveLayout()
   }
 
@@ -523,7 +531,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       ...config.value.preferences,
       ...preferences,
     }
-    saveLocal()
+    if (Object.keys(preferences).some((key) => key !== 'showWorkspaceBar')) saveLayout()
+    else saveLocal()
   }
 
   function createWorkspace(name: string) {

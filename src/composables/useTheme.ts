@@ -3,6 +3,10 @@ import { ref } from 'vue'
 // 全站唯一的主题状态（模块级单例）：后台与公开页共享同一份 isDark，
 // 切换一处即全站生效；同时持久化到 localStorage，刷新不丢。
 const isDark = ref(false)
+export type ThemeMode = 'light' | 'dark' | 'system'
+const themeMode = ref<ThemeMode>('system')
+let systemTheme: MediaQueryList | undefined
+let preview: ThemeMode | undefined
 let initialized = false
 
 // ---- app 主题订阅通道 ----
@@ -28,36 +32,50 @@ function applyTheme(dark: boolean) {
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', dark)
   }
-  try {
-    localStorage.setItem('theme', dark ? 'dark' : 'light')
-  } catch {
-    /* localStorage 不可用时忽略 */
-  }
   if (changed) notifySubscribers(dark)
+}
+
+function refreshTheme() {
+  const mode = preview ?? themeMode.value
+  applyTheme(mode === 'system' ? !!systemTheme?.matches : mode === 'dark')
 }
 
 export function initTheme() {
   if (initialized) return isDark.value
-  let dark = false
+  systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+  systemTheme?.addEventListener?.('change', refreshTheme)
   try {
     const saved = localStorage.getItem('theme')
-    if (saved === 'dark') dark = true
-    else if (saved === 'light') dark = false
-    else dark = window.matchMedia('(prefers-color-scheme: dark)').matches
+    if (saved === 'dark' || saved === 'light') themeMode.value = saved
   } catch {
-    dark = false
+    /* 本地存储不可用时跟随系统 */
   }
-  applyTheme(dark)
+  refreshTheme()
   initialized = true
   return isDark.value
 }
 
+function previewTheme(mode?: ThemeMode) {
+  preview = mode
+  refreshTheme()
+}
+
+function setThemeMode(mode: ThemeMode) {
+  themeMode.value = mode
+  previewTheme()
+  try {
+    localStorage.setItem('theme', mode)
+  } catch {
+    /* 继续在本次会话中使用 */
+  }
+}
+
 export function toggleTheme() {
-  applyTheme(!isDark.value)
+  setThemeMode(isDark.value ? 'light' : 'dark')
 }
 
 export function useTheme() {
-  return { isDark, initTheme, toggleTheme }
+  return { isDark, themeMode, initTheme, toggleTheme, setThemeMode, previewTheme }
 }
 
 /**

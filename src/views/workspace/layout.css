@@ -2,6 +2,17 @@
   position: fixed;
 }
 .has-wallpaper .app-card,
+.has-wallpaper .recent-apps a,
+.has-wallpaper .empty-state,
+[data-layout='icons'].has-wallpaper .card-main strong {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+.previewing .card-surface {
+  will-change: opacity;
+}
+.has-wallpaper .app-card,
 .has-wallpaper .recent-apps a {
   backdrop-filter: blur(14px);
 }
@@ -16,7 +27,6 @@
   backdrop-filter: blur(10px);
 }
 .has-wallpaper .empty-state {
-  background: var(--card-surface);
   border-radius: 18px;
 }
 .has-wallpaper .workspace-bar {
@@ -50,7 +60,7 @@
   border: 1px solid var(--rule);
   border-radius: 12px;
   padding: 7px 12px 7px 8px;
-  background: var(--card-surface);
+  background: var(--bg-card);
   text-decoration: none;
   outline-offset: -2px;
 }
@@ -87,7 +97,6 @@
 }
 [data-layout='icons'].has-wallpaper .card-main strong {
   padding: 3px 9px;
-  background: var(--card-surface);
   border-radius: 9px;
   backdrop-filter: blur(10px);
 }
@@ -98,9 +107,12 @@
   grid-template-columns: repeat(auto-fill, minmax(119px, 1fr));
   gap: 6px;
 }
-[data-layout='icons'] .app-card:is(:hover, :focus-within),
-[data-layout='icons'].organizing .app-card {
-  background: var(--card-surface);
+[data-layout='icons']:not(.has-wallpaper) .app-card:is(:hover, :focus-within),
+[data-layout='icons'].organizing:not(.has-wallpaper) .app-card {
+  background: var(--bg-card);
+}
+[data-layout='icons']:not(.organizing) .app-card:not(:hover, :focus-within) > .card-surface {
+  display: none;
 }
 [data-layout='icons'] .card-control {
   top: 2px;

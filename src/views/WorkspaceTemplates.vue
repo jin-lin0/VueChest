@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { marks, accentStyle, surfaceStyle } from './workspace/appearance'
+import { marks, accentStyle } from './workspace/appearance'
+import WorkspacePaper from './workspace/WorkspacePaper.vue'
 import './workspace/wallpaper.css'
 import { normalizeAppearance, normalizeBackground } from '@/lib/workspace-appearance'
 import AppIcon from '@/components/business/AppIcon.vue'
@@ -85,7 +86,8 @@ function tile(template: WorkspaceTemplateData) {
   const paper = look.background ?? normalizeBackground()
   return {
     icon: marks[look.icon][1],
-    style: { ...accentStyle(look.color), ...surfaceStyle(paper, '') },
+    style: accentStyle(look.color),
+    paper,
   }
 }
 function appInfo(key: string) {
@@ -225,7 +227,7 @@ onMounted(() => {
           :class="{ selected: selected?.name === item.name }"
           @click="selected = item"
         >
-          <span class="workspace-paper" aria-hidden="true"></span>
+          <WorkspacePaper :background="tile(item.template).paper" />
           <component
             :is="tile(item.template).icon"
             :size="26"

@@ -6,6 +6,7 @@ import {
   Cloud,
   GripVertical,
   Image,
+  SunMoon,
   SwatchBook,
   House,
   LayoutGrid,
@@ -28,6 +29,7 @@ import { useMarketStore, type MarketAppItem } from '@/stores/market'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { getStorage, setStorage } from '@/lib/storage'
 import { useToast } from '@/composables/useToast'
+import { useTheme } from '@/composables/useTheme'
 import { useOverlay } from '@/composables/useOverlay'
 import { loadBuiltinAppCommandProviders } from '@/apps/app-commands'
 import type { AppCommandOutcome, AppCommandProvider } from '@/lib/app-command'
@@ -40,6 +42,7 @@ const props = defineProps<{ open: boolean; initialQuery: string }>()
 const emit = defineEmits<{ close: [] }>()
 
 const router = useRouter()
+const { isDark, toggleTheme } = useTheme()
 const authStore = useAuthStore()
 const marketStore = useMarketStore()
 const workspaceStore = useWorkspaceStore()
@@ -217,6 +220,15 @@ const navigationCommands = computed<CommandItem[]>(() => {
       icon: Settings,
       route: '/?panel=settings',
       keywords: '全局 设置 preferences',
+    },
+    {
+      id: 'action-toggle-theme',
+      type: 'action',
+      label: isDark.value ? '切换到浅色模式' : '切换到深色模式',
+      description: '切换主题',
+      icon: SunMoon,
+      action: toggleTheme,
+      keywords: '主题 深色 暗色 浅色 亮色 夜间 theme dark light',
     },
     {
       id: 'action-personalize',
