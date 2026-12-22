@@ -113,7 +113,7 @@ async function save() {
           <label class="admin-field">
             <span>图标</span>
             <span class="icon-field">
-              <MarketIcon :icon="form.icon.trim()" />
+              <MarketIcon :app-id="app?.id" :icon="form.icon.trim()" />
               <input
                 v-model="form.icon"
                 class="admin-input"

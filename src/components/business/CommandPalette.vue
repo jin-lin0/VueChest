@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
-import { COMMAND_PALETTE_EVENT } from '@/lib/command-palette'
+import { COMMAND_PALETTE_EVENT, commandPaletteQuery } from '@/lib/command-palette'
 
 /**
  * 热键监听常驻入口，面板异步加载，加载期间的唤起状态由父组件保留。
@@ -26,13 +26,11 @@ function handleOpenEvent(event: Event) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.metaKey || event.ctrlKey) {
-    if (event.key.toLowerCase() === 'k') {
-      event.preventDefault()
-      if (!isOpen.value) initialQuery.value = ''
-      isOpen.value = !isOpen.value
-    }
-    return
+  if (event.isComposing || event.defaultPrevented || event.repeat) return
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    if (isOpen.value) close()
+    else open(commandPaletteQuery())
   }
 }
 

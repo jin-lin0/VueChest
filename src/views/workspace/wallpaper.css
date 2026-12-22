@@ -1,0 +1,42 @@
+.workspace-scene {
+  --space-accent: var(--space-light);
+  --wallpaper-brightness: 1;
+  --card-surface: color-mix(in srgb, var(--bg-card) var(--card-opacity), transparent);
+  isolation: isolate;
+  background: var(--bg-page);
+}
+.dark .workspace-scene {
+  --space-accent: var(--space-dark);
+  --wallpaper-brightness: 0.32;
+}
+.workspace-paper {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: -1;
+  pointer-events: none;
+}
+.workspace-paper::before,
+.workspace-paper::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.workspace-paper::before {
+  inset: calc(-2 * var(--wallpaper-blur));
+  background-image: var(--wallpaper-image);
+  background-position: center var(--wallpaper-position);
+  background-size: cover;
+  opacity: calc(var(--wallpaper-intensity) * var(--wallpaper-brightness));
+  filter: blur(var(--wallpaper-blur));
+}
+.workspace-paper::after {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg-page) 90%, transparent),
+    color-mix(in srgb, var(--bg-page) 78%, transparent) 160px,
+    transparent 390px,
+    transparent 80%,
+    color-mix(in srgb, var(--bg-page) 60%, transparent)
+  );
+}

@@ -1,812 +1,346 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import { PermissionCancelledError, useMarketStore } from '@/stores/market'
-import Skeleton from '@/components/common/Skeleton.vue'
-import EmptyState from '@/components/common/EmptyState.vue'
-import { debounce, formatFileSize } from '@/utils/common'
-import { useToast } from '@/composables/useToast'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import {
+  BadgeCheck,
+  Download,
+  SearchX,
+  SlidersHorizontal,
+  Star,
+  Store,
+  TriangleAlert,
+} from '@lucide/vue'
+import { useMarketStore, type CatalogParams } from '@/stores/market'
 import { api } from '@/lib/request'
+import Skeleton from '@/components/common/Skeleton.vue'
+import AppIcon from '@/components/business/AppIcon.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import Popover from '@/components/common/Popover.vue'
+import CustomPagination from '@/components/common/CustomPagination.vue'
+import CustomSelect from '@/components/common/CustomSelect.vue'
+import SettingRow from '@/components/common/SettingRow.vue'
+import MarketActions from './MarketActions.vue'
+import { useMarket } from './market'
 
-const router = useRouter()
-const market = useMarketStore()
-const { addToast } = useToast()
-
-const DEFAULT_CATEGORIES = ['全部', '工具', '娱乐', '开发', '游戏', '生活', '教育']
-const categories = ref<string[]>(DEFAULT_CATEGORIES)
-const activeCategory = ref('全部')
-const searchQuery = ref('')
-const installingId = ref<number | null>(null)
-
-const filteredApps = computed(() => {
-  let items = market.availableApps
-  if (activeCategory.value !== '全部') {
-    items = items.filter((a) => a.category === activeCategory.value)
-  }
-  const q = searchQuery.value.trim().toLowerCase()
-  if (q) {
-    items = items.filter(
-      (a) => a.name.toLowerCase().includes(q) || a.description.toLowerCase().includes(q),
-    )
-  }
-  return items
-})
-
-const currentPage = ref(1)
-
-// 热门榜只在「全部」且未搜索时展示，避免与筛选结果互相干扰
-const showRanking = computed(
-  () => activeCategory.value === '全部' && !searchQuery.value.trim() && market.ranking.length > 0,
+const store = useMarketStore()
+const route = useRoute()
+const { keyword, pending, applyFilters, search, detailLink, restoreScroll } = useMarket()
+const sorts = [
+  { value: 'createdAt', label: '最新上架' },
+  { value: 'updatedAt', label: '最近更新' },
+  { value: 'downloads', label: '下载最多' },
+  { value: 'rating', label: '评分最高' },
+] as const
+const filterOpen = ref(false)
+const category = computed(() =>
+  typeof route.query.category === 'string' ? route.query.category : '',
 )
-
-function loadApps() {
-  // 请求一发出去就由 store 的 isLoading 表达等待，防抖窗口的标记到此结束
-  searchPending.value = false
-  return market.fetchApps({
-    category: activeCategory.value !== '全部' ? activeCategory.value : undefined,
-    keyword: searchQuery.value.trim() || undefined,
-    page: currentPage.value,
-    limit: 20,
-  })
-}
-
-/** 输入搜索防抖；类目切换、清空和重试立即加载。 */
-const debouncedSearch = debounce(() => {
-  void loadApps()
-}, 300)
-
-/** 防抖期间显示等待态，避免用新关键词过滤旧结果时闪现空态。 */
-const searchPending = ref(false)
-
-function onSearchInput() {
-  currentPage.value = 1
-  searchPending.value = true
-  debouncedSearch()
-}
-
-function onCategoryClick(cat: string) {
-  activeCategory.value = cat
-  currentPage.value = 1
-  loadApps()
-}
-
-/** 立即搜索：清空关键字、点「重新加载」这类离散动作走这条。 */
-function onSearch() {
-  currentPage.value = 1
-  loadApps()
-}
-
-function clearSearch() {
-  searchQuery.value = ''
-  onSearch()
-}
-
-function goDetail(id: number) {
-  router.push(`/market/${id}`)
-}
-
-// 权限确认由 store 处理，视图负责展示安装或更新失败。
-async function handleInstall(appId: number) {
-  if (installingId.value === appId || market.isInstalled(appId)) return
-  installingId.value = appId
-  try {
-    await market.installApp(appId)
-    addToast('success', '应用安装完成')
-  } catch (e) {
-    if (!(e instanceof PermissionCancelledError)) {
-      addToast('error', e instanceof Error ? e.message : '安装失败')
-    }
-  } finally {
-    installingId.value = null
+const categoryNames = ref<string[]>([])
+const categories = computed(() => Array.from(new Set(['', ...categoryNames.value, category.value])))
+const page = computed(() =>
+  Math.max(1, Math.min(100000, Number.parseInt(String(route.query.page), 10) || 1)),
+)
+const sort = computed(
+  () => sorts.find((option) => option.value === route.query.sort)?.value || 'createdAt',
+)
+const official = computed(() => route.query.official === '1')
+const hideInstalled = computed(() => route.query.hide === '1')
+const filterCount = computed(() => Number(official.value) + Number(hideInstalled.value))
+const filtering = computed(() => !!(keyword.value || category.value || filterCount.value))
+const params = computed<CatalogParams>(() => ({
+  page: page.value,
+  limit: 18,
+  sort: sort.value,
+  keyword: keyword.value || undefined,
+  category: category.value || undefined,
+  official: official.value,
+  exclude: hideInstalled.value ? store.installedApps.map((app) => app.id) : undefined,
+}))
+async function loadApps() {
+  if (route.name !== 'market') return
+  const current = params.value
+  const result = await store.fetchApps(current)
+  if (!result || route.name !== 'market' || params.value !== current) return
+  if (page.value > Math.max(1, result.totalPages)) {
+    void applyFilters({ page: result.totalPages > 1 ? result.totalPages : undefined })
+    return
   }
+  restoreScroll()
 }
-
-async function handleUpdate(appId: number) {
-  try {
-    await market.updateApp(appId)
-    addToast('success', '应用已更新到最新版')
-  } catch (e) {
-    if (!(e instanceof PermissionCancelledError)) {
-      addToast('error', e instanceof Error ? e.message : '更新失败')
-    }
-  }
+watch(params, loadApps, { immediate: true })
+function resetFilters() {
+  search.value = ''
+  void applyFilters({ category: undefined, official: undefined, hide: undefined })
 }
-
 onMounted(async () => {
-  loadApps()
-  void market.checkForUpdates()
-  void market.fetchRanking(8)
-  // 分类 tab 消费后端枚举（GET /api/market/categories），兜底默认类目
   try {
-    const res = await api.get<{ data: { name: string }[] }>('/api/market/categories', {
+    const { data } = await api.get<{ data: { name: string }[] }>('/api/market/categories', {
       auth: false,
     })
-    const list = res.data
-    if (Array.isArray(list) && list.length) {
-      const names = list.map((c) => c.name).filter(Boolean)
-      const merged = ['全部', ...names]
-      DEFAULT_CATEGORIES.slice(1).forEach((c) => {
-        if (!merged.includes(c)) merged.push(c)
-      })
-      categories.value = merged
-    }
+    categoryNames.value = data.map((item) => item.name).filter(Boolean)
   } catch {
-    /* 保留默认类目 */
+    categoryNames.value = ['工具', '效率', '娱乐', '开发', '游戏', '生活', '教育']
   }
 })
 </script>
-
 <template>
-  <div class="market-container">
-    <header class="market-header">
-      <div class="header-left">
-        <button class="back-btn" @click="router.push('/')">← 返回</button>
-        <div class="header-text">
-          <h1>应用市场</h1>
-          <p class="subtitle">发现更多实用应用</p>
-        </div>
-      </div>
-      <div class="header-tools">
-        <button class="updates-btn" @click="router.push('/market/installed')">已安装应用</button>
-        <button class="updates-btn" @click="router.push('/market/updates')">
-          应用更新
-          <span v-if="market.availableUpdates.length" class="update-count">
-            {{ market.availableUpdates.length }}
-          </span>
-        </button>
-        <div class="search-bar">
-          <span class="search-icon">🔍</span>
-          <input
-            v-model="searchQuery"
-            type="text"
-            placeholder="搜索应用..."
-            class="search-input"
-            @input="onSearchInput"
-          />
-          <button v-if="searchQuery" class="search-clear" @click="clearSearch">✕</button>
-        </div>
-      </div>
-    </header>
-
-    <div class="category-tabs">
-      <button
-        v-for="cat in categories"
-        :key="cat"
-        class="category-tab"
-        :class="{ active: activeCategory === cat }"
-        @click="onCategoryClick(cat)"
-      >
-        {{ cat }}
-      </button>
-    </div>
-
-    <section v-if="showRanking" class="ranking">
-      <div class="ranking-head">
-        <h2>热门榜</h2>
-        <span class="ranking-sub">按下载量排序 · 评分来自用户评论</span>
-      </div>
-      <ol class="ranking-list">
-        <li
-          v-for="(item, index) in market.ranking"
-          :key="item.id"
-          class="ranking-item"
-          @click="goDetail(item.id)"
+  <section class="mk-discover" aria-label="发现应用">
+    <div class="mk-toolbar">
+      <div class="mk-categories" aria-label="应用分类">
+        <button
+          v-for="cat in categories"
+          :key="cat"
+          class="category-tab"
+          :aria-pressed="category === cat"
+          @click="applyFilters({ category: cat || undefined })"
         >
-          <span class="rank-no" :class="{ top: index < 3 }">{{ index + 1 }}</span>
-          <span class="rank-icon">{{ item.icon }}</span>
-          <span class="rank-name">
-            {{ item.name }}
-            <span v-if="item.isOfficial" class="official-badge">官方</span>
-          </span>
-          <span class="rank-rating">
-            <template v-if="item.rating.average !== null">
-              ★ {{ item.rating.average }}（{{ item.rating.count }}）
-            </template>
-            <template v-else>暂无评分</template>
-          </span>
-          <span class="rank-downloads">{{ item.downloads }} 次</span>
-        </li>
-      </ol>
-    </section>
-
-    <div v-if="market.isLoading || searchPending" class="loading-state market-skel">
-      <div class="skel-grid">
-        <div v-for="n in 8" :key="n" class="skel-card">
-          <Skeleton :width="72" :height="72" :radius="16" />
-          <Skeleton :width="120" :height="16" text />
-          <Skeleton :width="80" :height="12" text />
+          {{ cat || '全部' }}
+        </button>
+      </div>
+      <span class="mk-total" aria-live="polite">{{
+        pending || store.isLoading || store.fetchError ? '' : store.totalApps + ' 个应用'
+      }}</span>
+      <div class="mk-inline mk-tools">
+        <Popover v-model:open="filterOpen">
+          <template #trigger="{ toggle }">
+            <button
+              class="mk-btn"
+              :class="{ 'mk-soft': filterCount }"
+              :aria-expanded="filterOpen"
+              @click="toggle"
+            >
+              <SlidersHorizontal :size="15" />筛选{{ filterCount ? ' · ' + filterCount : '' }}
+            </button>
+          </template>
+          <div class="mk-pop mk-filters">
+            <SettingRow
+              label="仅看官方"
+              :model-value="official"
+              @update:model-value="applyFilters({ official: $event ? '1' : undefined })"
+            />
+            <SettingRow
+              label="隐藏已安装"
+              :model-value="hideInstalled"
+              @update:model-value="applyFilters({ hide: $event ? '1' : undefined })"
+            />
+          </div>
+        </Popover>
+        <CustomSelect
+          aria-label="排序方式"
+          :options="[...sorts]"
+          :model-value="sort"
+          width="120px"
+          size="sm"
+          @update:model-value="
+            applyFilters({ sort: $event === 'createdAt' ? undefined : String($event) })
+          "
+        />
+      </div>
+    </div>
+    <div
+      v-if="pending || store.isLoading"
+      class="mk-grid market-skel"
+      aria-label="正在加载应用"
+      aria-busy="true"
+    >
+      <div v-for="n in 6" :key="n" class="mk-card mk-skeleton">
+        <Skeleton :width="52" :height="52" :radius="15" />
+        <div>
+          <Skeleton :width="88" :height="18" text /><Skeleton :width="164" :height="14" text />
         </div>
       </div>
     </div>
-
-    <EmptyState v-else-if="market.fetchError" icon="⚠️" title="应用市场加载失败">
-      <p class="load-error-text">{{ market.fetchError }}</p>
-      <button class="retry-btn" @click="loadApps">重新加载</button>
+    <EmptyState v-else-if="store.fetchError" :icon="TriangleAlert" title="应用市场加载失败">
+      <button class="mk-btn" @click="loadApps">重新加载</button>
     </EmptyState>
-
-    <EmptyState v-else-if="filteredApps.length === 0" icon="📦" title="暂无应用" />
-
-    <main v-else class="app-grid">
-      <div v-for="app in filteredApps" :key="app.id" class="app-card" @click="goDetail(app.id)">
-        <div class="card-glow"></div>
-        <div class="card-content">
-          <div class="app-icon">{{ app.icon }}</div>
-          <h2 class="app-name">
-            {{ app.name }}
-            <span v-if="app.isOfficial" class="official-badge">官方</span>
-          </h2>
-          <p class="app-description">{{ app.description }}</p>
-          <div class="app-meta">
-            <span class="app-version">v{{ app.version }}</span>
-            <span v-if="market.hasUpdate(app.id)" class="update-badge">可更新</span>
-            <span class="app-size">{{ formatFileSize(app.size) }}</span>
-            <span class="app-downloads">{{ app.downloads }} 次下载</span>
+    <EmptyState
+      v-else-if="!store.availableApps.length"
+      :icon="filtering ? SearchX : Store"
+      :title="filtering ? '没有匹配的应用' : '暂无应用'"
+    >
+      <button v-if="filtering" class="mk-btn" @click="resetFilters">清除筛选</button>
+    </EmptyState>
+    <template v-else>
+      <div class="mk-grid">
+        <article class="mk-card mk-product" v-for="app in store.availableApps" :key="app.id">
+          <AppIcon :app-key="`market:${app.id}`" :icon="app.icon" :size="54" />
+          <div class="mk-copy">
+            <h2 class="mk-title">
+              <RouterLink class="mk-hit" :to="detailLink(app.id)" :title="app.name">{{
+                app.name
+              }}</RouterLink>
+              <BadgeCheck v-if="app.isOfficial" class="mk-official" :size="17" aria-label="官方应用"
+                ><title>官方应用</title></BadgeCheck
+              >
+            </h2>
+            <div class="mk-meta">
+              <span>{{ app.category }}</span>
+              <span v-if="app.downloads"
+                ><Download :size="13" aria-label="下载量" />{{ app.downloads }}</span
+              >
+              <span v-if="app.rating?.count"
+                ><Star :size="13" fill="currentColor" aria-label="评分" />{{
+                  app.rating.average
+                }}</span
+              >
+            </div>
           </div>
-          <button
-            class="install-btn"
-            :class="{
-              installed: market.isInstalled(app.id),
-              installing: installingId === app.id,
-              update: market.hasUpdate(app.id),
-            }"
-            :disabled="
-              installingId === app.id ||
-              market.isUpdating(app.id) ||
-              (market.isInstalled(app.id) && !market.hasUpdate(app.id))
-            "
-            @click.stop="market.hasUpdate(app.id) ? handleUpdate(app.id) : handleInstall(app.id)"
-          >
-            <span v-if="installingId === app.id || market.isUpdating(app.id)" class="btn-spinner" />
-            {{
-              installingId === app.id
-                ? '安装中'
-                : market.isUpdating(app.id)
-                  ? '更新中'
-                  : market.hasUpdate(app.id)
-                    ? '更新'
-                    : market.isInstalled(app.id)
-                      ? '已安装'
-                      : '安装'
-            }}
-          </button>
-        </div>
+          <MarketActions :app="app" />
+          <p v-if="app.description">{{ app.description }}</p>
+        </article>
       </div>
-    </main>
-  </div>
+      <CustomPagination
+        v-if="store.catalogPages > 1"
+        :total="store.totalApps"
+        :page-count="store.catalogPages"
+        :current-page="page"
+        compact
+        item-label="个应用"
+        @update:current-page="applyFilters({ page: $event > 1 ? $event : undefined })"
+      />
+    </template>
+  </section>
 </template>
-
 <style scoped>
-.header-tools {
+.mk-categories {
   display: flex;
-  align-items: center;
-  gap: 0.7rem;
+  gap: 5px;
+  overflow: auto;
+  scrollbar-width: none;
 }
-
-.load-error-text {
-  margin-bottom: 0.7rem;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-}
-
-.retry-btn {
-  padding: 0.48rem 0.85rem;
-  border: 0;
-  border-radius: 8px;
-  background: var(--gradient-primary);
-  color: white;
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.updates-btn {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.5rem 0.8rem;
-  border: 1px solid rgba(var(--accent-rgb), 0.2);
-  border-radius: var(--radius-md);
-  background: var(--bg-glass);
-  color: var(--accent-text);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.update-count {
-  min-width: 19px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: white;
-  font-size: var(--font-size-meta);
-  text-align: center;
-}
-
-.update-badge {
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.install-btn.update,
-.install-btn.installed.update {
-  background: var(--gradient-primary);
-  color: white;
-  cursor: pointer;
-}
-
-@media (max-width: 640px) {
-  .header-tools {
-    width: 100%;
-    align-items: stretch;
-    flex-direction: column-reverse;
-  }
-
-  .updates-btn,
-  .search-bar {
-    width: 100%;
-  }
-
-  .updates-btn {
-    justify-content: center;
-  }
-}
-
-.ranking {
-  margin-bottom: 1.5rem;
-  padding: 1rem 1.2rem;
-  border: 1px solid var(--bg-glass-soft);
-  border-radius: var(--radius-lg);
-  background: var(--bg-glass);
-}
-
-.ranking-head {
-  display: flex;
-  align-items: baseline;
-  gap: 0.7rem;
-  margin-bottom: 0.7rem;
-}
-
-.ranking-head h2 {
-  margin: 0;
-  font-size: var(--font-size-heading);
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.ranking-sub {
-  font-size: var(--font-size-small);
-  color: var(--text-muted);
-}
-
-.ranking-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 0.25rem 1.5rem;
-}
-
-.ranking-item {
-  display: grid;
-  grid-template-columns: 22px 24px minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 0.4rem 0.5rem;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-}
-
-.ranking-item:hover {
-  background: rgba(var(--accent-rgb), 0.08);
-}
-
-.rank-no {
-  font-weight: 700;
-  color: var(--text-muted);
-  text-align: center;
-}
-
-.rank-no.top {
-  color: var(--accent-text);
-}
-
-.rank-icon {
-  font-size: var(--font-size-body-lg);
-  text-align: center;
-}
-
-.rank-name {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-}
-
-.rank-rating {
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
-}
-
-.rank-downloads {
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
-}
-
-.market-container {
-  min-height: 100vh;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 1.5rem 2rem 1rem;
-  position: relative;
-}
-
-.market-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 1.2rem;
-  gap: 1.5rem;
-  flex-wrap: wrap;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-.back-btn {
-  background: var(--bg-glass-soft);
-  border: 1px solid var(--bg-glass-soft);
-  padding: 0.5rem 1rem;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  color: var(--accent-text);
-  font-weight: 600;
-  transition: all var(--transition);
-  box-shadow: var(--shadow-sm);
-}
-
-.back-btn:hover {
-  background: rgba(var(--accent-rgb), 0.08);
-  border-color: rgba(var(--accent-rgb), 0.3);
-}
-
-.header-text h1 {
-  font-size: var(--font-size-4xl);
-  font-weight: 800;
-  background: linear-gradient(135deg, var(--text-primary), var(--accent), var(--accent-strong));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  margin: 0;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-}
-
-.subtitle {
-  font-size: var(--font-size-small);
-  color: var(--accent-text);
-  font-weight: 600;
-  margin: 0;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.search-bar {
-  display: flex;
-  align-items: center;
-  flex: 0 1 320px;
-  background: var(--bg-glass);
-  border: 1px solid var(--bg-glass-soft);
-  border-radius: var(--radius-md);
-  padding: 0.5rem 0.9rem;
-  transition:
-    border-color 0.3s ease,
-    box-shadow 0.3s ease;
-  box-shadow: var(--shadow-sm);
-}
-
-.search-bar:focus-within {
-  border-color: rgba(var(--accent-rgb), 0.4);
-  box-shadow: 0 4px 20px rgba(var(--accent-rgb), 0.12);
-}
-
-.search-icon {
-  font-size: var(--font-size-body-lg);
-  margin-right: 0.6rem;
-  opacity: 0.5;
-}
-
-.search-input {
-  flex: 1;
-  border: none;
-  background: none;
-  outline: none;
-  font-size: var(--font-size-body-lg);
-  color: var(--text-primary);
-  padding: 0;
-}
-
-.search-input::placeholder {
-  color: var(--text-muted);
-}
-
-.search-clear {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  padding: 0.2rem 0.4rem;
-  border-radius: 4px;
-  transition: all var(--transition-fast);
-  line-height: 1;
-}
-
-.search-clear:hover {
-  background: rgba(0, 0, 0, 0.05);
-  color: var(--accent-text);
-}
-
-.category-tabs {
-  display: flex;
-  gap: 0.5rem;
-  margin-bottom: 1.5rem;
-  flex-wrap: wrap;
-}
-
 .category-tab {
-  padding: 0.4rem 1rem;
-  border: 1px solid rgba(var(--accent-rgb), 0.2);
-  background: var(--bg-glass-soft);
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  color: var(--text-muted);
-  font-weight: 500;
-  transition: all var(--transition);
-}
-
-.category-tab:hover {
-  border-color: rgba(var(--accent-rgb), 0.4);
-  color: var(--accent-text);
-}
-
-.category-tab.active {
-  background: var(--gradient-primary);
-  color: var(--accent-contrast);
-  border-color: transparent;
-}
-
-.loading-state {
-  text-align: center;
-  padding: 4rem 2rem;
-  color: var(--text-muted);
-}
-
-.market-skel .skel-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 1.5rem;
-  margin: 0 auto;
-  max-width: 1200px;
-}
-
-.market-skel .skel-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  background: var(--bg-glass);
-  border: 1px solid var(--bg-glass-soft);
-  border-radius: var(--radius-lg);
-  padding: 2rem 1.5rem;
-}
-
-.app-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 1.5rem;
-  margin-bottom: 2rem;
-}
-
-.app-card {
-  position: relative;
-  background: var(--bg-glass);
-  border: 1px solid var(--bg-glass-soft);
-  border-radius: var(--radius-lg);
-  padding: 2rem 1.5rem;
-  cursor: pointer;
-  overflow: hidden;
-  transition:
-    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.3s ease;
-}
-
-.app-card:hover {
-  transform: translateY(-6px) scale(1.02);
-  border-color: rgba(var(--accent-rgb), 0.3);
-}
-
-.card-glow {
-  position: absolute;
-  top: -2px;
-  left: -2px;
-  right: -2px;
-  bottom: -2px;
-  border-radius: calc(var(--radius-lg) + 2px);
-  background: var(--gradient-primary);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  z-index: -1;
-}
-
-.app-card:hover .card-glow {
-  opacity: 0.12;
-}
-
-.card-content {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-}
-
-.app-icon {
-  font-size: var(--font-size-9xl);
-  margin-bottom: 1rem;
-  width: 72px;
-  height: 72px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-subtle);
-  border-radius: var(--radius-lg);
-  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.app-card:hover .app-icon {
-  transform: scale(1.1) rotate(-3deg);
-}
-
-.app-name {
-  font-size: var(--font-size-heading);
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 0.5rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-}
-
-.official-badge {
-  display: inline-block;
-  padding: 0.1rem 0.5rem;
-  font-size: var(--font-size-meta);
-  font-weight: 700;
-  color: #fff;
-  background: linear-gradient(135deg, #f59e0b, #ef4444);
-  border-radius: 6px;
-  letter-spacing: 0.02em;
-}
-
-.app-description {
-  color: var(--text-muted);
-  font-size: var(--font-size-body);
-  line-height: 1.5;
-  margin-bottom: 0.8rem;
-}
-
-.app-meta {
-  display: flex;
-  gap: 0.8rem;
-  font-size: var(--font-size-small);
-  color: var(--text-muted);
-  margin-bottom: 0.8rem;
-}
-
-.app-size {
+  flex: none;
+  padding: 7px 15px;
+  border: 0;
+  border-radius: 10px;
   color: var(--text-secondary);
-}
-
-.install-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 0.4rem 1.2rem;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-control);
-  font-weight: 600;
-  background: var(--gradient-primary);
-  color: var(--accent-contrast);
-  border: none;
+  background: none;
+  font-size: var(--font-size-body);
   cursor: pointer;
-  transition: all var(--transition);
-  font-family: inherit;
+  font-weight: 500;
 }
-
-.install-btn:hover:not(:disabled) {
-  transform: scale(1.05);
-  box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.35);
+.category-tab:hover {
+  background: var(--bg-card);
 }
-
-.install-btn:active:not(:disabled) {
-  transform: scale(0.98);
+.category-tab[aria-pressed='true'] {
+  background: var(--mk-primary);
+  color: var(--text-inverse);
+  box-shadow: inset 0 1px 0 #ffffff20;
 }
-
-.install-btn.installed {
-  background: var(--bg-subtle);
-  color: var(--success-text);
-  cursor: default;
+.mk-total {
+  display: none;
 }
-
-.install-btn.installing {
-  opacity: 0.7;
+.mk-filters {
+  width: 206px;
+  padding: 4px 14px;
 }
-
-.install-btn:disabled {
-  cursor: default;
+.mk-tools {
+  gap: 10px;
 }
-
-.btn-spinner {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: white;
-  border-radius: 50%;
-  animation: vc-spin 0.7s linear infinite;
+.mk-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 24px;
 }
-
-@media (max-width: 768px) {
-  .market-container {
-    padding: 1rem;
+.mk-product {
+  display: grid;
+  position: relative;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 15px 13px;
+  align-items: center;
+  align-content: start;
+  padding: 21px 20px;
+  transition:
+    box-shadow var(--transition),
+    border-color var(--transition);
+}
+.mk-product:hover,
+.mk-product:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border-light));
+  box-shadow: 0 7px 22px rgba(var(--accent-rgb), 0.09);
+}
+.mk-product p {
+  grid-column: 1/-1;
+  display: -webkit-box;
+  overflow: hidden;
+  text-wrap: balance;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  line-height: 1.65;
+}
+.mk-hit::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+}
+.mk-product :deep(.mk-actions) {
+  position: relative;
+}
+.mk-skeleton {
+  min-height: 149px;
+  display: flex;
+  gap: 14px;
+  padding: 20px;
+}
+.mk-skeleton > div {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding-top: 3px;
+}
+@media (max-width: 1070px) {
+  .mk-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .market-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 1rem;
+}
+@media (max-width: 740px) {
+  .mk-toolbar {
+    flex-wrap: wrap;
+    gap: 10px;
   }
-
-  .search-bar {
-    flex: 1 1 100%;
+  .mk-categories {
+    width: 100%;
   }
-
-  .app-grid {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    gap: 0.8rem;
+  .mk-total {
+    display: block;
+    font-size: var(--font-size-control);
+    color: var(--text-muted);
   }
-
-  .app-card {
-    padding: 1.2rem 1rem;
+  .mk-filters {
+    max-width: calc(100vw - 158px);
   }
-
-  .app-icon {
-    font-size: var(--font-size-6xl);
-    width: 52px;
-    height: 52px;
-    border-radius: 14px;
-    margin-bottom: 0.6rem;
+  .mk-tools {
+    margin-left: auto;
   }
-
-  .app-name {
-    font-size: var(--font-size-title);
+  .mk-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
   }
-
-  .app-description {
-    font-size: var(--font-size-small);
+  .mk-product {
+    padding: 16px;
+    gap: 12px;
+  }
+}
+@media (max-width: 370px) {
+  .mk-total {
+    display: none;
+  }
+  .mk-tools {
+    margin-left: 0;
+    justify-content: space-between;
+    width: 100%;
+  }
+  .mk-tools :deep(.vc-popover__panel) {
+    left: 0;
+    right: auto;
+  }
+  .mk-filters {
+    max-width: 206px;
   }
 }
 </style>

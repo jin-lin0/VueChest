@@ -74,21 +74,33 @@ const router = createRouter({
     },
     {
       path: '/market',
-      name: 'market',
-      component: () => import('../views/market/AppMarket.vue'),
-      meta: { title: '应用市场' },
-    },
-    {
-      path: '/market/updates',
-      name: 'market-updates',
-      component: () => import('../views/market/AppUpdates.vue'),
-      meta: { title: '应用更新' },
-    },
-    {
-      path: '/market/installed',
-      name: 'market-installed-management',
-      component: () => import('../views/market/InstalledApps.vue'),
-      meta: { title: '已安装应用' },
+      component: () => import('../views/market/MarketLayout.vue'),
+      children: [
+        {
+          path: '',
+          name: 'market',
+          component: () => import('../views/market/AppMarket.vue'),
+          meta: { title: '应用市场' },
+        },
+        {
+          path: 'installed',
+          name: 'market-installed-management',
+          component: () => import('../views/market/InstalledApps.vue'),
+          meta: { title: '已安装应用' },
+        },
+        {
+          path: 'updates',
+          name: 'market-updates',
+          component: () => import('../views/market/AppUpdates.vue'),
+          meta: { title: '应用更新' },
+        },
+        {
+          path: ':id(\\d+)',
+          name: 'market-detail',
+          component: () => import('../views/market/AppMarketDetail.vue'),
+          meta: { title: '应用详情' },
+        },
+      ],
     },
     {
       path: '/workspace/templates',
@@ -113,12 +125,6 @@ const router = createRouter({
       name: 'notifications',
       component: () => import('../views/Notifications.vue'),
       meta: { title: '通知中心', requiresAuth: true },
-    },
-    {
-      path: '/market/:id(\\d+)',
-      name: 'market-detail',
-      component: () => import('../views/market/AppMarketDetail.vue'),
-      meta: { title: '应用详情' },
     },
     {
       path: '/market/upload',

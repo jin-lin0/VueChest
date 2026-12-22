@@ -1,845 +1,478 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PermissionCancelledError, useMarketStore } from '@/stores/market'
-import type { MarketAppItem, MarketAppVersion } from '@/stores/market'
+import {
+  ArrowLeft,
+  BadgeCheck,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Flag,
+  History,
+  ShieldCheck,
+  TriangleAlert,
+} from '@lucide/vue'
 import { useAuthStore } from '@/stores/auth'
+import {
+  useMarketStore,
+  type MarketAppItem,
+  type MarketAppVersion,
+  type MarketReportReason,
+} from '@/stores/market'
+import { permissionDetails } from '@/lib/sandbox-permissions'
 import { formatFileSize } from '@/utils/common'
+import { useToast } from '@/composables/useToast'
+import AppIcon from '@/components/business/AppIcon.vue'
 import AppComments from '@/components/AppComments.vue'
+import MarkdownView from '@/components/common/MarkdownViewLazy'
+import EmptyState from '@/components/common/EmptyState.vue'
+import CustomSelect from '@/components/common/CustomSelect.vue'
 import Modal from '@/components/common/Modal.vue'
-import type { MarketReportReason } from '@/stores/market'
+import Skeleton from '@/components/common/Skeleton.vue'
+import MarketActions from './MarketActions.vue'
+import { useMarket } from './market'
 
+const store = useMarketStore()
+const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const market = useMarketStore()
-const auth = useAuthStore()
-
+const { addToast } = useToast()
+const { goBack, source, install } = useMarket()
+const backLabels = {
+  discover: '发现应用',
+  installed: '已安装',
+  updates: '更新',
+  developer: '开发者中心',
+}
 const app = ref<MarketAppItem | null>(null)
+const installed = computed(() => store.installedApps.find((item) => item.id === app.value?.id))
 const loading = ref(true)
-const installing = ref(false)
-const uninstalling = ref(false)
-const updating = ref(false)
-const error = ref('')
-const actionError = ref('')
 const versions = ref<MarketAppVersion[]>([])
-const reportModalOpen = ref(false)
-const reportReason = ref<MarketReportReason>('privacy')
-const reportDetails = ref('')
-const reportSubmitting = ref(false)
-const reportMessage = ref('')
-
+const versionError = ref(false)
+const loadingVersions = ref(false)
+const shot = ref<number | null>(null)
 const screenshots = computed(() => app.value?.screenshots || [])
-const activeShot = ref(0)
-
-function prevShot() {
-  if (screenshots.value.length === 0) return
-  activeShot.value = (activeShot.value - 1 + screenshots.value.length) % screenshots.value.length
+function moveShot(delta: number) {
+  const count = screenshots.value.length
+  if (count && shot.value !== null) shot.value = (shot.value + delta + count) % count
 }
-function nextShot() {
-  if (screenshots.value.length === 0) return
-  activeShot.value = (activeShot.value + 1) % screenshots.value.length
-}
-function setShot(i: number) {
-  activeShot.value = i
-}
-
-onMounted(async () => {
-  const id = Number(route.params.id)
-  if (!id) {
-    router.push(returnContext.value.path)
-    return
-  }
-  app.value = await market.fetchAppDetail(id)
-  loading.value = false
-  if (!app.value) {
-    error.value = '应用不存在'
-  } else {
-    void market.checkForUpdates()
-    versions.value = await market.fetchAppVersions(id).catch(() => [])
-  }
-})
-
-// 权限确认由 store 统一处理。
-async function handleInstall() {
-  if (!app.value) return
-  installing.value = true
-  actionError.value = ''
-  try {
-    await market.installApp(app.value.id)
-  } catch (e) {
-    if (!(e instanceof PermissionCancelledError)) {
-      actionError.value = e instanceof Error ? e.message : '安装失败'
-    }
-  } finally {
-    installing.value = false
-  }
-}
-
-async function handleUninstall() {
-  if (!app.value) return
-  uninstalling.value = true
-  actionError.value = ''
-  try {
-    await market.uninstallApp(app.value.id)
-  } catch (e) {
-    actionError.value = e instanceof Error ? e.message : '卸载失败'
-  } finally {
-    uninstalling.value = false
-  }
-}
-
-async function handleUpdate() {
-  if (!app.value) return
-  updating.value = true
-  actionError.value = ''
-  try {
-    await market.updateApp(app.value.id)
-  } catch (e) {
-    if (!(e instanceof PermissionCancelledError)) {
-      actionError.value = e instanceof Error ? e.message : '更新失败'
-    }
-  } finally {
-    updating.value = false
-  }
-}
-
-const isInstalled = computed(() => (app.value ? market.isInstalled(app.value.id) : false))
-const hasUpdate = computed(() => (app.value ? market.hasUpdate(app.value.id) : false))
-const installedVersion = computed(() =>
-  app.value ? market.installedApps.find((item) => item.id === app.value?.id)?.version : undefined,
-)
-const returnContext = computed(() => {
-  const source = route.query.from
-  if (source === 'developer') return { path: '/developer', label: '返回开发者中心' }
-  if (source === 'updates') return { path: '/market/updates', label: '返回应用更新' }
-  if (source === 'installed') return { path: '/market/installed', label: '返回已安装应用' }
-  return { path: '/market', label: '返回市场' }
-})
-
-async function handleInstallVersion(version: MarketAppVersion) {
-  if (!app.value) return
-  actionError.value = ''
-  try {
-    await market.installVersion(app.value.id, version.id)
-  } catch (e) {
-    if (!(e instanceof PermissionCancelledError)) {
-      actionError.value = e instanceof Error ? e.message : '版本安装失败'
-    }
-  }
-}
-
+const reportOpen = ref(false)
+const reportReason = ref<MarketReportReason>('privacy')
+const reasons = [
+  { value: 'malware', label: '恶意行为或病毒' },
+  { value: 'privacy', label: '隐私或越权访问' },
+  { value: 'fraud', label: '欺诈或误导' },
+  { value: 'offensive', label: '不当内容' },
+  { value: 'copyright', label: '版权问题' },
+  { value: 'other', label: '其他' },
+]
+const details = ref('')
+const submitting = ref(false)
+const reportError = ref('')
 function openReport() {
-  reportMessage.value = ''
   if (!auth.isAuthenticated) {
-    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    void router.push({ path: '/login', query: { redirect: route.fullPath } })
     return
   }
-  reportModalOpen.value = true
+  reportError.value = ''
+  reportOpen.value = true
 }
-
 async function submitReport() {
-  if (!app.value || reportDetails.value.trim().length < 5) return
-  reportSubmitting.value = true
-  reportMessage.value = ''
+  const id = app.value?.id
+  if (!id || submitting.value || details.value.trim().length < 5) return
+  submitting.value = true
+  reportError.value = ''
   try {
-    await market.reportApp(app.value.id, {
-      reason: reportReason.value,
-      details: reportDetails.value.trim(),
-    })
-    reportModalOpen.value = false
-    reportDetails.value = ''
-    reportMessage.value = '举报已提交，管理员会在后台处理。'
-  } catch (reason) {
-    reportMessage.value = reason instanceof Error ? reason.message : '举报提交失败'
+    await store.reportApp(id, { reason: reportReason.value, details: details.value.trim() })
+    if (id !== app.value?.id) return
+    reportOpen.value = false
+    details.value = ''
+    addToast('success', '举报已提交')
+  } catch (e) {
+    if (id === app.value?.id) reportError.value = e instanceof Error ? e.message : '举报提交失败'
   } finally {
-    reportSubmitting.value = false
+    submitting.value = false
   }
 }
-
-async function handleVersionStatus(version: MarketAppVersion) {
-  if (!app.value) return
-  actionError.value = ''
+async function loadVersions() {
+  const current = app.value
+  if (!current || loadingVersions.value) return
+  loadingVersions.value = true
+  versionError.value = false
   try {
-    await market.setVersionStatus(
-      app.value.id,
-      version.id,
-      version.status === 'active' ? 'yanked' : 'active',
-    )
-    app.value = await market.fetchAppDetail(app.value.id)
-    versions.value = await market.fetchAppVersions(Number(route.params.id))
-    await market.checkForUpdates({ force: true })
-  } catch (e) {
-    actionError.value = e instanceof Error ? e.message : '版本状态更新失败'
+    const list = await store.fetchAppVersions(current.id)
+    if (app.value === current) versions.value = list
+  } catch {
+    if (app.value === current) versionError.value = true
+  } finally {
+    if (app.value === current) loadingVersions.value = false
   }
+}
+const retry = ref(0)
+watch(
+  [() => route.params.id, retry],
+  async ([raw], _, onCleanup) => {
+    if (!raw) return
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    loading.value = true
+    app.value = null
+    versions.value = []
+    loadingVersions.value = false
+    versionError.value = false
+    shot.value = null
+    reportOpen.value = false
+    details.value = ''
+    const result = await store.fetchAppDetail(Number(raw))
+    if (!active) return
+    loading.value = false
+    app.value = result
+    if (result && store.isInstalled(result.id)) store.latestApps[result.id] = result
+  },
+  { immediate: true },
+)
+function expandHistory(e: Event) {
+  if ((e.currentTarget as HTMLDetailsElement).open && !versions.value.length) void loadVersions()
 }
 </script>
-
 <template>
-  <div class="detail-container">
-    <header class="detail-header">
-      <button class="back-btn" @click="router.push(returnContext.path)">
-        ← {{ returnContext.label }}
-      </button>
-    </header>
-
-    <div v-if="loading" class="loading-state">加载中...</div>
-
-    <div v-else-if="error" class="error-state">
-      <p>{{ error }}</p>
-      <button class="back-btn" @click="router.push(returnContext.path)">
-        {{ returnContext.label }}
-      </button>
+  <section class="mk-detail">
+    <button class="mk-back" @click="goBack">
+      <ArrowLeft :size="16" />返回{{ backLabels[source] }}
+    </button>
+    <div v-if="loading" class="mk-card mk-row" aria-label="正在加载应用" aria-busy="true">
+      <Skeleton :width="72" :height="72" :radius="18" /><Skeleton :width="160" :height="22" />
     </div>
-
-    <template v-else-if="app">
-      <div class="detail-hero">
-        <div class="hero-icon">{{ app.icon }}</div>
-        <div class="hero-info">
-          <h1>
-            {{ app.name }}
-            <span v-if="app.isOfficial" class="official-badge">官方</span>
-          </h1>
-          <div class="hero-meta">
-            <span class="meta-item">v{{ app.version }}</span>
-            <span class="meta-item">{{ app.author }}</span>
-            <span class="meta-item">{{ app.category }}</span>
-            <span class="meta-item">{{ formatFileSize(app.size) }}</span>
-            <span class="meta-item">{{ app.downloads }} 次下载</span>
-          </div>
-          <p class="hero-desc">{{ app.description }}</p>
-          <div class="hero-actions">
-            <button
-              v-if="!isInstalled"
-              class="install-btn"
-              :disabled="installing"
-              @click="handleInstall"
-            >
-              {{ installing ? '安装中...' : '安装' }}
-            </button>
-            <button
-              v-if="isInstalled && hasUpdate"
-              class="install-btn"
-              :disabled="updating"
-              @click="handleUpdate"
-            >
-              {{ updating ? '更新中...' : '更新到最新版' }}
-            </button>
-            <button
-              v-if="isInstalled"
-              class="uninstall-btn"
-              :disabled="uninstalling || updating"
-              @click="handleUninstall"
-            >
-              {{ uninstalling ? '卸载中...' : '卸载' }}
-            </button>
-          </div>
-          <p v-if="actionError" class="action-error">{{ actionError }}</p>
-          <p v-if="reportMessage" class="action-message">{{ reportMessage }}</p>
-        </div>
-      </div>
-
-      <div class="detail-section security-section">
-        <div class="section-heading">
-          <div>
-            <h2>安装权限与安全</h2>
-            <p>应用仅在隔离沙箱中运行，安装前会再次核对应用包。</p>
-          </div>
-          <button class="report-btn" @click="openReport">举报应用</button>
-        </div>
-        <div class="security-grid">
-          <div>
-            <strong>联网权限</strong>
-            <span>{{ app.allowNetwork?.length ? app.allowNetwork.join('、') : '不允许联网' }}</span>
-          </div>
-          <div>
-            <strong>本地数据</strong>
-            <span>仅能访问自己的隔离存储</span>
-          </div>
-          <div>
-            <strong>完整性</strong>
-            <span>{{
-              app.sha256 ? `SHA-256 ${app.sha256.slice(0, 12)}…` : '旧版本未记录校验值'
-            }}</span>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="app.readme" class="detail-section">
-        <h2>说明</h2>
-        <div class="readme-content">{{ app.readme }}</div>
-      </div>
-
-      <div v-if="app.releaseNotes" class="detail-section">
-        <h2>本次更新</h2>
-        <div class="readme-content">{{ app.releaseNotes }}</div>
-      </div>
-
-      <div v-if="versions.length" class="detail-section">
-        <h2>版本历史</h2>
-        <div class="version-list">
-          <div v-for="version in versions" :key="version.id" class="version-item">
-            <div class="version-main">
-              <strong>v{{ version.version }}</strong>
-              <span v-if="version.version === app.version" class="version-tag">市场最新版</span>
-              <span v-if="version.version === installedVersion" class="version-tag installed"
-                >当前安装</span
+    <EmptyState v-else-if="!app" :icon="TriangleAlert" title="暂时无法获取应用详情">
+      <button class="mk-btn" @click="retry++">重新加载</button>
+    </EmptyState>
+    <div v-else class="mk-stack">
+      <article class="mk-card mk-panel">
+        <div class="mk-hero">
+          <AppIcon :app-key="'market:' + app.id" :icon="app.icon" :size="76" />
+          <div class="mk-copy">
+            <h2 class="mk-title">
+              {{ app.name
+              }}<BadgeCheck
+                v-if="app.isOfficial"
+                :size="20"
+                class="mk-official"
+                aria-label="官方应用"
+                ><title>官方应用</title></BadgeCheck
               >
-              <span v-if="version.status === 'yanked'" class="version-tag yanked">已下架</span>
-              <time>{{ new Date(version.createdAt).toLocaleDateString() }}</time>
+            </h2>
+            <div class="mk-meta">
+              <span v-if="app.author">{{ app.author }}</span
+              ><span>{{ app.category }}</span
+              ><span>v{{ app.version }}</span
+              ><span>{{ formatFileSize(app.size) }}</span
+              ><span><Download :size="13" />{{ app.downloads }} 次下载</span>
             </div>
-            <p>{{ version.releaseNotes || '未提供更新说明。' }}</p>
-            <div class="version-actions">
+          </div>
+          <MarketActions :app="app" />
+        </div>
+        <p v-if="app.description" class="mk-note">{{ app.description }}</p>
+        <div class="mk-shots" v-if="screenshots.length">
+          <button v-for="(url, i) in screenshots" :key="i" @click="shot = i">
+            <img :src="url" :alt="app.name + ' 截图 ' + (i + 1)" loading="lazy" />
+          </button>
+        </div>
+      </article>
+      <section v-if="app.readme" class="mk-card mk-panel">
+        <h3 class="mk-title">应用介绍</h3>
+        <MarkdownView :content="app.readme" />
+      </section>
+      <section class="mk-card mk-panel">
+        <div class="mk-between">
+          <h3 class="mk-title">版本更新</h3>
+          <div class="mk-meta">
+            <span>v{{ app.version }}</span
+            ><time>{{ new Date(app.updatedAt).toLocaleDateString() }}</time>
+          </div>
+        </div>
+        <p v-if="app.releaseNotes" class="mk-note">{{ app.releaseNotes }}</p>
+        <details @toggle="expandHistory">
+          <summary><History :size="16" />历史版本<ChevronRight :size="16" /></summary>
+          <p v-if="loadingVersions" class="mk-muted">正在加载版本</p>
+          <button v-else-if="versionError" class="mk-btn" @click="loadVersions">
+            重新加载版本
+          </button>
+          <p class="mk-muted" v-else-if="!versions.length">暂无历史版本</p>
+          <div class="mk-version" v-for="v in versions" :key="v.id">
+            <div class="mk-between">
+              <div class="mk-inline">
+                <strong>v{{ v.version }}</strong>
+                <span v-if="v.version === app.version">最新版</span>
+                <span v-if="v.version === installed?.version">已安装</span>
+                <span v-if="v.status === 'yanked'" class="mk-danger">已下架</span>
+                <time>{{ new Date(v.createdAt).toLocaleDateString() }}</time>
+              </div>
               <button
                 v-if="
-                  version.status === 'active' &&
-                  version.version !== installedVersion &&
-                  (isInstalled || version.version !== app.version)
+                  v.status === 'active' &&
+                  v.version !== installed?.version &&
+                  (installed || v.version !== app.version)
                 "
-                :disabled="market.isUpdating(app.id)"
-                @click="handleInstallVersion(version)"
+                class="mk-btn"
+                :disabled="store.isUpdating(app.id)"
+                @click="install(app, v.id)"
               >
-                {{ installedVersion ? '安装此版本' : '安装' }}
-              </button>
-              <button
-                v-if="auth.isAdmin"
-                class="version-admin-btn"
-                @click="handleVersionStatus(version)"
-              >
-                {{ version.status === 'active' ? '下架版本' : '恢复版本' }}
+                {{ installed ? '切换版本' : '安装此版本' }}
               </button>
             </div>
+            <p v-if="v.releaseNotes" class="mk-note">{{ v.releaseNotes }}</p>
           </div>
+        </details>
+      </section>
+      <section class="mk-card mk-panel">
+        <div class="mk-between">
+          <h3 class="mk-title"><ShieldCheck :size="18" />权限与隐私</h3>
+          <button class="mk-back" @click="openReport"><Flag :size="14" />举报应用</button>
         </div>
+        <dl>
+          <template v-for="perm in permissionDetails(app.permissions)" :key="perm.key"
+            ><dt>{{ perm.label }}</dt>
+            <dd>{{ perm.description }}</dd></template
+          >
+          <dt>联网权限</dt>
+          <dd>{{ app.allowNetwork?.join('、') || '不允许联网' }}</dd>
+          <dt>本地数据</dt>
+          <dd>仅能访问该应用的隔离存储</dd>
+        </dl>
+        <details v-if="app.sha256">
+          <summary>SHA-256 校验值<ChevronRight :size="16" /></summary>
+          <code>{{ app.sha256 }}</code>
+        </details>
+      </section>
+      <AppComments :app-id="app.id" :key="app.id" class="mk-card mk-panel" />
+    </div>
+
+    <Modal
+      v-if="shot !== null"
+      open
+      :title="'截图 ' + (shot + 1) + ' / ' + screenshots.length"
+      :width="1040"
+      @close="shot = null"
+    >
+      <div class="mk-preview" @keydown.left="moveShot(-1)" @keydown.right="moveShot(1)">
+        <button
+          v-if="screenshots.length > 1"
+          class="mk-icon"
+          aria-label="上一张"
+          @click="moveShot(-1)"
+        >
+          <ChevronLeft />
+        </button>
+        <img :src="screenshots[shot]" :alt="'应用截图 ' + (shot + 1)" />
+        <button
+          v-if="screenshots.length > 1"
+          class="mk-icon"
+          aria-label="下一张"
+          @click="moveShot(1)"
+        >
+          <ChevronRight />
+        </button>
       </div>
-
-      <div v-if="screenshots.length" class="detail-section">
-        <h2>截图</h2>
-        <div class="shot-viewer">
-          <button class="shot-nav prev" :disabled="screenshots.length <= 1" @click="prevShot">
-            ‹
-          </button>
-          <img
-            :src="screenshots[activeShot]"
-            :alt="`${app.name} 截图 ${activeShot + 1}`"
-            class="shot-main"
-          />
-          <button class="shot-nav next" :disabled="screenshots.length <= 1" @click="nextShot">
-            ›
-          </button>
-        </div>
-        <div v-if="screenshots.length > 1" class="shot-thumbs">
-          <img
-            v-for="(s, i) in screenshots"
-            :key="i"
-            :src="s"
-            class="shot-thumb"
-            :class="{ active: i === activeShot }"
-            @click="setShot(i)"
+    </Modal>
+    <Modal v-model:open="reportOpen" title="举报应用" :icon="Flag" :width="460">
+      <div class="mk-stack">
+        <div class="mk-stack">
+          问题类型<CustomSelect
+            aria-label="问题类型"
+            v-model="reportReason"
+            :options="reasons"
+            width="100%"
           />
         </div>
+        <label class="mk-stack"
+          >问题说明（至少 5 个字）<textarea
+            v-model="details"
+            minlength="5"
+            maxlength="1000"
+            rows="5"
+          />
+        </label>
+        <p class="mk-danger" role="alert" v-if="reportError">{{ reportError }}</p>
       </div>
-
-      <AppComments v-if="app" :app-id="app.id" />
-
-      <Modal
-        :open="reportModalOpen"
-        title="举报应用"
-        width="min(500px, 94vw)"
-        @close="reportModalOpen = false"
+      <template #footer
+        ><button
+          class="mk-btn mk-primary"
+          :disabled="submitting || details.trim().length < 5"
+          @click="submitReport"
+        >
+          {{ submitting ? '正在提交' : '提交举报' }}
+        </button></template
       >
-        <div class="report-dialog">
-          <label>
-            <span>问题类型</span>
-            <select v-model="reportReason">
-              <option value="malware">恶意行为或病毒</option>
-              <option value="privacy">隐私或越权访问</option>
-              <option value="fraud">欺诈或误导</option>
-              <option value="offensive">不当内容</option>
-              <option value="copyright">版权问题</option>
-              <option value="other">其他</option>
-            </select>
-          </label>
-          <label>
-            <span>问题说明</span>
-            <textarea
-              v-model="reportDetails"
-              rows="5"
-              maxlength="1000"
-              placeholder="请说明复现方式、风险或受影响范围（至少 5 个字）"
-            ></textarea>
-            <small>{{ reportDetails.length }}/1000</small>
-          </label>
-          <p v-if="reportMessage" class="action-error">{{ reportMessage }}</p>
-          <div class="dialog-actions">
-            <button @click="reportModalOpen = false">取消</button>
-            <button
-              class="install-btn"
-              :disabled="reportSubmitting || reportDetails.trim().length < 5"
-              @click="submitReport"
-            >
-              {{ reportSubmitting ? '提交中...' : '提交举报' }}
-            </button>
-          </div>
-        </div>
-      </Modal>
-    </template>
-  </div>
+    </Modal>
+  </section>
 </template>
-
 <style scoped>
-.detail-container {
-  min-height: 100vh;
-  max-width: 800px;
+.mk-detail {
+  max-width: 920px;
   margin: 0 auto;
-  padding: 1.5rem 2rem 1rem;
+  overflow-wrap: anywhere;
 }
-
-.detail-header {
-  margin-bottom: 2rem;
-}
-
-.back-btn {
-  background: var(--bg-glass);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  padding: 0.5rem 1rem;
-  border-radius: 10px;
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  color: var(--accent-text);
-  font-weight: 600;
-  transition: all 0.2s ease;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-}
-
-.back-btn:hover {
-  background: rgba(102, 126, 234, 0.08);
-  border-color: rgba(102, 126, 234, 0.3);
-}
-
-.loading-state,
-.error-state {
-  text-align: center;
-  padding: 4rem 2rem;
-  color: var(--text-secondary);
-}
-
-.detail-hero {
-  display: flex;
-  gap: 2rem;
-  background: var(--bg-glass);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 20px;
-  padding: 2rem;
-  margin-bottom: 2rem;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
-}
-
-.hero-icon {
-  font-size: var(--font-size-display-md);
-  width: 96px;
-  height: 96px;
-  display: flex;
+.mk-back,
+summary {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, var(--bg-page), var(--bg-subtle));
-  border-radius: 24px;
-  flex-shrink: 0;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
 }
-
-.hero-info {
-  flex: 1;
+.mk-back:hover,
+summary:hover {
+  color: var(--accent-text);
+}
+.mk-detail > .mk-back {
+  margin-bottom: 18px;
+}
+.mk-panel {
+  padding: 24px 28px;
   min-width: 0;
 }
-
-.hero-info h1 {
-  font-size: var(--font-size-5xl);
-  font-weight: 800;
-  color: var(--text-primary);
-  margin: 0 0 0.6rem;
-}
-
-.hero-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.8rem;
-  margin-bottom: 1rem;
-}
-
-.meta-item {
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-  background: var(--tag-bg);
-  padding: 0.25rem 0.7rem;
-  border-radius: 6px;
-}
-
-.hero-desc {
-  font-size: var(--font-size-title);
-  color: var(--text-secondary);
-  line-height: 1.6;
-  margin-bottom: 1.2rem;
-}
-
-.hero-actions {
-  display: flex;
-  gap: 0.8rem;
-}
-
-.install-btn {
-  padding: 0.7rem 2rem;
-  background: var(--gradient-primary);
-  color: white;
-  border: none;
-  border-radius: 10px;
-  font-size: var(--font-size-title);
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.2s ease;
-}
-
-.install-btn:hover:not(:disabled) {
-  opacity: 0.9;
-}
-
-.install-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.uninstall-btn {
-  padding: 0.7rem 2rem;
-  background: var(--bg-card);
-  color: var(--danger-text);
-  border: 1px solid var(--danger);
-  border-radius: 10px;
-  font-size: var(--font-size-title);
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.uninstall-btn:hover:not(:disabled) {
-  background: var(--danger-bg);
-}
-
-.uninstall-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.action-error {
-  margin-top: 0.7rem;
-  color: var(--danger-text);
-  font-size: var(--font-size-body);
-}
-
-.action-message {
-  margin-top: 0.7rem;
-  color: var(--success-text);
-  font-size: var(--font-size-body);
-}
-
-.section-heading,
-.dialog-actions {
+.mk-hero,
+.mk-between,
+.mk-preview {
   display: flex;
   align-items: center;
+  gap: 16px;
   justify-content: space-between;
-  gap: 1rem;
 }
-
-.section-heading h2 {
-  margin-bottom: 0.25rem;
+.mk-hero h2 {
+  font-size: var(--font-size-4xl);
 }
-
-.section-heading p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-}
-
-.report-btn,
-.dialog-actions > button:not(.install-btn) {
-  padding: 0.48rem 0.75rem;
-  border: 1px solid var(--border-light);
-  border-radius: 8px;
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.security-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.7rem;
-  margin-top: 1rem;
-}
-
-.security-grid > div {
-  min-width: 0;
-  padding: 0.8rem;
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  background: var(--bg-card);
-}
-
-.security-grid strong,
-.security-grid span {
-  display: block;
-}
-
-.security-grid strong {
-  margin-bottom: 0.35rem;
-  color: var(--text-primary);
-  font-size: var(--font-size-control);
-}
-
-.security-grid span {
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-  line-height: 1.45;
-  text-overflow: ellipsis;
-}
-
-.dialog-actions {
-  justify-content: flex-end;
-  margin-top: 1rem;
-}
-
-.dialog-actions .install-btn {
-  padding: 0.55rem 1rem;
+.mk-hero .mk-meta {
   font-size: var(--font-size-body);
 }
-
-.report-dialog label,
-.report-dialog label > span {
-  display: block;
+.mk-hero + .mk-note {
+  margin-top: 20px;
 }
-
-.report-dialog label {
-  margin-bottom: 0.9rem;
-  color: var(--text-primary);
-  font-size: var(--font-size-control);
+.mk-detail :deep(.mk-actions .mk-soft) {
+  background: var(--mk-primary);
+  color: var(--text-inverse);
+  min-height: 40px;
+  min-width: 96px;
 }
-
-.report-dialog select,
-.report-dialog textarea {
-  width: 100%;
-  margin-top: 0.35rem;
-  padding: 0.65rem 0.7rem;
-  border: 1px solid var(--border-light);
-  border-radius: 8px;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  box-sizing: border-box;
-}
-
-.report-dialog small {
-  display: block;
-  margin-top: 0.25rem;
-  color: var(--text-secondary);
-  text-align: right;
-}
-
-.version-list {
-  display: grid;
-  gap: 0.7rem;
-}
-
-.version-item {
-  padding: 0.85rem 1rem;
-  border: 1px solid var(--border-light);
-  border-radius: 11px;
-  background: var(--bg-card);
-}
-
-.version-main,
-.version-actions {
+.mk-shots {
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
+  gap: 14px;
+  overflow: auto;
+  margin-top: 22px;
+  padding-bottom: 6px;
+  scroll-snap-type: x proximity;
 }
-
-.version-main time {
-  margin-left: auto;
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
+.mk-shots button {
+  padding: 0;
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  flex: none;
+  max-width: 92%;
+  background: var(--bg-page);
+  cursor: zoom-in;
+  overflow: hidden;
+  scroll-snap-align: start;
 }
-
-.version-tag {
-  padding: 0.12rem 0.42rem;
-  border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  font-size: var(--font-size-meta);
-}
-
-.version-tag.installed {
-  background: var(--success-bg);
-  color: var(--success-text);
-}
-
-.version-tag.yanked {
-  background: var(--danger-bg);
-  color: var(--danger-text);
-}
-
-.version-item p {
-  margin: 0.55rem 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-  white-space: pre-wrap;
-}
-
-.version-actions {
-  justify-content: flex-end;
-}
-
-.version-actions button {
-  padding: 0.35rem 0.65rem;
-  border: 1px solid rgba(var(--accent-rgb), 0.25);
-  border-radius: 7px;
-  background: transparent;
-  color: var(--accent-text);
-  cursor: pointer;
-}
-
-.version-actions .version-admin-btn {
-  border-color: var(--danger);
-  color: var(--danger-text);
-}
-
-.detail-section {
-  background: var(--bg-glass);
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 16px;
-  padding: 1.5rem;
-  margin-bottom: 1.5rem;
-}
-
-.detail-section h2 {
-  font-size: var(--font-size-title-lg);
-  font-weight: 700;
-  color: var(--text-primary);
-  margin: 0 0 1rem;
-}
-
-.readme-content {
-  font-size: var(--font-size-body-lg);
-  color: var(--text-secondary);
-  line-height: 1.8;
-  white-space: pre-wrap;
-}
-
-.official-badge {
-  display: inline-block;
-  vertical-align: middle;
-  margin-left: 0.6rem;
-  padding: 0.15rem 0.6rem;
-  font-size: var(--font-size-small);
-  font-weight: 700;
-  color: #fff;
-  background: linear-gradient(135deg, #f59e0b, #ef4444);
-  border-radius: 6px;
-  letter-spacing: 0.02em;
-}
-
-/* Screenshot carousel */
-.shot-viewer {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1rem;
-}
-
-.shot-main {
+.mk-shots img {
+  display: block;
+  height: clamp(160px, 24vw, 275px);
+  width: auto;
   max-width: 100%;
-  max-height: 420px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.8);
   object-fit: contain;
-  background: var(--bg-subtle);
 }
-
-.shot-nav {
-  flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: var(--font-size-4xl);
-  line-height: 1;
-  cursor: pointer;
-  transition: all 0.2s ease;
+.mk-preview {
+  justify-content: center;
+  gap: 5px;
 }
-
-.shot-nav:hover:not(:disabled) {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
+.mk-preview img {
+  min-width: 0;
+  max-width: 100%;
+  max-height: 72vh;
+  object-fit: contain;
 }
-
-.shot-nav:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+.mk-panel > h3,
+.mk-panel :deep(> h2) {
+  font-size: var(--font-size-title);
+  margin-bottom: 16px;
 }
-
-.shot-thumbs {
-  display: flex;
-  gap: 0.6rem;
-  margin-top: 1rem;
+.comments-section.mk-panel {
+  margin-top: 0;
+}
+details {
+  border-top: 1px solid var(--border-light);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+details[open] summary {
+  margin-bottom: 16px;
+}
+details[open] summary svg:last-child {
+  transform: rotate(90deg);
+}
+.mk-version {
+  padding: 10px 0;
+}
+.mk-version .mk-inline {
   flex-wrap: wrap;
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
 }
-
-.shot-thumb {
-  width: 64px;
-  height: 64px;
-  border-radius: 8px;
-  object-fit: cover;
-  cursor: pointer;
-  border: 2px solid transparent;
-  opacity: 0.6;
-  transition: all 0.2s ease;
+.mk-version strong {
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
 }
-
-.shot-thumb:hover {
-  opacity: 1;
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px 24px;
+  margin-top: 20px;
 }
-
-.shot-thumb.active {
-  opacity: 1;
-  border-color: var(--accent);
+dd {
+  color: var(--text-secondary);
 }
-
-@media (max-width: 768px) {
-  .detail-container {
-    padding: 1rem;
+textarea {
+  color: var(--text-primary);
+  background: var(--bg-page);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  resize: vertical;
+  padding: 12px;
+  font: inherit;
+}
+@media (max-width: 600px) {
+  .mk-panel {
+    padding: 18px 16px;
   }
-
-  .detail-hero {
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    padding: 1.5rem;
+  .mk-hero {
+    flex-wrap: wrap;
+    gap: 12px;
   }
-
-  .hero-meta {
-    justify-content: center;
+  .mk-hero h2 {
+    font-size: var(--font-size-heading);
   }
-
-  .hero-actions {
-    justify-content: center;
+  .mk-hero .mk-meta {
+    font-size: var(--font-size-small);
   }
-
-  .security-grid {
-    grid-template-columns: 1fr;
+  .mk-hero :deep(.mk-actions) {
+    width: 100%;
   }
-
-  .section-heading {
-    align-items: flex-start;
+  .mk-hero :deep(.mk-btn) {
+    flex: 1;
+  }
+  .mk-between {
+    gap: 8px;
   }
 }
 </style>

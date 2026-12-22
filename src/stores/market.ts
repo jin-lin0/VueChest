@@ -25,6 +25,7 @@ export interface MarketAppItem {
   author: string
   category: string
   size: number
+  rating?: { average: number | null; count: number }
   screenshots?: string[]
   readme?: string
   releaseNotes?: string
@@ -50,6 +51,7 @@ export interface InstalledApp {
   version: string
   installedAt: number
   updatedAt?: number
+  previousVersion?: string
   /** 允许访问的网络域名白名单，随详情写入，供沙箱 caps 读取 */
   allowNetwork?: string[]
   /** 已授权的能力权限，随详情写入，供沙箱 caps 读取 */
@@ -87,16 +89,27 @@ export interface AppRollbackPoint {
   savedAt: number
 }
 
-export interface MarketRankingItem {
-  id: number
-  name: string
-  icon: string
-  description: string
-  category: string
-  version: string
-  downloads: number
-  isOfficial: boolean
-  rating: { average: number | null; count: number }
+export interface CatalogParams {
+  keyword?: string
+  category?: string
+  sort?: 'createdAt' | 'downloads' | 'updatedAt' | 'rating'
+  official?: boolean
+  exclude?: number[]
+  page?: number
+  limit?: number
+}
+
+interface CatalogPage {
+  items: MarketAppItem[]
+  total: number
+  totalPages: number
+}
+
+export function needsUpdateConsent({ installed, latest }: AppUpdateInfo) {
+  return (
+    addedPermissions(installed.permissions, latest.permissions).length > 0 ||
+    addedNetworkPermissions(installed.allowNetwork, latest.allowNetwork).length > 0
+  )
 }
 
 export interface MarketComment {
@@ -211,7 +224,8 @@ export class PermissionCancelledError extends Error {
 export const useMarketStore = defineStore('market', () => {
   const auth = useAuthStore()
   const availableApps = ref<MarketAppItem[]>([])
-  const ranking = ref<MarketRankingItem[]>([])
+  const totalApps = ref(0)
+  const catalogPages = ref(0)
   const isLoading = ref(false)
   const fetchError = ref('')
 
@@ -409,7 +423,13 @@ export const useMarketStore = defineStore('market', () => {
       if (previous && index < 0) throw new Error('应用已被卸载，已取消更新')
       const entry = {
         ...download.entry,
-        ...(previous ? { installedAt: previous.installedAt, updatedAt: Date.now() } : {}),
+        ...(previous
+          ? {
+              installedAt: previous.installedAt,
+              updatedAt: Date.now(),
+              previousVersion: previous.version,
+            }
+          : {}),
       }
       const next = [...cachedApps.value]
       if (index >= 0) next.splice(index, 1, entry)
@@ -437,46 +457,37 @@ export const useMarketStore = defineStore('market', () => {
     return cachedApps.value.find((app) => app.id === appId)
   }
 
-  async function fetchApps(params?: {
-    category?: string
-    keyword?: string
-    page?: number
-    limit?: number
-  }) {
+  // 命令面板与市场页面独立读取，避免全局搜索覆盖当前列表。
+  async function queryCatalog(params: CatalogParams = {}) {
+    const { exclude, ...filters } = params
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) query.set(key, String(value))
+    }
+    if (exclude?.length) query.set('exclude', exclude.join(','))
+    const { data } = await api.get<{ data: CatalogPage }>(`/api/market/apps?${query}`, {
+      auth: false,
+    })
+    return data
+  }
+
+  async function fetchApps(params?: CatalogParams) {
     const isCurrent = beginAppsFetch()
     isLoading.value = true
     fetchError.value = ''
     try {
-      const query = new URLSearchParams()
-      if (params?.category) query.set('category', params.category)
-      if (params?.keyword) query.set('keyword', params.keyword)
-      if (params?.page) query.set('page', String(params.page))
-      if (params?.limit) query.set('limit', String(params.limit))
-
-      const { data } = await api.get<{
-        data: { items: MarketAppItem[] }
-      }>(`/api/market/apps?${query}`, { auth: false })
+      const data = await queryCatalog(params)
       if (!isCurrent()) return
       availableApps.value = data.items
+      totalApps.value = data.total
+      catalogPages.value = data.totalPages
+      return data
     } catch (e) {
       console.error('Failed to fetch market apps:', e)
       if (!isCurrent()) return
       fetchError.value = e instanceof Error ? e.message : '应用市场加载失败'
     } finally {
       if (isCurrent()) isLoading.value = false
-    }
-  }
-
-  /** 热门榜：按下载量排序的已上架应用，附带评分聚合。 */
-  async function fetchRanking(limit = 8) {
-    try {
-      const res = await api.get<{ data: { items: MarketRankingItem[] } }>(
-        `/api/market/ranking?limit=${limit}`,
-        { auth: false },
-      )
-      ranking.value = res.data.items || []
-    } catch (e) {
-      console.error('Failed to fetch market ranking:', e)
     }
   }
 
@@ -797,10 +808,6 @@ export const useMarketStore = defineStore('market', () => {
     return hasUpdate(appId)
   }
 
-  async function setVersionStatus(appId: number, versionId: number, status: 'active' | 'yanked') {
-    await api.put(`/api/market/apps/${appId}/versions/${versionId}/status`, { status })
-  }
-
   /** 安装或更新版本。ask 模式确认新增权限；skip 模式不弹窗，需确认时失败。 */
   async function replaceVersion(
     appId: number,
@@ -865,12 +872,13 @@ export const useMarketStore = defineStore('market', () => {
   async function updateAll() {
     if (isUpdatingAll.value || availableUpdates.value.length === 0) return
     isUpdatingAll.value = true
-    const ids = availableUpdates.value.map((item) => item.installed.id)
+    const ids = availableUpdates.value
+      .filter((item) => !needsUpdateConsent(item))
+      .map((item) => item.installed.id)
     try {
       for (const id of ids) {
         try {
-          // 后台自动更新无人值守，不能弹窗；若新版本新增了权限就跳过该应用，
-          // 由 updateErrors 提示用户手动更新。
+          // 下载前再次检查，避免检查和实际更新期间版本或权限发生变化。
           await updateApp(id, { consent: 'skip' })
         } catch {
           // 单个应用失败不阻塞其余更新，错误会记录到 updateErrors
@@ -1017,7 +1025,8 @@ export const useMarketStore = defineStore('market', () => {
 
   return {
     availableApps,
-    ranking,
+    totalApps,
+    catalogPages,
     isLoading,
     fetchError,
     installedApps,
@@ -1025,7 +1034,7 @@ export const useMarketStore = defineStore('market', () => {
     availableUpdates,
     initInstalledApps,
     fetchApps,
-    fetchRanking,
+    queryCatalog,
     fetchAppDetail,
     installApp,
     uninstallApp,
@@ -1053,7 +1062,6 @@ export const useMarketStore = defineStore('market', () => {
     fetchAppVersions,
     checkAppUpdate,
     installVersion,
-    setVersionStatus,
     fetchComments,
     postComment,
     deleteComment,

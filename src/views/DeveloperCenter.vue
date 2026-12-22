@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/business/AppIcon.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '@/lib/request'
@@ -138,7 +139,9 @@ const reviewDurationLabel = computed(() => {
 
 // 表格按「区间内实际下载」排序，比累计数更能反映最近的表现
 const rankedApps = computed(() =>
-  [...(analytics.value?.apps ?? [])].sort((left, right) => right.windowDownloads - left.windowDownloads),
+  [...(analytics.value?.apps ?? [])].sort(
+    (left, right) => right.windowDownloads - left.windowDownloads,
+  ),
 )
 
 const reviewLabel: Record<DeveloperVersion['reviewStatus'], string> = {
@@ -292,8 +295,7 @@ onMounted(() => {
         <div>
           <h2>数据看板</h2>
           <p v-if="analytics">
-            {{ analytics.range.from }} ~ {{ analytics.range.to }} · 共
-            {{ analytics.range.days }} 天
+            {{ analytics.range.from }} ~ {{ analytics.range.to }} · 共 {{ analytics.range.days }} 天
           </p>
           <p v-else>按时间维度查看下载与评论变化。</p>
         </div>
@@ -369,7 +371,7 @@ onMounted(() => {
               <tbody>
                 <tr v-for="item in rankedApps" :key="item.id">
                   <td>
-                    <span class="table-icon">{{ item.icon }}</span>
+                    <AppIcon :app-key="`market:${item.id}`" :icon="item.icon" :size="28" />
                     <span class="table-name">{{ item.name }}</span>
                   </td>
                   <td>{{ item.windowDownloads }}</td>
@@ -430,7 +432,7 @@ onMounted(() => {
     <main v-else class="app-list">
       <article v-for="app in apps" :key="app.id" class="app-card">
         <div class="app-head">
-          <span class="app-icon">{{ app.icon }}</span>
+          <AppIcon :app-key="`market:${app.id}`" :icon="app.icon" :size="48" />
           <div class="app-copy">
             <div class="app-title">
               <strong>{{ app.name }}</strong>
@@ -651,16 +653,6 @@ onMounted(() => {
 
 .app-head {
   gap: 0.8rem;
-}
-
-.app-icon {
-  display: grid;
-  width: 48px;
-  height: 48px;
-  place-items: center;
-  border-radius: 13px;
-  background: linear-gradient(135deg, #f5f7fa, #e8ecf1);
-  font-size: var(--font-size-5xl);
 }
 
 .app-copy {
@@ -950,11 +942,6 @@ onMounted(() => {
   gap: 0.4rem;
   min-width: 0;
   text-align: left;
-}
-
-.table-icon {
-  flex: none;
-  font-size: var(--font-size-title);
 }
 
 .table-name {

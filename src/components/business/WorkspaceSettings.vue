@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Blocks, ChevronRight, Cloud, LayoutTemplate } from '@lucide/vue'
+import { Blocks, ChevronRight, Cloud, LayoutTemplate, Image, SwatchBook } from '@lucide/vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
@@ -9,7 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ navigate: [path: string] }>()
+const emit = defineEmits<{ navigate: [path: string]; customize: [scope: 'space' | 'home'] }>()
 const workspace = useWorkspaceStore()
 const auth = useAuthStore()
 const preferences = computed(() => workspace.config.preferences)
@@ -49,6 +49,21 @@ const links = computed(() =>
         :model-value="preferences.showWorkspaceBar"
         @update:model-value="workspace.updatePreferences({ showWorkspaceBar: $event })"
       />
+      <button class="settings-link" type="button" @click="emit('customize', 'space')">
+        <SwatchBook :size="17" aria-hidden="true" />工作区个性化<ChevronRight
+          :size="16"
+          aria-hidden="true"
+        />
+      </button>
+    </section>
+    <section>
+      <h3>首页默认外观</h3>
+      <button class="settings-link" type="button" @click="emit('customize', 'home')">
+        <Image :size="17" aria-hidden="true" />首页背景<ChevronRight
+          :size="16"
+          aria-hidden="true"
+        />
+      </button>
       <SettingRow
         label="显示应用描述"
         :model-value="preferences.showAppDescriptions"

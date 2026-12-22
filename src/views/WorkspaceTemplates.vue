@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { marks, accentStyle, surfaceStyle } from './workspace/appearance'
+import './workspace/wallpaper.css'
+import { normalizeAppearance, normalizeBackground } from '@/lib/workspace-appearance'
+import AppIcon from '@/components/business/AppIcon.vue'
 import { APP_MODULES } from '@/config'
 import { useAuthStore, useMarketStore, useWorkspaceStore } from '@/stores'
 import type { WorkspaceTemplateData } from '@/stores/workspace'
@@ -30,37 +34,65 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const builtinKey = (id: number) => `builtin:${id}`
 const officialTemplates: SharedTemplate[] = [
   {
-    name: '🛠️ 开发工作区',
+    name: '开发工作区',
     description: '开发工具箱、API 管理和字幕工具。',
     template: {
       version: 1,
-      name: '🛠️ 开发',
+      name: '开发',
+      appearance: normalizeAppearance({
+        icon: 'code',
+        color: 'blue',
+        background: normalizeBackground({ preset: 'sky' }),
+      }),
       appKeys: [builtinKey(15), builtinKey(1), builtinKey(14)],
     },
     isOfficial: true,
   },
   {
-    name: '📚 学习工作区',
+    name: '学习工作区',
     description: '面试题库与股票知识学习。',
     template: {
       version: 1,
-      name: '📚 学习',
+      name: '学习',
+      appearance: normalizeAppearance({
+        icon: 'book',
+        color: 'teal',
+        background: normalizeBackground({ preset: 'mint' }),
+      }),
       appKeys: [builtinKey(12), builtinKey(9)],
     },
     isOfficial: true,
   },
   {
-    name: '🎮 娱乐工作区',
+    name: '娱乐工作区',
     description: '音乐播放器和游戏中心。',
     template: {
       version: 1,
-      name: '🎮 娱乐',
+      name: '娱乐',
+      appearance: normalizeAppearance({
+        icon: 'game',
+        color: 'purple',
+        background: normalizeBackground({ preset: 'lilac' }),
+      }),
       appKeys: [builtinKey(10), builtinKey(18)],
     },
     isOfficial: true,
   },
 ]
 
+function tile(template: WorkspaceTemplateData) {
+  const look = normalizeAppearance(template.appearance)
+  const paper = look.background ?? normalizeBackground()
+  return {
+    icon: marks[look.icon][1],
+    style: { ...accentStyle(look.color), ...surfaceStyle(paper, '') },
+  }
+}
+function appInfo(key: string) {
+  const [kind, id] = key.split(':')
+  const records = kind === 'builtin' ? APP_MODULES : market.installedApps
+  return records.find((app) => app.id === Number(id))
+}
 const missingMarketIds = computed(() => {
   if (!selected.value) return []
   return (selected.value.template.appKeys || [])
@@ -170,7 +202,6 @@ onMounted(() => {
       <div>
         <button class="back-btn" @click="router.push('/')">← 返回首页</button>
         <h1>工作区模板</h1>
-        <p>模板只包含应用和顺序，不包含任何应用数据。</p>
       </div>
       <div class="header-actions">
         <button @click="exportWorkspace">导出当前工作区</button>
@@ -189,10 +220,18 @@ onMounted(() => {
         <button
           v-for="item in officialTemplates"
           :key="item.name"
-          class="template-card"
+          class="template-card workspace-scene"
+          :style="tile(item.template).style"
           :class="{ selected: selected?.name === item.name }"
           @click="selected = item"
         >
+          <span class="workspace-paper" aria-hidden="true"></span>
+          <component
+            :is="tile(item.template).icon"
+            :size="26"
+            class="template-mark"
+            aria-hidden="true"
+          />
           <strong>{{ item.name }}</strong>
           <small>{{ item.description }}</small>
         </button>
@@ -200,11 +239,16 @@ onMounted(() => {
     </section>
 
     <section v-if="selected" class="preview-card">
-      <h2>{{ selected.name }}</h2>
+      <h2>
+        <component :is="tile(selected.template).icon" :size="18" aria-hidden="true" />{{
+          selected.name
+        }}
+      </h2>
       <p>{{ selected.description }}</p>
       <div class="app-tags">
         <span v-for="key in selected.template.appKeys" :key="key">
-          {{ APP_MODULES.find((app) => key === `builtin:${app.id}`)?.name || key }}
+          <AppIcon :app-key="key" :icon="appInfo(key)?.icon" :size="22" />
+          {{ appInfo(key)?.name || key }}
         </span>
       </div>
       <p v-if="missingMarketIds.length" class="missing-note">
@@ -298,7 +342,19 @@ onMounted(() => {
   gap: 0.8rem;
 }
 
+.template-mark {
+  color: var(--space-accent);
+}
+.template-card .workspace-paper::after {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg-card) 70%, transparent),
+    transparent
+  );
+}
 .template-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   min-height: 150px;
   align-items: center;
@@ -306,7 +362,7 @@ onMounted(() => {
   flex-direction: column;
   gap: 0.4rem;
   padding: 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--border-light);
   border-radius: 14px;
   background: var(--bg-glass);
   color: var(--text-primary);
@@ -325,14 +381,14 @@ onMounted(() => {
 }
 
 .template-card.selected {
-  border-color: rgba(var(--accent-rgb), 0.45);
+  border-color: var(--space-accent);
   box-shadow: 0 6px 20px rgba(var(--accent-rgb), 0.12);
 }
 
 .preview-card {
   margin-top: 1rem;
   padding: 1rem 1.1rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--border-light);
   border-radius: 14px;
   background: var(--bg-glass);
 }
@@ -349,7 +405,13 @@ onMounted(() => {
   margin: 0.9rem 0;
 }
 
-.app-tags span {
+.app-tags > span,
+.templates-page .preview-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.app-tags > span {
   padding: 0.25rem 0.55rem;
   border-radius: 999px;
   background: var(--tag-bg);

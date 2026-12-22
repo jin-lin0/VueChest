@@ -126,7 +126,7 @@ defineExpose({ refresh, loading })
       <EmptyState v-if="!visible.length" :icon="ListChecks" title="暂无待审核版本" />
       <ul v-else class="admin-rows">
         <li v-for="version in visible" :key="version.id" class="admin-row version-row">
-          <MarketIcon :icon="version.app.icon" />
+          <MarketIcon :app-id="version.appId" :icon="version.app.icon" />
           <div class="body">
             <div class="heading">
               <strong>{{ version.app.name }}</strong>

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { normalizeBackground, normalizeAppearance } from '@/lib/workspace-appearance'
 import { createPinia, setActivePinia } from 'pinia'
 const mocks = vi.hoisted(() => ({
   storage: new Map<string, unknown>(),
@@ -17,6 +18,7 @@ vi.mock('@/lib/storage', () => ({
   getStorage: (key: string, fallback?: unknown) => mocks.storage.get(key) ?? fallback,
   setStorage: (key: string, value: unknown) =>
     mocks.storage.set(key, JSON.parse(JSON.stringify(value))),
+  removeStorage: (key: string) => mocks.storage.delete(key),
   applyStoragePatch: async (patch: Record<string, unknown>) => {
     for (const [key, value] of Object.entries(patch))
       mocks.storage.set(key, JSON.parse(JSON.stringify(value)))
@@ -108,5 +110,116 @@ describe('workspace sync ownership', () => {
     expect(mocks.put).toHaveBeenCalledTimes(2)
     expect(mocks.put.mock.calls[1][1].config.workspaces.at(-1).name).toBe('🧪  latest')
     expect(store.syncState).toBe('synced')
+  })
+})
+
+describe('工作区个性化', () => {
+  it('独立外观、默认背景、模板和云同步使用相同的布局', async () => {
+    const store = useWorkspaceStore()
+    store.switchToUser(7)
+    const id = store.activeWorkspace.id
+    const background = normalizeBackground({ preset: 'mint', opacity: 72 })
+    const appearance = normalizeAppearance({
+      layout: 'list',
+      color: 'purple',
+      icon: 'book',
+      cardDensity: 'compact',
+      showAppDescriptions: false,
+      showRecent: true,
+      background: normalizeBackground({ preset: 'sky' }),
+    })
+    await store.saveAppearance({ background, photo: '' })
+    await store.saveAppearance({ id, appearance, photo: '' })
+    const template = store.exportActiveWorkspace()
+    expect(template.appearance).toEqual(appearance)
+    store.importWorkspace(template)
+    expect(store.activeWorkspace.appearance).toEqual(appearance)
+    const second = store.createWorkspace('第二个工作区')
+    expect(store.activeWorkspace.appearance.background).toBeUndefined()
+    await store.pushToServer(true)
+    const cloud = mocks.put.mock.calls.at(-1)?.[1].config
+    expect(cloud.background).toEqual(background)
+    expect(cloud.workspaces[0].appearance).toEqual(appearance)
+    setActivePinia(createPinia())
+    const restored = useWorkspaceStore()
+    restored.switchToUser(7)
+    expect(restored.activeWorkspace.id).toBe(second)
+    expect(restored.config.background).toEqual(background)
+    await restored.applyCloudWorkspace({ ...cloud, background: { ...background, preset: 'lilac' } })
+    expect(restored.config.background.preset).toBe('lilac')
+    restored.setActiveWorkspace(id)
+    expect(restored.activeWorkspace.appearance).toEqual(appearance)
+  })
+
+  it('照片按账号和工作区分开，图片数据不进入布局、模板和云请求，删除或换背景时释放', async () => {
+    const store = useWorkspaceStore()
+    store.switchToUser(7)
+    const id = store.activeWorkspace.id
+    const photo = 'data:image/webp;base64,YWJj'
+    const other = 'data:image/png;base64,ZGVm'
+    const background = normalizeBackground({ preset: 'photo', position: 'top' })
+    await store.saveAppearance({ background, photo })
+    await store.saveAppearance({
+      id,
+      appearance: normalizeAppearance({ background }),
+      photo: other,
+    })
+    expect(store.getPhoto()).toBe(photo)
+    expect(store.getPhoto(id)).toBe(other)
+    expect(JSON.stringify(store.config)).not.toContain('base64')
+    expect(store.exportActiveWorkspace().appearance?.background).toBeUndefined()
+    await store.pushToServer(true)
+    expect(JSON.stringify(mocks.put.mock.calls)).not.toContain('base64')
+    store.switchToUser(12)
+    expect(store.getPhoto()).toBe('')
+    expect(store.getPhoto(id)).toBe('')
+    store.switchToUser(7)
+    expect(store.getPhoto(id)).toBe(other)
+    await store.saveAppearance({ background: normalizeBackground(), photo: '' })
+    expect(store.getPhoto()).toBe('')
+    store.createWorkspace('第二个工作区')
+    store.deleteWorkspace(id)
+    expect(store.getPhoto(id)).toBe('')
+  })
+
+  it('另一台设备没有本机图片时仍可修改布局，并保留原设备的背景设置', async () => {
+    const store = useWorkspaceStore()
+    store.switchToUser(7)
+    const id = store.activeWorkspace.id
+    const background = normalizeBackground({ preset: 'photo', blur: 6 })
+    await expect(store.saveAppearance({ background, photo: '' })).rejects.toThrow()
+    await store.applyCloudWorkspace({
+      version: 1,
+      updatedAt: 1,
+      background,
+      workspaces: [{ ...store.activeWorkspace, appearance: normalizeAppearance({ background }) }],
+    })
+    await store.saveAppearance({
+      id,
+      appearance: { ...store.activeWorkspace.appearance, icon: 'book', layout: 'list' },
+      photo: '',
+    })
+    expect(store.activeWorkspace.appearance).toMatchObject({
+      icon: 'book',
+      layout: 'list',
+      background,
+    })
+    expect(store.config.background).toEqual(background)
+    expect(store.getPhoto(id)).toBe('')
+  })
+
+  it('拒绝非位图的照片地址，非法字段和数值不会直接作为 CSS 使用', async () => {
+    const store = useWorkspaceStore()
+    store.init()
+    await expect(
+      store.saveAppearance({
+        background: normalizeBackground({ preset: 'photo' }),
+        photo: 'https://example.com/track',
+      }),
+    ).rejects.toThrow()
+    expect(store.config.background.preset).toBe('default')
+    expect(
+      normalizeBackground({ color: 'url(test)', intensity: -4, blur: 80, opacity: 0 }),
+    ).toMatchObject({ color: '#8da7ec', intensity: 0, blur: 24, opacity: 65 })
   })
 })

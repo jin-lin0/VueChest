@@ -1,7 +1,13 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { APP_MODULES, STORAGE_KEYS } from '@/config'
-import { getStorage, setStorage, applyStoragePatch } from '@/lib/storage'
+import { getStorage, setStorage, applyStoragePatch, removeStorage } from '@/lib/storage'
+import {
+  normalizeAppearance,
+  normalizeBackground,
+  type HomeBackground,
+  type WorkspaceAppearance,
+} from '@/lib/workspace-appearance'
 import { api } from '@/lib/request'
 
 export interface WorkspaceItem {
@@ -12,6 +18,7 @@ export interface WorkspaceDefinition {
   id: string
   name: string
   items: WorkspaceItem[]
+  appearance: WorkspaceAppearance
 }
 
 export interface RecentWorkspaceApp {
@@ -32,12 +39,14 @@ export interface WorkspaceConfig {
   recentApps: RecentWorkspaceApp[]
   knownApps: string[]
   preferences: WorkspacePreferences
+  background: HomeBackground
   layoutUpdatedAt: number
 }
 
 export interface WorkspaceCloudConfig {
   version: 1
   workspaces: WorkspaceDefinition[]
+  background: HomeBackground
   updatedAt: number
 }
 
@@ -46,11 +55,12 @@ export interface WorkspaceTemplateData {
   name: string
   description?: string
   appKeys: string[]
+  appearance?: WorkspaceAppearance
 }
 
 export type WorkspaceSyncState = 'local' | 'syncing' | 'synced' | 'error'
 
-const MAX_WORKSPACES = 8
+export const MAX_WORKSPACES = 8
 export const MAX_WORKSPACE_NAME_LENGTH = 30
 const MAX_RECENT_APPS = 12
 const APP_KEY_RE = /^(builtin|market):\d+$/
@@ -121,6 +131,7 @@ function createInitialConfig(): WorkspaceConfig {
       {
         id,
         name: '我的工作台',
+        appearance: normalizeAppearance(),
         items: orderedKeys.map((appKey) => ({ appKey })),
       },
     ],
@@ -131,6 +142,7 @@ function createInitialConfig(): WorkspaceConfig {
       showAppDescriptions: true,
       cardDensity: 'standard',
     },
+    background: normalizeBackground(),
     layoutUpdatedAt: 0,
   }
 }
@@ -148,6 +160,7 @@ function normalizeConfig(value: unknown): WorkspaceConfig {
           id: typeof item.id === 'string' && item.id ? item.id.slice(0, 64) : createId(),
           name: normalizeWorkspaceName(item.name, '未命名工作区'),
           items: normalizeWorkspaceItems(item.items),
+          appearance: normalizeAppearance(item.appearance),
         }))
     : []
 
@@ -183,6 +196,7 @@ function normalizeConfig(value: unknown): WorkspaceConfig {
       showAppDescriptions: raw.preferences?.showAppDescriptions !== false,
       cardDensity: raw.preferences?.cardDensity === 'compact' ? 'compact' : 'standard',
     },
+    background: normalizeBackground(raw.background),
     layoutUpdatedAt: Number.isFinite(raw.layoutUpdatedAt) ? Number(raw.layoutUpdatedAt) : 0,
   }
 }
@@ -193,6 +207,7 @@ function normalizeCloudConfig(value: unknown): WorkspaceCloudConfig {
   return {
     version: 1,
     workspaces: normalized.workspaces,
+    background: normalized.background,
     updatedAt: Number.isFinite(raw?.updatedAt) ? Number(raw?.updatedAt) : 0,
   }
 }
@@ -245,6 +260,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return {
       version: 1,
       workspaces: clone(config.value.workspaces),
+      background: clone(config.value.background),
       updatedAt: config.value.layoutUpdatedAt,
     }
   }
@@ -322,6 +338,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         const remote = normalizeCloudConfig(data.config)
         if (remote.updatedAt > config.value.layoutUpdatedAt) {
           config.value.workspaces = remote.workspaces
+          config.value.background = remote.background
           config.value.layoutUpdatedAt = remote.updatedAt
           if (!remote.workspaces.some((item) => item.id === config.value.activeWorkspaceId)) {
             config.value.activeWorkspaceId = remote.workspaces[0].id
@@ -379,7 +396,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   async function applyCloudWorkspace(remote: WorkspaceCloudConfig) {
     const next = clone(config.value)
-    next.workspaces = normalizeCloudConfig(remote).workspaces
+    const cloud = normalizeCloudConfig(remote)
+    next.workspaces = cloud.workspaces
+    next.background = cloud.background
     next.layoutUpdatedAt = remote.updatedAt
     if (!next.workspaces.some((item) => item.id === next.activeWorkspaceId)) {
       next.activeWorkspaceId = next.workspaces[0].id
@@ -428,6 +447,58 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     lastSyncedAt.value = null
   }
 
+  // 照片单独存放，切换工作区、记录最近使用及云同步都不需要复制图片。
+  const photoKey = (id?: string) =>
+    storageKey(ownerId.value) + (id ? ':space:' + id : ':home') + ':wallpaper'
+  function validPhoto(data: unknown): data is string {
+    return (
+      typeof data === 'string' &&
+      data.length <= 3 * 1024 * 1024 &&
+      /^data:image\/(webp|jpeg|png);base64,[a-z0-9+/=]+$/i.test(data)
+    )
+  }
+  function getPhoto(id?: string) {
+    const data = getStorage<string>(photoKey(id))
+    return validPhoto(data) ? data : ''
+  }
+
+  async function saveAppearance(
+    change:
+      | { id: string; appearance: WorkspaceAppearance; photo: string }
+      | { background: HomeBackground; photo: string },
+  ) {
+    const owner = ownerId.value
+    const current = config.value
+    const id = 'id' in change ? change.id : undefined
+    const space = id ? current.workspaces.find((item) => item.id === id) : undefined
+    if ('id' in change && !space) throw new Error('工作区不存在')
+    const appearance = 'appearance' in change ? normalizeAppearance(change.appearance) : undefined
+    const background =
+      'background' in change ? normalizeBackground(change.background) : appearance?.background
+    const key = photoKey(id)
+    const previous = getStorage<string>(key) ?? null
+    const next = background?.preset === 'photo' ? change.photo || null : null
+    // 其他设备只会同步样式，缺少本机照片时仍允许修改原有的工作区。
+    const existing = space ? space.appearance.background : current.background
+    const missingLocalPhoto = !previous && !next && existing?.preset === 'photo'
+    if (background?.preset === 'photo' && !missingLocalPhoto && !validPhoto(next))
+      throw new Error('请选择本机图片')
+    if (previous !== next) {
+      await applyStoragePatch({ [key]: next })
+      if (
+        owner !== ownerId.value ||
+        current !== config.value ||
+        (space && !current.workspaces.includes(space))
+      ) {
+        await applyStoragePatch({ [key]: previous })
+        throw new Error('工作区已切换，请重试')
+      }
+    }
+    if (space && appearance) space.appearance = appearance
+    else if (background) current.background = background
+    saveLayout()
+  }
+
   function setActiveWorkspace(id: string) {
     if (!config.value.workspaces.some((item) => item.id === id)) return
     config.value.activeWorkspaceId = id
@@ -461,6 +532,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       id: createId(),
       name: normalizeWorkspaceName(name, `工作区 ${config.value.workspaces.length + 1}`),
       items: [],
+      appearance: normalizeAppearance(),
     }
     config.value.workspaces.push(workspace)
     config.value.activeWorkspaceId = workspace.id
@@ -469,7 +541,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function exportActiveWorkspace(): WorkspaceTemplateData {
+    const appearance = normalizeAppearance(activeWorkspace.value.appearance)
+    if (appearance.background?.preset === 'photo') delete appearance.background
     return {
+      appearance,
       version: 1,
       name: activeWorkspace.value.name,
       appKeys: activeWorkspace.value.items.map((item) => item.appKey),
@@ -486,6 +561,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const workspace: WorkspaceDefinition = {
       id: createId(),
       name: normalizeWorkspaceName(template.name, '导入的工作区'),
+      appearance: normalizeAppearance(template.appearance),
       items: appKeys.map((appKey) => ({ appKey })),
     }
     config.value.workspaces.push(workspace)
@@ -506,6 +582,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (config.value.workspaces.length <= 1) return false
     const index = config.value.workspaces.findIndex((item) => item.id === id)
     if (index < 0) return false
+    if (getStorage(photoKey(id))) removeStorage(photoKey(id))
     config.value.workspaces.splice(index, 1)
     if (config.value.activeWorkspaceId === id) {
       config.value.activeWorkspaceId = config.value.workspaces[Math.max(0, index - 1)].id
@@ -524,16 +601,19 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return !!activeWorkspace.value?.items.some((item) => item.appKey === appKey)
   }
 
-  function toggleApp(appKey: string, enabled?: boolean) {
-    if (!activeWorkspace.value || !APP_KEY_RE.test(appKey)) return
-    const index = activeWorkspace.value.items.findIndex((item) => item.appKey === appKey)
-    const shouldAdd = enabled ?? index < 0
-    if (shouldAdd && index < 0) {
-      activeWorkspace.value.items.push({ appKey })
-    } else if (!shouldAdd && index >= 0) {
-      activeWorkspace.value.items.splice(index, 1)
-    }
+  function setWorkspaceApp(id: string, appKey: string, enabled: boolean) {
+    const space = config.value.workspaces.find((item) => item.id === id)
+    if (!space || !APP_KEY_RE.test(appKey)) return
+    const index = space.items.findIndex((item) => item.appKey === appKey)
+    if (enabled === (index >= 0)) return
+    if (enabled) space.items.push({ appKey })
+    else space.items.splice(index, 1)
+    if (!config.value.knownApps.includes(appKey)) config.value.knownApps.push(appKey)
     saveLayout()
+  }
+
+  function toggleApp(appKey: string, enabled = !hasApp(appKey)) {
+    setWorkspaceApp(config.value.activeWorkspaceId, appKey, enabled)
   }
 
   function recordRecent(appKey: string) {
@@ -587,6 +667,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     deleteCloudWorkspace,
     pushToServer,
     switchToGuest,
+    getPhoto,
+    saveAppearance,
     setActiveWorkspace,
     setWorkspaceOrder,
     updatePreferences,
@@ -598,6 +680,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     setActiveItems,
     hasApp,
     toggleApp,
+    setWorkspaceApp,
     recordRecent,
     reconcileAvailableApps,
   }

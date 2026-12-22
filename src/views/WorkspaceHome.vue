@@ -7,55 +7,71 @@ import {
   onActivated,
   onDeactivated,
   onMounted,
-  onUnmounted,
+  shallowRef,
   ref,
   watch,
 } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { Check, Ellipsis, GripVertical, Moon, Plus, Search, Settings, Sun, Zap } from '@lucide/vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import {
+  ArrowUpToLine,
+  SwatchBook,
+  History,
+  BookOpen,
+  CircleMinus,
+  Globe,
+  LayoutGrid,
+  Pencil,
+  SlidersHorizontal,
+  Store,
+  Trash2,
+  X,
+  Check,
+  Ellipsis,
+  GripVertical,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  Zap,
+} from '@lucide/vue'
+import { marks, accentStyle, surfaceStyle } from './workspace/appearance'
+import './workspace/wallpaper.css'
+import type { AppearancePreview } from '@/lib/workspace-appearance'
 import { APP_MODULES } from '@/config'
-import type { AppModule } from '@/config'
-import type { WorkspaceItem } from '@/stores/workspace'
+import EmptyState from '@/components/common/EmptyState.vue'
+import AppIcon from '@/components/business/AppIcon.vue'
+import { filterApps, type WorkspaceApp } from '@/lib/app-search'
 import { useAuthStore } from '@/stores/auth'
 import { useCloudSyncStore } from '@/stores/cloudSync'
 import { useMarketStore } from '@/stores/market'
-import { MAX_WORKSPACE_NAME_LENGTH, useWorkspaceStore } from '@/stores/workspace'
+import {
+  MAX_WORKSPACES,
+  MAX_WORKSPACE_NAME_LENGTH,
+  type WorkspaceDefinition,
+  useWorkspaceStore,
+} from '@/stores/workspace'
 import LoginDropdown from '@/components/business/LoginDropdown.vue'
-import NotificationCenter from '@/components/business/NotificationCenter.vue'
 import Modal from '@/components/common/Modal.vue'
 import draggable from 'vuedraggable'
 import { useTheme } from '@/composables/useTheme'
 import { useConfirm } from '@/composables/useConfirm'
-import { openCommandPalette } from '@/lib/command-palette'
+import { openCommandPalette, useCommandPaletteQuery } from '@/lib/command-palette'
 import { resolveCloudSyncStatus } from '@/lib/cloud-sync-status'
 import { moveWithin } from '@/lib/reorder'
 import { useDataManager } from '@/composables/useDataManager'
 
 defineOptions({ name: 'WorkspaceHomeView' })
 
-interface LaunchableApp extends AppModule {
-  appKey: string
-  source: 'builtin' | 'market'
-}
-
-interface DisplayItem extends WorkspaceItem {
-  app: LaunchableApp
-}
-
-interface ContextMenuState {
-  visible: boolean
-  x: number
-  y: number
-  appKey: string
-}
-
-interface WorkspaceContextMenuState {
-  visible: boolean
-  x: number
-  y: number
-  workspaceId: string
-}
-
+const WorkspaceAppManager = defineAsyncComponent(
+  () => import('./workspace/WorkspaceAppManager.vue'),
+)
+const NotificationCenter = defineAsyncComponent(
+  () => import('@/components/business/NotificationCenter.vue'),
+)
+const WorkspacePersonalization = defineAsyncComponent(
+  () => import('./workspace/WorkspacePersonalization.vue'),
+)
 const WorkspaceSettings = defineAsyncComponent(
   () => import('@/components/business/WorkspaceSettings.vue'),
 )
@@ -81,24 +97,62 @@ workspaceStore.init()
 const query = ref('')
 const showGlobalSettings = ref(false)
 const showAppManager = ref(false)
-const appManagerQuery = ref('')
+const organizing = ref(false)
+const customize = ref<'space' | 'home'>()
+const preview = shallowRef<AppearancePreview>()
+const active = computed(() => workspaceStore.activeWorkspace)
+const look = computed(() => preview.value?.appearance ?? active.value.appearance)
+function workspaceIcon(space: WorkspaceDefinition) {
+  return marks[space.id === active.value.id ? look.value.icon : space.appearance.icon][1]
+}
+const compact = computed(
+  () => (look.value.cardDensity ?? workspaceStore.config.preferences.cardDensity) === 'compact',
+)
+const showDescriptions = computed(
+  () =>
+    look.value.layout !== 'icons' &&
+    (look.value.showAppDescriptions ?? workspaceStore.config.preferences.showAppDescriptions),
+)
+const wallpaper = computed(() => {
+  if (preview.value) return preview.value
+  const custom = look.value.background
+  const background = custom ?? workspaceStore.config.background
+  const photo =
+    background.preset === 'photo'
+      ? workspaceStore.getPhoto(custom ? active.value.id : undefined)
+      : ''
+  return { background, photo }
+})
+const pageStyle = computed(() => ({
+  ...surfaceStyle(wallpaper.value.background, wallpaper.value.photo),
+  ...accentStyle(look.value.color),
+  '--space-columns': look.value.columns || undefined,
+}))
+const hasWallpaper = computed(() => pageStyle.value['--wallpaper-image'] !== 'none')
+function closeCustomization() {
+  customize.value = undefined
+  preview.value = undefined
+}
+function openCustomization(scope: 'space' | 'home') {
+  dismissMenu()
+  showGlobalSettings.value = false
+  customize.value = scope
+}
+watch([active, () => workspaceStore.ownerId], closeCustomization)
+const hasQuery = computed(() => !!query.value.trim())
+useCommandPaletteQuery(query)
+const searchField = ref<HTMLInputElement>()
+const tabBar = ref<HTMLElement>()
+const organizeButton = ref<HTMLButtonElement>()
 const showWorkspaceEditor = ref(false)
 const workspaceEditorMode = ref<'create' | 'edit'>('create')
 const workspaceName = ref('')
-const contextMenu = ref<ContextMenuState>({ visible: false, x: 0, y: 0, appKey: '' })
-const workspaceContextMenu = ref<WorkspaceContextMenuState>({
-  visible: false,
-  x: 0,
-  y: 0,
-  workspaceId: '',
-})
 const logoClickTimes: number[] = []
 
-const allApps = computed<LaunchableApp[]>(() => [
+const allApps = computed<WorkspaceApp[]>(() => [
   ...APP_MODULES.filter((app) => !app.devOnly || import.meta.env.DEV).map((app) => ({
     ...app,
     appKey: `builtin:${app.id}`,
-    source: 'builtin' as const,
   })),
   ...marketStore.installedApps.map((app) => ({
     id: app.id,
@@ -107,29 +161,24 @@ const allApps = computed<LaunchableApp[]>(() => [
     route: app.route,
     description: app.description,
     appKey: `market:${app.id}`,
-    source: 'market' as const,
   })),
 ])
 
-const appMap = computed(() => new Map(allApps.value.map((app) => [app.appKey, app])))
-const normalizedQuery = computed(() => query.value.trim().toLowerCase())
-
-const displayItems = computed<DisplayItem[]>(() => {
-  const text = normalizedQuery.value
-  return (workspaceStore.activeWorkspace?.items || [])
-    .map((item) => ({ ...item, app: appMap.value.get(item.appKey) }))
-    .filter((item): item is WorkspaceItem & { app: LaunchableApp } => !!item.app)
-    .filter(
-      (item) => !text || `${item.app.name} ${item.app.description}`.toLowerCase().includes(text),
-    )
+const workspaceApps = computed(() => {
+  const apps = new Map(allApps.value.map((app) => [app.appKey, app]))
+  return workspaceStore.activeWorkspace.items
+    .map(({ appKey }) => apps.get(appKey))
+    .filter((app): app is WorkspaceApp => !!app)
 })
-
-const managerApps = computed(() => {
-  const text = appManagerQuery.value.trim().toLowerCase()
-  return allApps.value.filter(
-    (app) => !text || `${app.name} ${app.description}`.toLowerCase().includes(text),
-  )
+const recentApps = computed(() => {
+  if (!look.value.showRecent || organizing.value || hasQuery.value) return []
+  const visible = new Map(workspaceApps.value.map((app) => [app.appKey, app]))
+  return workspaceStore.config.recentApps
+    .map(({ appKey }) => visible.get(appKey))
+    .filter((app): app is WorkspaceApp => !!app)
+    .slice(0, 5)
 })
+const displayApps = computed(() => filterApps(workspaceApps.value, query.value))
 
 const cloudSyncStatus = computed(() =>
   resolveCloudSyncStatus({
@@ -159,72 +208,117 @@ watch(
   { immediate: true },
 )
 
-const launchApp = (app: LaunchableApp) => {
-  workspaceStore.recordRecent(app.appKey)
-  router.push(app.route)
+function clearSearch() {
+  query.value = ''
+  searchField.value?.focus()
 }
 
-const reorderItems = (items: DisplayItem[]) => {
-  if (normalizedQuery.value) return
-  workspaceStore.setActiveItems(items.map((item) => ({ appKey: item.appKey })))
+function setOrganizing(active: boolean) {
+  if (organizing.value === active) return
+  organizing.value = active
+  if (active) query.value = ''
+  void nextTick(() => organizeButton.value?.focus({ preventScroll: true }))
 }
 
-/** 键盘排序复用拖拽的数据更新逻辑。 */
-const moveCardByKeyboard = (event: KeyboardEvent, appKey: string, delta: number) => {
-  const index = displayItems.value.findIndex((item) => item.appKey === appKey)
-  const next = moveWithin(displayItems.value, index, delta)
+function reorderApps(apps: WorkspaceApp[]) {
+  if (hasQuery.value) return
+  // 其他设备安装的应用可能暂时不可见，只替换本机可见的位置。
+  const keys = new Set(workspaceApps.value.map((app) => app.appKey))
+  if (apps.length !== keys.size || apps.some((app) => !keys.has(app.appKey))) return
+  let i = 0
+  workspaceStore.setActiveItems(
+    workspaceStore.activeWorkspace.items.map((item) =>
+      keys.has(item.appKey) ? { appKey: apps[i++].appKey } : item,
+    ),
+  )
+}
+
+function moveByKeyboard(event: KeyboardEvent, appKey: string, delta: number) {
+  if (hasQuery.value) return
+  const index = displayApps.value.findIndex((app) => app.appKey === appKey)
+  const next = moveWithin(displayApps.value, index, delta)
   if (!next) return
-
-  const handle = event.currentTarget as HTMLElement
-  reorderItems(next)
-  // 元素本身没被重建（key 未变），但 DOM 移动会丢失焦点，补回来才能连续按键。
+  const handle = event.target as HTMLElement
+  reorderApps(next)
   void nextTick(() => handle.focus())
 }
 
-const openContextMenu = (event: MouseEvent, appKey: string) => {
-  event.preventDefault()
-  event.stopPropagation()
-  contextMenu.value = {
-    visible: true,
-    x: Math.min(event.clientX, window.innerWidth - 210),
-    y: Math.min(event.clientY, window.innerHeight - 190),
-    appKey,
+const menuPanel = ref<HTMLElement>()
+const menu = shallowRef<{ appKey?: string; trigger: HTMLElement; left: number; top: number }>()
+function closeMenu() {
+  menu.value = undefined
+}
+
+function dismissMenu() {
+  menu.value?.trigger.focus({ preventScroll: true })
+  closeMenu()
+}
+
+async function openMenu(event: MouseEvent, appKey?: string) {
+  const trigger = event.currentTarget as HTMLElement
+  if (menu.value?.trigger === trigger && event.type === 'click') {
+    closeMenu()
+    return
   }
-  workspaceContextMenu.value.visible = false
-}
-
-const closeContextMenu = () => {
-  contextMenu.value.visible = false
-  workspaceContextMenu.value.visible = false
-}
-
-const openWorkspaceContextMenu = (event: MouseEvent, workspaceId: string) => {
-  event.preventDefault()
-  event.stopPropagation()
-  workspaceStore.setActiveWorkspace(workspaceId)
-  contextMenu.value.visible = false
-  workspaceContextMenu.value = {
-    visible: true,
-    x: Math.min(event.clientX, window.innerWidth - 180),
-    y: Math.min(event.clientY, window.innerHeight - 120),
-    workspaceId,
+  const rect = trigger.getBoundingClientRect()
+  const pointer = event.type === 'contextmenu' && !!(event.clientX || event.clientY)
+  const top = pointer ? event.clientY : rect.bottom + 6
+  menu.value = { appKey, trigger, left: 0, top: 0 }
+  await nextTick()
+  const panel = menuPanel.value
+  if (!panel || menu.value?.trigger !== trigger) return
+  const { width, height } = panel.getBoundingClientRect()
+  const x = pointer ? event.clientX : rect.right - width
+  const y = top + height + 8 < window.innerHeight ? top : (pointer ? top : rect.top) - height - 6
+  menu.value = {
+    ...menu.value,
+    left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+    top: Math.max(8, y),
   }
+  panel.querySelector('button')?.focus({ preventScroll: true })
 }
 
-const removeFromWorkspace = () => {
-  workspaceStore.toggleApp(contextMenu.value.appKey, false)
-  closeContextMenu()
+watch(
+  () => !!menu.value,
+  (visible, _, onCleanup) => {
+    if (!visible) return
+    const onOutside = (event: Event) => {
+      const target = event.target as Node
+      if (!menuPanel.value?.contains(target) && !menu.value?.trigger.contains(target)) closeMenu()
+    }
+    document.addEventListener('pointerdown', onOutside, true)
+    document.addEventListener('focusin', onOutside)
+    document.addEventListener('scroll', closeMenu, true)
+    window.addEventListener('resize', closeMenu)
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', onOutside, true)
+      document.removeEventListener('focusin', onOutside)
+      document.removeEventListener('scroll', closeMenu, true)
+      window.removeEventListener('resize', closeMenu)
+    })
+  },
+)
+
+function openWorkspaceMenu(event: MouseEvent, id: string) {
+  workspaceStore.setActiveWorkspace(id)
+  void openMenu(event)
 }
 
-const moveAppToFront = () => {
-  const items = [...(workspaceStore.activeWorkspace?.items || [])]
-  const index = items.findIndex((item) => item.appKey === contextMenu.value.appKey)
-  if (index > 0) {
-    const [item] = items.splice(index, 1)
-    items.unshift(item)
-    workspaceStore.setActiveItems(items)
-  }
-  closeContextMenu()
+function moveAppToFront() {
+  const index = displayApps.value.findIndex((app) => app.appKey === menu.value?.appKey)
+  const next = moveWithin(displayApps.value, index, -index)
+  if (next && index > 0) reorderApps(next)
+  dismissMenu()
+}
+
+function removeApp(appKey: string) {
+  workspaceStore.toggleApp(appKey, false)
+  closeMenu()
+}
+
+function openAppManager() {
+  dismissMenu()
+  showAppManager.value = true
 }
 
 const openCreateWorkspace = () => {
@@ -234,21 +328,10 @@ const openCreateWorkspace = () => {
 }
 
 const openEditWorkspace = () => {
+  dismissMenu()
   workspaceEditorMode.value = 'edit'
   workspaceName.value = workspaceStore.activeWorkspace?.name || ''
   showWorkspaceEditor.value = true
-}
-
-const editWorkspaceFromMenu = () => {
-  workspaceStore.setActiveWorkspace(workspaceContextMenu.value.workspaceId)
-  closeContextMenu()
-  openEditWorkspace()
-}
-
-const deleteWorkspaceFromMenu = async () => {
-  workspaceStore.setActiveWorkspace(workspaceContextMenu.value.workspaceId)
-  closeContextMenu()
-  await deleteCurrentWorkspace()
 }
 
 const saveWorkspace = () => {
@@ -261,6 +344,7 @@ const saveWorkspace = () => {
 }
 
 const deleteCurrentWorkspace = async () => {
+  dismissMenu()
   const current = workspaceStore.activeWorkspace
   if (!current || workspaceStore.config.workspaces.length <= 1) return
   const ok = await confirm(`确定删除工作区“${current.name}”吗？应用本身不会被卸载。`)
@@ -285,7 +369,9 @@ const openSyncSettings = () => {
 const openRequestedPanel = (panel: unknown) => {
   let handled = true
   if (panel === 'settings') showGlobalSettings.value = true
-  else if (panel === 'organize') showAppManager.value = true
+  else if (panel === 'personalize') openCustomization('space')
+  else if (panel === 'background') openCustomization('home')
+  else if (panel === 'organize') setOrganizing(true)
   else if (panel === 'create-workspace') openCreateWorkspace()
   else handled = false
   if (handled && route.query.panel) void router.replace('/')
@@ -306,53 +392,43 @@ const handleLogoClick = () => {
   }
 }
 
-let documentClickListenerActive = false
-
-function attachDocumentClickListener() {
-  if (documentClickListenerActive) return
-  document.addEventListener('click', closeContextMenu)
-  documentClickListenerActive = true
+function revealActiveTab() {
+  tabBar.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
-
-function detachDocumentClickListener() {
-  if (!documentClickListenerActive) return
-  document.removeEventListener('click', closeContextMenu)
-  documentClickListenerActive = false
-}
+watch(() => workspaceStore.config.activeWorkspaceId, revealActiveTab, { flush: 'post' })
 
 onMounted(() => marketStore.refreshInstalledMeta())
-
 onActivated(() => {
-  attachDocumentClickListener()
   openRequestedPanel(route.query.panel)
+  revealActiveTab()
 })
 
 onDeactivated(() => {
+  closeCustomization()
   showGlobalSettings.value = false
   showAppManager.value = false
   showWorkspaceEditor.value = false
   showDataManager.value = false
-  closeContextMenu()
-  detachDocumentClickListener()
+  organizing.value = false
+  closeMenu()
 })
-
-onUnmounted(detachDocumentClickListener)
 </script>
 
 <template>
   <div
-    class="workspace-page"
+    class="workspace-page workspace-scene"
+    :style="pageStyle"
+    :data-layout="look.layout"
     :class="{
-      'compact-cards': workspaceStore.config.preferences.cardDensity === 'compact',
-      'hide-app-descriptions': !workspaceStore.config.preferences.showAppDescriptions,
+      'compact-cards': compact,
+      'custom-columns': look.layout !== 'list' && !!look.columns,
+      'has-wallpaper': hasWallpaper,
+      'hide-app-descriptions': !showDescriptions,
+      organizing,
     }"
+    @keydown.esc="!$event.isComposing && setOrganizing(false)"
   >
-    <div class="page-atmosphere" aria-hidden="true">
-      <span class="orb orb-one"></span>
-      <span class="orb orb-two"></span>
-      <span class="grid-texture"></span>
-    </div>
-
+    <div v-if="hasWallpaper" class="workspace-paper" aria-hidden="true"></div>
     <header class="topbar">
       <button
         class="brand"
@@ -360,30 +436,45 @@ onUnmounted(detachDocumentClickListener)
         aria-label="VueChest 数据管理入口"
         @click="handleLogoClick"
       >
-        <span class="brand-mark"><Zap :size="24" aria-hidden="true" /></span>
-        <span class="brand-copy">
-          <strong>应用中心</strong>
-        </span>
+        <span class="brand-mark"><Zap :size="23" fill="currentColor" aria-hidden="true" /></span>
+        VueChest
       </button>
 
       <div class="command-trigger">
-        <Search class="command-search-icon" :size="17" aria-hidden="true" />
-        <input v-model="query" type="search" placeholder="搜索应用..." aria-label="搜索应用" />
-        <button type="button" title="打开全局搜索" @click="openCommandPalette()">
-          {{ commandShortcut }}
+        <Search :size="18" aria-hidden="true" />
+        <input
+          ref="searchField"
+          v-model="query"
+          type="search"
+          placeholder="搜索应用"
+          aria-label="搜索应用"
+          autocomplete="off"
+          @keydown.enter="!$event.isComposing && openCommandPalette(query)"
+          @keydown.esc.stop="!$event.isComposing && (query = '')"
+        />
+        <button v-if="query" class="clear-search" aria-label="清除筛选" @click="clearSearch">
+          <X :size="16" aria-hidden="true" />
+        </button>
+        <button
+          class="global-search"
+          title="全局搜索"
+          aria-label="全局搜索"
+          @click="openCommandPalette(query)"
+        >
+          <kbd>{{ commandShortcut }}</kbd>
+          <Globe :size="17" aria-hidden="true" />
+          <span>全局</span>
         </button>
       </div>
 
       <nav class="top-actions" aria-label="全局导航">
-        <button
-          class="icon-action"
-          title="全局设置"
-          aria-label="全局设置"
-          aria-haspopup="dialog"
-          @click="showGlobalSettings = true"
-        >
-          <Settings :size="18" aria-hidden="true" />
-        </button>
+        <RouterLink class="nav-link" to="/market" title="应用市场" aria-label="应用市场">
+          <Store :size="18" aria-hidden="true" /><span>应用市场</span>
+        </RouterLink>
+        <DocEntryButton class="nav-link" title="文档" aria-label="文档">
+          <BookOpen :size="18" aria-hidden="true" /><span>文档</span>
+        </DocEntryButton>
+        <span class="divider" aria-hidden="true"></span>
         <button
           class="icon-action"
           :title="isDark ? '切换亮色模式' : '切换暗色模式'"
@@ -393,139 +484,176 @@ onUnmounted(detachDocumentClickListener)
           <component :is="isDark ? Sun : Moon" :size="18" aria-hidden="true" />
         </button>
         <button
-          class="text-action market-action"
-          aria-label="应用市场"
-          @click="router.push('/market')"
+          class="icon-action"
+          title="全局设置"
+          aria-label="全局设置"
+          aria-haspopup="dialog"
+          @click="showGlobalSettings = true"
         >
-          <span class="market-label-full">应用市场</span>
-          <span class="market-label-short">市场</span>
+          <Settings :size="18" aria-hidden="true" />
         </button>
-        <DocEntryButton class="text-action docs-action">文档</DocEntryButton>
-        <NotificationCenter />
+        <NotificationCenter v-if="authStore.isAuthenticated" />
         <LoginDropdown />
       </nav>
     </header>
 
-    <main class="workspace-shell">
+    <div class="workspace-shell">
       <section
-        v-if="workspaceStore.config.preferences.showWorkspaceBar"
+        v-if="workspaceStore.config.preferences.showWorkspaceBar || organizing"
         class="workspace-bar"
         aria-label="工作区切换"
       >
-        <div class="workspace-tabs-wrap">
+        <div ref="tabBar" class="workspace-tabs-wrap">
           <draggable
             :model-value="workspaceStore.config.workspaces"
             item-key="id"
             class="workspace-tabs"
-            ghost-class="workspace-tab-ghost"
-            chosen-class="workspace-tab-chosen"
-            :animation="180"
+            ghost-class="drag-ghost"
+            :animation="160"
+            :delay="200"
+            :delay-on-touch-only="true"
             @update:model-value="workspaceStore.setWorkspaceOrder"
           >
             <template #item="{ element: space }">
               <button
                 class="workspace-tab"
                 :class="{ active: workspaceStore.config.activeWorkspaceId === space.id }"
-                title="拖动调整顺序，右键管理"
+                :aria-pressed="workspaceStore.config.activeWorkspaceId === space.id"
+                :title="space.name"
                 @click="workspaceStore.setActiveWorkspace(space.id)"
-                @contextmenu="openWorkspaceContextMenu($event, space.id)"
+                @contextmenu.prevent="openWorkspaceMenu($event, space.id)"
               >
-                {{ space.name }}
+                <component :is="workspaceIcon(space)" :size="17" aria-hidden="true" />
+                <span>{{ space.name }}</span>
               </button>
             </template>
           </draggable>
           <button
-            class="add-workspace"
+            v-if="!organizing"
+            class="icon-action add-workspace"
             title="新建工作区"
             aria-label="新建工作区"
-            :disabled="workspaceStore.config.workspaces.length >= 8"
+            :disabled="workspaceStore.config.workspaces.length >= MAX_WORKSPACES"
             @click="openCreateWorkspace"
           >
             <Plus :size="18" aria-hidden="true" />
           </button>
         </div>
         <div class="workspace-tools">
-          <button @click="openEditWorkspace">设置</button>
-          <button class="primary-tool" @click="showAppManager = true">整理应用</button>
+          <button v-if="organizing" class="tool-button" @click="openAppManager">
+            <Plus :size="16" aria-hidden="true" />添加应用
+          </button>
+          <button
+            v-else
+            class="icon-action"
+            title="工作区菜单"
+            aria-label="工作区菜单"
+            :aria-expanded="!!menu && !menu.appKey"
+            @click="openMenu($event)"
+          >
+            <Ellipsis :size="19" aria-hidden="true" />
+          </button>
+          <button
+            ref="organizeButton"
+            class="tool-button organize-button"
+            :aria-label="organizing ? '完成整理' : '整理应用'"
+            @click="setOrganizing(!organizing)"
+          >
+            <component :is="organizing ? Check : SlidersHorizontal" :size="16" aria-hidden="true" />
+            {{ organizing ? '完成' : '整理' }}
+          </button>
         </div>
       </section>
 
-      <section class="apps-section">
+      <nav v-if="recentApps.length" class="recent-apps" aria-label="最近使用">
+        <span><History :size="15" aria-hidden="true" />最近使用</span>
+        <RouterLink v-for="app in recentApps" :key="app.appKey" :to="app.route">
+          <AppIcon :app-key="app.appKey" :icon="app.icon" :size="23" /><span>{{ app.name }}</span>
+        </RouterLink>
+      </nav>
+      <section class="apps-section" aria-label="工作区应用">
         <draggable
-          v-if="displayItems.length"
-          :model-value="displayItems"
+          v-if="displayApps.length"
+          :model-value="displayApps"
           item-key="appKey"
           class="app-grid"
           ghost-class="drag-ghost"
-          chosen-class="drag-chosen"
           handle=".drag-handle"
-          :disabled="!!normalizedQuery"
-          :animation="220"
-          @update:model-value="reorderItems"
+          :disabled="hasQuery"
+          :animation="180"
+          @update:model-value="reorderApps"
         >
-          <template #item="{ element, index }">
+          <template #item="{ element: app }">
             <article
               class="app-card"
-              :style="{ '--card-order': index }"
-              @click="launchApp(element.app)"
-              @contextmenu="openContextMenu($event, element.appKey)"
+              @contextmenu.prevent="openMenu($event, app.appKey)"
+              @keydown.alt.up.prevent="moveByKeyboard($event, app.appKey, -1)"
+              @keydown.alt.down.prevent="moveByKeyboard($event, app.appKey, 1)"
             >
-              <div class="card-topline">
-                <div class="card-controls">
-                  <button
-                    class="drag-handle"
-                    title="拖动排序，或用 Alt+↑/↓ 移动"
-                    :aria-label="`调整「${element.app.name}」的位置：拖动，或按 Alt 加上下方向键`"
-                    @click.stop
-                    @keydown.alt.up.prevent="moveCardByKeyboard($event, element.appKey, -1)"
-                    @keydown.alt.down.prevent="moveCardByKeyboard($event, element.appKey, 1)"
-                  >
-                    <GripVertical :size="16" aria-hidden="true" />
-                  </button>
-                  <button
-                    class="card-menu"
-                    title="更多操作"
-                    aria-label="更多操作"
-                    @click="openContextMenu($event, element.appKey)"
-                  >
-                    <Ellipsis :size="16" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-              <div class="card-main">
-                <span class="app-icon">{{ element.app.icon }}</span>
-                <div class="app-copy">
-                  <h3>{{ element.app.name }}</h3>
-                  <p v-if="workspaceStore.config.preferences.showAppDescriptions">
-                    {{ element.app.description }}
-                  </p>
-                </div>
-              </div>
+              <component
+                :is="organizing ? 'div' : RouterLink"
+                :to="organizing ? undefined : app.route"
+                class="card-main"
+                :aria-label="app.name"
+                :title="app.name"
+                draggable="false"
+              >
+                <AppIcon :app-key="app.appKey" :icon="app.icon" />
+                <strong>{{ app.name }}</strong>
+                <span v-if="showDescriptions" class="description">
+                  {{ app.summary || app.description }}
+                </span>
+              </component>
+              <button
+                v-if="!hasQuery"
+                class="card-control drag-handle"
+                title="拖动排序，或用 Alt+↑/↓ 移动"
+                :aria-label="`调整「${app.name}」的位置：拖动，或按 Alt 加上下方向键`"
+                :tabindex="organizing ? 0 : -1"
+              >
+                <GripVertical :size="17" aria-hidden="true" />
+              </button>
+              <button
+                v-if="organizing"
+                class="card-control remove-app"
+                :aria-label="`从工作区移除「${app.name}」`"
+                title="从工作区移除"
+                @click="removeApp(app.appKey)"
+              >
+                <CircleMinus :size="18" aria-hidden="true" />
+              </button>
+              <button
+                v-else
+                class="card-control card-menu"
+                :aria-label="`${app.name}更多操作`"
+                :aria-expanded="menu?.appKey === app.appKey"
+                title="更多操作"
+                @click="openMenu($event, app.appKey)"
+              >
+                <Ellipsis :size="18" aria-hidden="true" />
+              </button>
             </article>
           </template>
         </draggable>
-
-        <div v-else class="empty-workspace">
-          <span class="empty-symbol">
-            <component :is="normalizedQuery ? Search : Plus" :size="24" aria-hidden="true" />
-          </span>
-          <h3>{{ normalizedQuery ? '没有匹配的应用' : '这个工作区还是空的' }}</h3>
-          <p>
-            {{
-              normalizedQuery
-                ? '换个关键词试试，或使用全局搜索。'
-                : '从已安装应用中挑选一些放进来。'
-            }}
-          </p>
-          <button v-if="normalizedQuery" @click="query = ''">清除筛选</button>
-          <button v-else @click="showAppManager = true">添加应用</button>
-        </div>
+        <EmptyState
+          v-else
+          :icon="hasQuery ? Search : LayoutGrid"
+          :title="hasQuery ? '没有匹配的应用' : '这个工作区还是空的'"
+        >
+          <div class="empty-actions" v-if="hasQuery">
+            <button class="tool-button" @click="clearSearch">清除筛选</button>
+            <button class="tool-button" @click="openCommandPalette(query)">全局搜索</button>
+          </div>
+          <button v-else-if="!organizing" class="tool-button" @click="openAppManager">
+            <Plus :size="16" />添加应用
+          </button>
+        </EmptyState>
       </section>
-    </main>
+    </div>
 
     <footer class="page-footer">
-      <span
-        >{{ workspaceStore.activeWorkspace?.items.length || 0 }} 个应用 ·
+      <span aria-live="polite"
+        >{{ displayApps.length }} 个应用 ·
         {{ workspaceStore.config.workspaces.length }} 个工作区</span
       >
       <button
@@ -539,71 +667,52 @@ onUnmounted(detachDocumentClickListener)
     </footer>
 
     <div
-      v-if="contextMenu.visible"
+      v-if="menu"
+      ref="menuPanel"
       class="context-menu"
-      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
-      @click.stop
+      :style="{ left: menu.left + 'px', top: menu.top + 'px' }"
+      @keydown.esc.stop.prevent="dismissMenu"
     >
-      <button @click="moveAppToFront">移到当前工作区最前</button>
-      <button class="danger" @click="removeFromWorkspace">从当前工作区移除</button>
+      <template v-if="menu.appKey">
+        <button v-if="!hasQuery && menu.appKey !== displayApps[0]?.appKey" @click="moveAppToFront">
+          <ArrowUpToLine :size="16" />移到最前
+        </button>
+        <button class="danger" @click="removeApp(menu.appKey)">
+          <CircleMinus :size="16" />从工作区移除
+        </button>
+      </template>
+      <template v-else>
+        <button @click="openAppManager"><LayoutGrid :size="16" />管理应用</button>
+        <button @click="openCustomization('space')"><SwatchBook :size="16" />工作区个性化</button>
+        <button @click="openEditWorkspace"><Pencil :size="16" />重命名工作区</button>
+        <button
+          v-if="workspaceStore.config.workspaces.length > 1"
+          class="danger"
+          @click="deleteCurrentWorkspace"
+        >
+          <Trash2 :size="16" />删除工作区
+        </button>
+      </template>
     </div>
 
-    <div
-      v-if="workspaceContextMenu.visible"
-      class="context-menu workspace-context-menu"
-      :style="{ left: `${workspaceContextMenu.x}px`, top: `${workspaceContextMenu.y}px` }"
-      @click.stop
-    >
-      <button @click="editWorkspaceFromMenu">重命名工作区</button>
-      <button
-        v-if="workspaceStore.config.workspaces.length > 1"
-        class="danger"
-        @click="deleteWorkspaceFromMenu"
-      >
-        删除工作区
-      </button>
-    </div>
-
+    <WorkspacePersonalization
+      v-if="customize"
+      :key="customize"
+      :scope="customize"
+      @preview="preview = $event"
+      @close="closeCustomization"
+    />
     <WorkspaceSettings
       v-if="showGlobalSettings"
       v-model:open="showGlobalSettings"
+      @customize="openCustomization"
       @navigate="openSettingsPage"
     />
-
-    <Modal v-model:open="showAppManager" title="整理当前工作区" width="min(720px, 94vw)">
-      <div class="manager-toolbar">
-        <strong>{{ workspaceStore.activeWorkspace?.name }}</strong>
-        <input v-model="appManagerQuery" type="search" placeholder="搜索已安装应用" />
-      </div>
-      <div class="manager-list">
-        <button
-          v-for="app in managerApps"
-          :key="app.appKey"
-          class="manager-item"
-          :class="{ selected: workspaceStore.hasApp(app.appKey) }"
-          :aria-pressed="workspaceStore.hasApp(app.appKey)"
-          @click="workspaceStore.toggleApp(app.appKey)"
-        >
-          <span class="manager-icon">{{ app.icon }}</span>
-          <span class="manager-copy">
-            <strong>{{ app.name }}</strong>
-            <small>{{ app.description }}</small>
-          </span>
-          <span class="checkmark">
-            <component
-              :is="workspaceStore.hasApp(app.appKey) ? Check : Plus"
-              :size="15"
-              aria-hidden="true"
-            />
-          </span>
-        </button>
-      </div>
-    </Modal>
-
+    <WorkspaceAppManager v-if="showAppManager" v-model:open="showAppManager" :apps="allApps" />
     <Modal
       v-model:open="showWorkspaceEditor"
-      :icon="workspaceEditorMode === 'create' ? Plus : Settings"
-      :title="workspaceEditorMode === 'create' ? '新建工作区' : '工作区设置'"
+      :icon="workspaceEditorMode === 'create' ? Plus : Pencil"
+      :title="workspaceEditorMode === 'create' ? '新建工作区' : '重命名工作区'"
       width="min(460px, 94vw)"
     >
       <form :id="workspaceFormId" class="workspace-form" @submit.prevent="saveWorkspace">
@@ -613,20 +722,11 @@ onUnmounted(detachDocumentClickListener)
             v-model="workspaceName"
             type="text"
             :maxlength="MAX_WORKSPACE_NAME_LENGTH"
-            placeholder="例如：📚 学习"
             autofocus
           />
         </label>
       </form>
       <template #footer>
-        <button
-          v-if="workspaceEditorMode === 'edit' && workspaceStore.config.workspaces.length > 1"
-          class="vc-modal-action danger modal-delete-button"
-          type="button"
-          @click="deleteCurrentWorkspace"
-        >
-          删除工作区
-        </button>
         <button class="vc-modal-action" type="button" @click="showWorkspaceEditor = false">
           取消
         </button>
@@ -647,1472 +747,695 @@ onUnmounted(detachDocumentClickListener)
 
 <style scoped>
 .workspace-page {
-  --desk-primary: #667eea;
-  --desk-secondary: #764ba2;
-  position: relative;
+  --gutter: clamp(24px, 5vw, 80px);
+  --ink: color-mix(in srgb, var(--text-primary) 75%, var(--text-body));
+  --rule: color-mix(in srgb, var(--border-light) 84%, var(--accent) 16%);
+  --surface-shadow: 0 2px 3px #1d315004, 0 6px 18px #26376306;
+  --icon-size: 56px;
+  display: flex;
+  flex-direction: column;
   min-height: 100%;
-  overflow: hidden;
-  background: var(--bg-page);
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse 72% 440px at 25% 0, rgba(var(--accent-rgb), 0.065), transparent),
+    linear-gradient(155deg, transparent 64%, rgba(var(--accent-rgb), 0.035)), var(--bg-page);
 }
-
-.page-atmosphere {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.orb {
-  position: absolute;
-  border-radius: 999px;
-  filter: blur(2px);
-  opacity: 0.7;
-}
-
-.orb-one {
-  top: -220px;
-  right: -100px;
-  width: 540px;
-  height: 540px;
-  background: radial-gradient(circle, rgba(102, 126, 234, 0.28), transparent 68%);
-}
-
-.orb-two {
-  bottom: -260px;
-  left: -130px;
-  width: 620px;
-  height: 620px;
-  background: radial-gradient(circle, rgba(240, 147, 251, 0.22), transparent 68%);
-}
-
-.grid-texture {
-  position: absolute;
-  inset: 0;
-  opacity: 0.1;
-  background-image:
-    linear-gradient(color-mix(in srgb, var(--text-secondary) 9%, transparent) 1px, transparent 1px),
-    linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--text-secondary) 9%, transparent) 1px,
-      transparent 1px
-    );
-  background-size: 38px 38px;
-  mask-image: linear-gradient(to bottom, black, transparent 72%);
-}
-
 .topbar,
 .workspace-shell,
 .page-footer {
-  position: relative;
-  z-index: 1;
-  width: min(1240px, calc(100% - 48px));
+  width: min(1160px, 100% - 2 * var(--gutter));
   margin-inline: auto;
 }
-
-.topbar {
-  display: grid;
-  min-height: 68px;
-  grid-template-columns: auto minmax(240px, 360px) auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  border-bottom: 1px solid color-mix(in srgb, var(--border-light) 75%, transparent);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-}
-
-.brand-mark {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  place-items: center;
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--desk-primary), var(--desk-secondary));
-  color: white;
-  font-size: var(--font-size-heading);
-  box-shadow: 0 6px 20px rgba(102, 126, 234, 0.3);
-}
-
-.brand-copy {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.05;
-}
-
-.brand-copy strong {
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--font-size-heading);
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.brand-copy small {
-  margin-top: 4px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-}
-
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.top-actions button {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-weight: 650;
-}
-
-.text-action {
-  padding: 8px 11px;
-  border-radius: 9px;
-}
-
-.market-label-short {
-  display: none;
-}
-
-.text-action:hover,
-.icon-action:hover {
-  border-color: var(--border-light);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.icon-action {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  border-radius: 50%;
-  font-size: var(--font-size-title);
-}
-
-.workspace-shell {
-  padding: 18px 0 48px;
-}
-
-.command-trigger {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--border-light) 75%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
-  color: var(--text-secondary);
-  box-shadow: 0 4px 16px rgba(21, 31, 50, 0.05);
-  cursor: pointer;
-  text-align: left;
-}
-
-.command-trigger:hover {
-  border-color: color-mix(in srgb, var(--desk-primary) 45%, var(--border-light));
-  transform: translateY(-1px);
-}
-
-.command-trigger > span:nth-child(2) {
-  flex: 1;
-}
-
-.command-search-icon {
-  color: var(--desk-primary);
-  font-size: var(--font-size-heading);
-  line-height: 1;
-}
-
-kbd {
-  padding: 4px 7px;
-  border: 1px solid var(--border-light);
-  border-radius: 6px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-  font-weight: 700;
-}
-
-.workspace-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-light);
-}
-
-.workspace-tabs {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.workspace-tabs-wrap {
-  min-width: 0;
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-}
-
-.workspace-tab,
-.add-workspace,
-.workspace-tools button {
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.workspace-tab {
-  display: flex;
-  align-items: center;
-  padding: 8px 12px;
-  font-weight: 700;
-  cursor: grab;
-  user-select: none;
-  white-space: pre;
-}
-
-.workspace-tab:active {
-  cursor: grabbing;
-}
-
-.workspace-tab-ghost {
-  opacity: 0.35;
-}
-
-.workspace-tab-chosen {
-  box-shadow: 0 8px 22px rgba(102, 126, 234, 0.24);
-}
-
-.add-workspace {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-}
-
-.add-workspace:hover,
-.workspace-tools button:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.add-workspace:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.workspace-tools {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.workspace-tools button {
-  padding: 8px 12px;
-  font-weight: 700;
-}
-
-.workspace-tools .primary-tool {
-  background: linear-gradient(135deg, var(--desk-primary), var(--desk-secondary));
-  color: white;
-}
-
-.apps-section {
-  margin-top: 14px;
-}
-
-.section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 18px;
-}
-
-.section-heading > div {
-  display: flex;
-  align-items: baseline;
-  gap: 11px;
-}
-
-.section-index {
-  color: var(--desk-primary);
-  font-family: var(--font-sans);
-  font-size: var(--font-size-small);
-  font-style: italic;
-  font-weight: 800;
-}
-
-.section-heading h2 {
-  color: var(--text-primary);
-  font-size: var(--font-size-title-lg);
-  font-weight: 800;
-  letter-spacing: -0.02em;
-}
-
-.section-note {
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.quick-list {
-  display: flex;
-  gap: 10px;
-  overflow-x: auto;
-  padding-bottom: 3px;
-}
-
-.quick-item {
-  display: flex;
-  min-width: 150px;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 13px;
-  border: 1px solid var(--border-light);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-card) 86%, transparent);
-  color: var(--text-primary);
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.quick-item:hover {
-  border-color: color-mix(in srgb, var(--desk-primary) 45%, var(--border-light));
-  transform: translateY(-2px);
-}
-
-.quick-icon {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--bg-hover);
-  font-size: var(--font-size-title);
-}
-
-.day-strip {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  margin-top: 28px;
-  padding: 13px 16px;
-  border: 1px dashed color-mix(in srgb, var(--desk-primary) 35%, var(--border-light));
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--desk-primary) 5%, transparent);
-  cursor: pointer;
-}
-
-.day-emoji {
-  font-size: var(--font-size-4xl);
-}
-
-.day-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-}
-
-.day-copy strong,
-.day-count strong {
-  color: var(--text-primary);
-}
-
-.day-copy small,
-.day-count small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-}
-
-.day-count {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-}
-
-.day-count strong {
-  font-family: Georgia, serif;
-  font-size: var(--font-size-4xl);
-}
-
-.local-search {
-  display: flex;
-  width: min(220px, 32vw);
-  align-items: center;
-  gap: 8px;
-  padding: 8px 11px;
-  border-bottom: 1px solid var(--border-light);
-  color: var(--text-secondary);
-}
-
-.local-search input {
-  width: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text-primary);
-}
-
-.app-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.app-card {
-  position: relative;
-  min-height: 150px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 14px;
-  border: 1px solid color-mix(in srgb, var(--border-light) 82%, transparent);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--bg-card) 91%, transparent);
-  box-shadow: 0 8px 26px rgba(20, 30, 48, 0.055);
-  cursor: pointer;
-  animation: card-in 0.42s both;
-  animation-delay: calc(var(--card-order) * 35ms);
-  transition:
-    transform 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-
-.app-card::before {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 3px;
-  background: linear-gradient(90deg, var(--desk-primary), var(--desk-secondary));
-  content: '';
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.app-card:hover {
-  border-color: color-mix(in srgb, var(--desk-primary) 28%, var(--border-light));
-  box-shadow: 0 18px 45px rgba(20, 30, 48, 0.1);
-  transform: translateY(-4px);
-}
-
-.app-card:hover::before {
-  opacity: 1;
-}
-
-.card-topline {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.card-controls {
-  display: flex;
-  gap: 2px;
-}
-
-.drag-handle,
-.card-menu {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.drag-handle {
-  cursor: grab;
-  font-size: var(--font-size-title-lg);
-}
-
-.drag-handle:active {
-  cursor: grabbing;
-}
-
-.drag-handle:hover,
-.card-menu:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.card-main {
-  display: flex;
-  flex: 1;
-  align-items: flex-start;
-  gap: 14px;
-  padding-top: 10px;
-}
-
-.app-icon {
-  display: grid;
-  width: 46px;
-  height: 46px;
-  flex: 0 0 46px;
-  place-items: center;
-  border: 1px solid var(--border-light);
-  border-radius: 15px;
-  background: var(--bg-hover);
-  font-size: var(--font-size-4xl);
-}
-
-.app-copy {
-  min-width: 0;
-}
-
-.app-copy h3 {
-  margin: 2px 0 7px;
-  color: var(--text-primary);
-  font-size: var(--font-size-title-lg);
-  letter-spacing: -0.02em;
-}
-
-.app-copy p {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-  line-height: 1.6;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.drag-ghost {
-  opacity: 0.28;
-}
-
-.drag-chosen {
-  box-shadow: 0 22px 55px rgba(102, 126, 234, 0.2);
-}
-
-.empty-workspace {
-  display: grid;
-  min-height: 300px;
-  place-items: center;
-  align-content: center;
-  gap: 8px;
-  border: 1px dashed var(--border-light);
-  border-radius: 20px;
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.empty-symbol {
-  display: grid;
-  width: 52px;
-  height: 52px;
-  place-items: center;
-  margin-bottom: 5px;
-  border-radius: 50%;
-  background: var(--bg-hover);
-  color: var(--desk-primary);
-  font-size: var(--font-size-4xl);
-}
-
-.empty-workspace h3 {
-  color: var(--text-primary);
-}
-
-.empty-workspace p {
-  font-size: var(--font-size-control);
-}
-
-.empty-workspace button {
-  margin-top: 8px;
-  padding: 9px 16px;
-  border: 0;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--desk-primary), var(--desk-secondary));
-  color: white;
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.page-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 20px 0 30px;
-  border-top: 1px solid var(--border-light);
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.sync-status {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+.workspace-page button {
   border: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
+  font-size: var(--font-size-control);
 }
-
-.sync-status:hover {
+.workspace-page button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.workspace-page :is(button, a):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(16px, 3vw, 48px);
+  padding-block: 30px;
+}
+.workspace-page .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: clamp(var(--font-size-heading), 2vw, var(--font-size-4xl));
+  font-weight: 750;
+  letter-spacing: -0.04em;
+  border-radius: 10px;
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--text-inverse);
+  border-radius: 12px;
+  background: linear-gradient(145deg, #7495ff, #6754ea 66%, #7e49e7);
+  box-shadow:
+    inset 0 1px 1px #ffffff66,
+    0 4px 10px #4237d12e;
+}
+.command-trigger {
+  display: flex;
+  align-items: center;
+  flex: 1 1 440px;
+  gap: 10px;
+  min-width: 0;
+  max-width: 460px;
+  height: 44px;
+  padding: 0 9px 0 15px;
+  background: var(--bg-glass);
+  color: var(--text-muted);
+  border: 1px solid var(--rule);
+  border-radius: 13px;
+  box-shadow: var(--surface-shadow);
+  transition:
+    border-color var(--transition),
+    box-shadow var(--transition);
+}
+.command-trigger:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
+}
+.command-trigger input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  outline: 0;
   color: var(--text-primary);
+  font-size: var(--font-size-body);
 }
-
+.command-trigger input::placeholder {
+  color: var(--text-muted);
+}
+.command-trigger input::-webkit-search-cancel-button {
+  display: none;
+}
+.global-search,
+.clear-search {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 32px;
+  border-radius: 6px;
+}
+.global-search kbd {
+  padding: 3px 7px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-light);
+  border-radius: 6px;
+  font: 500 var(--font-size-meta) var(--font-sans);
+  white-space: nowrap;
+}
+.global-search:is(:hover, :focus-visible),
+.clear-search:hover {
+  color: var(--accent-text);
+}
+.global-search span,
+.global-search svg {
+  display: none;
+}
+.top-actions,
+.workspace-tools,
+.empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.top-actions {
+  color: var(--text-secondary);
+}
+.nav-link,
+.icon-action,
+.tool-button,
+.top-actions :deep(.bell-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  gap: 7px;
+  border-radius: 10px;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+.nav-link,
+.tool-button {
+  padding-inline: 10px;
+  text-decoration: none;
+  color: inherit;
+  font-weight: 500;
+  font-size: var(--font-size-control);
+}
+.divider {
+  width: 1px;
+  height: 18px;
+  margin-inline: 6px;
+  background: var(--rule);
+}
+.top-actions :deep(.bell-btn),
+.top-actions :deep(.user-btn) {
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+}
+.top-actions :deep(.user-btn) {
+  justify-content: center;
+  margin-left: 6px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-card));
+  color: var(--accent-text);
+}
+.top-actions :deep(.user-icon:has(img)) {
+  width: 100%;
+  height: 100%;
+}
+.top-actions :deep(.user-name) {
+  display: none;
+}
+.top-actions :deep(.user-btn:hover),
+.top-actions :deep(.bell-btn:hover),
+.workspace-page :is(.icon-action:not(:disabled), .nav-link, .tool-button):hover,
+.workspace-page .icon-action[aria-expanded='true'] {
+  background: rgba(var(--accent-rgb), 0.1);
+  color: var(--accent-text);
+}
+.workspace-shell {
+  flex: 1;
+  margin-block: 8px 28px;
+}
+.workspace-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--rule);
+}
+.workspace-tabs-wrap,
+.workspace-tabs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+.workspace-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 24px;
+}
+.workspace-tabs::-webkit-scrollbar {
+  display: none;
+}
+.workspace-page .workspace-tab {
+  display: flex;
+  position: relative;
+  flex: none;
+  align-items: center;
+  height: 56px;
+  padding-inline: 3px;
+  gap: 8px;
+  max-width: min(100%, 230px);
+  font-weight: 600;
+  font-size: var(--font-size-title);
+  color: var(--text-muted);
+  cursor: grab;
+  outline-offset: -2px;
+}
+.workspace-tab svg {
+  flex: none;
+}
+.workspace-tab span,
+.card-main strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.workspace-tab.active,
+.workspace-tab:hover {
+  color: var(--space-accent);
+}
+.workspace-tab.active::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--space-accent);
+  border-radius: 3px;
+}
+.workspace-page .add-workspace {
+  color: var(--text-muted);
+}
+.workspace-tools {
+  color: var(--text-secondary);
+  gap: 8px;
+}
+.workspace-page .tool-button {
+  border: 1px solid var(--rule);
+  padding-inline: 13px;
+  background: var(--bg-glass);
+  box-shadow: var(--shadow-sm);
+  white-space: nowrap;
+}
+.workspace-page.organizing .organize-button,
+.workspace-page.organizing .organize-button:hover {
+  color: var(--accent-contrast);
+  background: var(--space-light);
+  border-color: transparent;
+}
+.app-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px;
+}
+.app-card {
+  position: relative;
+  border: 1px solid var(--border-light);
+  border-radius: 18px;
+  background: var(--card-surface);
+  box-shadow: var(--surface-shadow);
+  transition:
+    transform var(--transition),
+    border-color var(--transition),
+    box-shadow var(--transition);
+}
+.card-main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  padding: 25px 16px 22px;
+  border-radius: inherit;
+  color: var(--ink);
+  text-align: center;
+  text-decoration: none;
+}
+.card-main strong {
+  max-width: 100%;
+  margin-top: 15px;
+  line-height: 1.4;
+  font-size: clamp(var(--font-size-title), 1.5vw, calc(var(--font-size-title) + 2px));
+  font-weight: 650;
+}
+.description {
+  display: -webkit-box;
+  margin-top: 6px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+}
+.workspace-page .card-control {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--text-muted);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--transition-fast),
+    background-color var(--transition-fast);
+}
+.workspace-page .drag-handle {
+  left: 8px;
+  right: auto;
+  cursor: grab;
+  touch-action: none;
+}
+.workspace-page .drag-handle:active {
+  cursor: grabbing;
+}
+.workspace-page .card-control:hover {
+  background: var(--bg-hover);
+  color: var(--accent-text);
+}
+.workspace-page .remove-app,
+.workspace-page .remove-app:hover {
+  color: var(--danger-text);
+}
+.workspace-page .remove-app:hover {
+  background: var(--danger-bg);
+}
+.organizing .card-control,
+.app-card:focus-within .card-control,
+.card-control[aria-expanded='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.drag-ghost {
+  opacity: 0.3;
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-card:hover .card-control {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .workspace-page:not(.organizing) .app-card:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in srgb, var(--space-accent) 45%, var(--border-light));
+    box-shadow: 0 8px 24px -6px rgba(var(--accent-rgb), 0.2);
+  }
+}
+.compact-cards {
+  --icon-size: 42px;
+}
+.compact-cards .app-grid {
+  grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
+  gap: 14px;
+}
+.compact-cards .card-main {
+  padding: 18px 10px 16px;
+}
+.compact-cards .card-main strong {
+  margin-top: 10px;
+  font-size: var(--font-size-title);
+}
+.compact-cards .description {
+  font-size: var(--font-size-small);
+  margin-top: 4px;
+}
+.hide-app-descriptions .card-main {
+  padding-block: 22px;
+}
+.compact-cards.hide-app-descriptions .card-main {
+  padding-block: 16px;
+}
+.empty-state {
+  min-height: 260px;
+}
+.empty-actions {
+  gap: 12px;
+}
+.page-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 2px 0 26px;
+  color: var(--text-muted);
+  font-size: var(--font-size-small);
+}
+.page-footer .sync-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  font-size: inherit;
+}
+.sync-status:hover {
+  color: var(--accent-text);
+}
 .sync-status span {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #9aa5b1;
+  background: var(--text-muted);
 }
-
 .sync-status.synced span {
-  background: #18a875;
+  background: var(--success);
 }
-
+.sync-status.pending span,
 .sync-status.syncing span {
-  background: #e8a317;
-  animation: pulse 0.9s infinite alternate;
+  background: var(--warning);
 }
-
-.sync-status.pending span {
-  background: #e8a317;
-}
-
-.sync-status.disabled span,
-.sync-status.local span {
-  background: #9aa5b1;
-}
-
 .sync-status.error span {
-  background: #d84a4a;
+  background: var(--danger);
 }
-
 .context-menu {
   position: fixed;
-  z-index: 1800;
-  width: 205px;
+  z-index: var(--z-drawer);
+  width: 174px;
   padding: 6px;
   border: 1px solid var(--border-light);
-  border-radius: 12px;
-  background: var(--bg-card);
-  box-shadow: 0 18px 50px rgba(18, 28, 45, 0.22);
+  border-radius: 13px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
 }
-
 .context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  padding: 9px 10px;
-  border: 0;
+  padding: 11px;
   border-radius: 8px;
-  background: transparent;
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
 }
-
 .context-menu button:hover {
   background: var(--bg-hover);
 }
-
 .context-menu .danger {
-  color: #d84a4a;
+  color: var(--danger-text);
 }
-
-.manager-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 18px;
-}
-
-.manager-toolbar strong {
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.manager-toolbar input {
-  width: min(240px, 45%);
-  padding: 9px 12px;
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  outline: none;
-  background: var(--bg-page);
-  color: var(--text-primary);
-}
-
-.manager-list {
+.name-field {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 9px;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
 }
-
-.manager-item {
-  display: flex;
+.name-field input {
+  width: 100%;
   min-width: 0;
-  align-items: center;
-  gap: 10px;
-  padding: 11px;
-  border: 1px solid var(--border-light);
-  border-radius: 12px;
-  background: var(--bg-page);
-  color: var(--text-primary);
-  cursor: pointer;
-  text-align: left;
-}
-
-.manager-item.selected {
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border-light));
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-page));
-}
-
-.manager-icon {
-  font-size: var(--font-size-4xl);
-}
-
-.manager-copy {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
-
-.manager-copy strong,
-.manager-copy small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.manager-copy small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-}
-
-.checkmark {
-  display: grid;
-  width: 25px;
-  height: 25px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-  font-weight: 800;
-}
-
-.manager-item.selected .checkmark {
-  background: var(--accent);
-  color: var(--accent-contrast);
-}
-
-.workspace-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.workspace-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-  font-weight: 700;
-}
-
-.workspace-form input {
   height: 44px;
   padding: 0 12px;
-  border: 1px solid var(--border-light);
+  border: 1px solid var(--border);
   border-radius: 10px;
   outline: none;
-  background: var(--bg-page);
   color: var(--text-primary);
+  background: var(--bg-page);
   font-size: var(--font-size-body-lg);
 }
-
-.workspace-form input:focus {
+.name-field input:focus {
   border-color: var(--accent);
 }
 
-.name-field {
-  min-width: 0;
-  flex: 1;
-}
-
-.modal-delete-button {
-  margin-right: auto;
-}
-
-@keyframes card-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
+@media (max-width: 1000px) {
+  .workspace-page {
+    --gutter: 24px;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes pulse {
-  to {
-    opacity: 0.35;
-  }
-}
-
-@media (max-width: 980px) {
-  .app-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  .topbar,
-  .workspace-shell,
-  .page-footer {
-    width: min(100% - 28px, 1240px);
-  }
-
   .topbar {
-    min-height: 70px;
-    grid-template-columns: auto minmax(170px, 1fr) auto;
+    gap: 20px;
   }
-
-  .brand-copy small,
-  .docs-action {
-    display: none;
+  .top-actions {
+    gap: 2px;
   }
-
-  .text-action {
-    padding-inline: 7px;
-  }
-
-  .workspace-shell {
-    padding-top: 34px;
-  }
-
-  .workspace-bar,
-  .workspace-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .workspace-tabs {
-    flex: 1;
-  }
-
-  .workspace-tabs-wrap {
-    width: 100%;
-  }
-
-  .workspace-tools {
-    width: 100%;
-  }
-
-  .local-search {
-    width: auto;
-    flex: 1;
-  }
-
   .app-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
   }
-
-  .manager-list {
-    grid-template-columns: 1fr;
+  .nav-link {
+    padding-inline: 7px;
   }
 }
-
-@media (max-width: 500px) {
-  .top-actions .text-action {
-    display: none;
-  }
-
-  .top-actions .market-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .market-label-full {
-    display: none;
-  }
-
-  .market-label-short {
-    display: inline;
-  }
-
+@media (max-width: 850px) {
   .topbar {
-    grid-template-columns: auto 40px auto;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 16px;
+    padding: 18px 0 6px;
   }
-
   .command-trigger {
-    width: 40px;
-    height: 40px;
-    justify-content: center;
-    padding: 0;
+    grid-area: 2/1/3/-1;
+    max-width: none;
   }
-
-  .command-trigger > span:nth-child(2),
-  .command-trigger kbd {
+  .top-actions {
+    justify-self: end;
+  }
+  .card-main {
+    padding-inline: 12px;
+  }
+}
+@media (max-width: 680px), (pointer: coarse) {
+  .global-search kbd {
     display: none;
   }
-
-  .workspace-tools button {
+  .global-search {
+    gap: 5px;
+    padding-inline: 6px;
+  }
+  .global-search span,
+  .global-search svg {
+    display: block;
+  }
+  .command-trigger input {
+    font-size: var(--font-size-body-lg);
+  }
+  .organizing .card-control {
+    height: 40px;
+    width: 40px;
+    top: 2px;
+    right: 2px;
+  }
+  .organizing .drag-handle {
+    left: 2px;
+  }
+}
+@media (max-width: 680px) {
+  .workspace-page {
+    --gutter: 16px;
+    --icon-size: 48px;
+  }
+  .topbar {
+    gap: 12px;
+    padding: 14px 0 4px;
+  }
+  .top-actions {
+    gap: 1px;
+  }
+  .workspace-page .brand {
+    gap: 7px;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+  .brand-mark svg {
+    width: 19px;
+  }
+  .nav-link span,
+  .divider {
+    display: none;
+  }
+  .top-actions :deep(.user-btn) {
+    margin-left: 3px;
+    width: 32px;
+    height: 32px;
+  }
+  .command-trigger {
+    height: 42px;
+    padding-inline: 12px 6px;
+  }
+  .workspace-shell {
+    margin-block: 10px 20px;
+  }
+  .workspace-bar {
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .workspace-tabs-wrap,
+  .workspace-tools {
+    gap: 4px;
+  }
+  .workspace-tabs {
+    gap: 14px;
+  }
+  .workspace-page .workspace-tab {
+    height: 50px;
+    font-size: var(--font-size-control);
+    gap: 5px;
+  }
+  .workspace-page .tool-button {
     padding-inline: 10px;
+    height: 34px;
+    gap: 5px;
   }
-
-  .app-grid {
+  .app-grid,
+  .compact-cards .app-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
   }
-
   .app-card {
-    min-height: 138px;
+    border-radius: 15px;
   }
-
-  .app-copy p {
-    -webkit-line-clamp: 2;
+  .card-main {
+    padding: 19px 10px 17px;
   }
-
-  .manager-toolbar {
-    align-items: stretch;
-    flex-direction: column;
+  .card-main strong {
+    margin-top: 12px;
   }
-
-  .manager-toolbar input {
-    width: 100%;
+  .description {
+    font-size: var(--font-size-small);
+    margin-top: 4px;
   }
-
+  .compact-cards {
+    --icon-size: 36px;
+  }
+  .compact-cards .card-main {
+    padding: 14px 8px;
+  }
+  .compact-cards .card-main strong {
+    font-size: var(--font-size-body);
+    margin-top: 8px;
+  }
+  .compact-cards .description {
+    -webkit-line-clamp: 1;
+  }
   .page-footer {
-    align-items: flex-start;
-    flex-direction: column;
+    padding-bottom: 16px;
     gap: 8px;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .app-card,
-  .sync-status span {
-    animation: none;
+@media (max-width: 380px) {
+  .workspace-page {
+    --gutter: 12px;
   }
-}
-
-/* 首页沿用项目原有视觉语言：玻璃卡片、紫蓝渐变和轻量悬浮反馈。 */
-.workspace-page {
-  background: var(--bg-page);
-}
-
-.grid-texture {
-  display: none;
-}
-
-.orb-one {
-  top: -100px;
-  right: -100px;
-  width: 500px;
-  height: 500px;
-  background: radial-gradient(
-    circle,
-    rgba(102, 126, 234, 0.5) 0%,
-    rgba(118, 75, 162, 0.2) 40%,
-    rgba(118, 75, 162, 0) 70%
-  );
-}
-
-.orb-two {
-  bottom: -50px;
-  left: -80px;
-  width: 450px;
-  height: 450px;
-  background: radial-gradient(
-    circle,
-    rgba(240, 147, 251, 0.5) 0%,
-    rgba(245, 87, 108, 0.2) 40%,
-    rgba(245, 87, 108, 0) 70%
-  );
-}
-
-.topbar,
-.workspace-shell,
-.page-footer {
-  width: min(1200px, calc(100% - 64px));
-}
-
-.topbar {
-  z-index: 50;
-  min-height: auto;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 1rem;
-  padding: 1.5rem 0 0.5rem;
-  margin-bottom: 1rem;
-  border-bottom: 0;
-}
-
-.brand {
-  gap: 0.9rem;
-}
-
-.brand-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  box-shadow: 0 6px 20px rgba(102, 126, 234, 0.35);
-  font-size: var(--font-size-4xl);
-}
-
-.brand-copy strong {
-  background: linear-gradient(135deg, #2c3e50, #667eea, #764ba2);
-  background-clip: text;
-  font-size: var(--font-size-4xl);
-  line-height: 1.2;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.brand-copy small {
-  margin-top: 1px;
-  color: var(--accent-text);
-  font-size: var(--font-size-meta);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-}
-
-.command-trigger {
-  min-width: 220px;
-  flex: 0 1 320px;
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  margin-left: auto;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 12px;
-  background: var(--bg-glass);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  transform: none;
-}
-
-.command-trigger:focus-within {
-  border-color: rgba(102, 126, 234, 0.4);
-  box-shadow: 0 4px 20px rgba(102, 126, 234, 0.12);
-}
-
-.command-trigger:hover {
-  border-color: rgba(102, 126, 234, 0.3);
-  transform: none;
-}
-
-.command-search-icon {
-  flex-shrink: 0;
-  color: var(--text-secondary);
-}
-
-.command-trigger input {
-  min-width: 0;
-  flex: 1;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--font-size-body-lg);
-}
-
-.command-trigger input::placeholder {
-  color: var(--text-secondary);
-}
-
-.command-trigger button {
-  padding: 0.25rem 0.4rem;
-  border: 1px solid var(--border-light);
-  border-radius: 6px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-meta);
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.top-actions {
-  gap: 0.6rem;
-}
-
-.top-actions .text-action,
-.top-actions .icon-action {
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  background: var(--bg-glass);
-  color: var(--accent-text);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-}
-
-.top-actions .text-action:hover,
-.top-actions .icon-action:hover {
-  border-color: rgba(102, 126, 234, 0.3);
-  background: rgba(102, 126, 234, 0.06);
-  color: var(--accent-text);
-  box-shadow: 0 4px 16px rgba(102, 126, 234, 0.1);
-}
-
-.workspace-shell {
-  z-index: 1;
-  padding: 0 0 2rem;
-}
-
-.workspace-bar {
-  margin: 0 0 1.5rem;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 14px;
-  background: var(--bg-glass);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-}
-
-.workspace-tab {
-  padding: 0.48rem 0.75rem;
-  border-radius: 9px;
-  font-size: var(--font-size-control);
-}
-
-.workspace-tab:hover {
-  background: rgba(102, 126, 234, 0.07);
-  color: var(--accent-text);
-}
-
-.workspace-tab.active {
-  background: rgba(102, 126, 234, 0.12);
-  color: var(--accent-text);
-  box-shadow: none;
-}
-
-.add-workspace:hover {
-  background: rgba(102, 126, 234, 0.08);
-  color: var(--accent-text);
-}
-
-.workspace-tools button {
-  padding: 0.42rem 0.75rem;
-  border: 1px solid rgba(102, 126, 234, 0.18);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--accent-text);
-  font-size: var(--font-size-control);
-}
-
-.workspace-tools button:hover {
-  border-color: rgba(102, 126, 234, 0.35);
-  background: rgba(102, 126, 234, 0.07);
-  color: var(--accent-text);
-}
-
-.workspace-tools .primary-tool {
-  border: 0;
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  color: white;
-}
-
-.apps-section {
-  margin-top: 0;
-}
-
-.app-grid {
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 1.25rem;
-}
-
-.app-card {
-  min-height: 220px;
-  grid-column: auto;
-  padding: 1.6rem 1.25rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 16px;
-  background: var(--bg-glass);
-  box-shadow: none;
-  contain: layout style;
-  transform: translateZ(0);
-  transition:
-    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.3s ease;
-}
-
-.app-card::before {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  height: auto;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  content: '';
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.3s ease;
-}
-
-.app-card:nth-child(6n + 1)::before {
-  background: linear-gradient(135deg, #f093fb, #f5576c);
-}
-
-.app-card:nth-child(6n + 2)::before {
-  background: linear-gradient(135deg, #4facfe, #00f2fe);
-}
-
-.app-card:nth-child(6n + 3)::before {
-  background: linear-gradient(135deg, #43e97b, #38f9d7);
-}
-
-.app-card:nth-child(6n + 4)::before {
-  background: linear-gradient(135deg, #fa709a, #fee140);
-}
-
-.app-card:nth-child(6n + 5)::before {
-  background: linear-gradient(135deg, #a18cd1, #fbc2eb);
-}
-
-.app-card:hover {
-  border-color: rgba(102, 126, 234, 0.3);
-  box-shadow: none;
-  transform: translateY(-6px) scale(1.02) translateZ(0);
-}
-
-.app-card:hover::before {
-  opacity: 0.1;
-}
-
-.card-topline {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  z-index: 2;
-}
-
-.card-controls {
-  gap: 0;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.app-card:hover .card-controls {
-  opacity: 1;
-}
-
-.drag-handle,
-.card-menu {
-  color: var(--text-secondary);
-}
-
-.card-main {
-  position: relative;
-  z-index: 1;
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  padding: 0;
-  text-align: center;
-}
-
-.app-icon {
-  width: 72px;
-  height: 72px;
-  flex: 0 0 72px;
-  margin-bottom: 1rem;
-  border: 0;
-  border-radius: 18px;
-  background: linear-gradient(135deg, #f5f7fa, #e8ecf1);
-  font-size: var(--font-size-9xl);
-  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.app-card:hover .app-icon {
-  transform: scale(1.1) rotate(-3deg);
-}
-
-.app-copy h3 {
-  margin: 0 0 0.5rem;
-  color: var(--text-primary);
-  font-size: var(--font-size-title-lg);
-  font-weight: 700;
-}
-
-.app-copy p {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-  line-height: 1.5;
-  -webkit-line-clamp: 3;
-}
-
-.compact-cards .app-grid {
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 0.9rem;
-}
-
-.compact-cards .app-card {
-  min-height: 150px;
-  padding: 1rem 0.85rem;
-}
-
-.compact-cards .app-icon {
-  width: 48px;
-  height: 48px;
-  flex-basis: 48px;
-  margin-bottom: 0.55rem;
-  border-radius: 13px;
-  font-size: var(--font-size-6xl);
-}
-
-.compact-cards .app-copy h3 {
-  margin-bottom: 0.25rem;
-  font-size: var(--font-size-title);
-}
-
-.compact-cards .app-copy p {
-  font-size: var(--font-size-small);
-  -webkit-line-clamp: 2;
-}
-
-.hide-app-descriptions .app-card {
-  min-height: 150px;
-}
-
-.hide-app-descriptions .app-icon {
-  margin-bottom: 0.65rem;
-}
-
-.compact-cards.hide-app-descriptions .app-card {
-  min-height: 118px;
-}
-
-.page-footer {
-  justify-content: center;
-  gap: 1rem;
-  padding: 0.5rem 0 1.5rem;
-  border-top: 0;
-  text-align: center;
-}
-
-@media (max-width: 768px) {
-  .topbar,
-  .workspace-shell,
-  .page-footer {
-    width: calc(100% - 32px);
-  }
-
   .topbar {
-    display: flex;
-    min-height: auto;
-    padding-top: 1rem;
-    gap: 0.8rem;
+    column-gap: 4px;
   }
-
-  .brand-copy strong {
-    font-size: var(--font-size-heading);
+  .top-actions :is(.nav-link, .icon-action),
+  .top-actions :deep(.bell-btn) {
+    min-width: 32px;
+    width: 32px;
   }
-
-  .command-trigger {
-    order: 3;
-    min-width: 100%;
-    flex-basis: 100%;
-    margin-left: 0;
-  }
-
-  .command-trigger > span:nth-child(2),
-  .command-trigger kbd {
-    display: initial;
-  }
-
-  .top-actions {
-    margin-left: auto;
-  }
-
-  .workspace-bar {
-    align-items: stretch;
-    gap: 0.65rem;
-    padding: 0.6rem;
-  }
-
-  .app-grid {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    gap: 0.8rem;
-  }
-
-  .app-card {
-    min-height: 180px;
-    padding: 1.2rem 1rem;
-  }
-
-  .app-icon {
-    width: 52px;
-    height: 52px;
-    flex-basis: 52px;
-    margin-bottom: 0.6rem;
-    border-radius: 14px;
-    font-size: var(--font-size-6xl);
-  }
-
-  .app-copy h3 {
+  .workspace-page .brand {
     font-size: var(--font-size-title);
   }
-
-  .app-copy p {
-    font-size: var(--font-size-small);
-    -webkit-line-clamp: 2;
+  .brand-mark {
+    width: 28px;
+    height: 28px;
   }
-
-  .compact-cards .app-grid {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  }
-
-  .compact-cards .app-card {
-    min-height: 138px;
-  }
-
-  .compact-cards.hide-app-descriptions .app-card {
-    min-height: 110px;
-  }
-
-  .card-controls {
-    opacity: 0.65;
+  .workspace-page .workspace-tab svg,
+  .organizing .tool-button svg {
+    display: none;
   }
 }
-
-@media (max-width: 500px) {
-  .command-trigger {
-    width: auto;
-    height: auto;
-    justify-content: flex-start;
-    padding: 0.5rem 0.75rem;
+@media (max-width: 350px) {
+  .topbar:has(.notification-center) .brand {
+    font-size: 0;
+    gap: 0;
   }
-
-  .command-trigger > span:nth-child(2),
-  .command-trigger kbd {
-    display: initial;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-card,
+  .card-control,
+  .command-trigger {
+    transition: none;
+  }
+  .workspace-page:not(.organizing) .app-card:hover {
+    transform: none;
   }
 }
 </style>
+<style scoped src="./workspace/layout.css"></style>

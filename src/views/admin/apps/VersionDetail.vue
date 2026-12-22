@@ -113,7 +113,7 @@ function cancelRejection() {
     <div v-else-if="loading" class="admin-inline-state" role="status">加载中…</div>
     <div v-else-if="detail" class="detail">
       <div class="admin-identity">
-        <MarketIcon :icon="detail.app.icon" />
+        <MarketIcon :app-id="detail.appId" :icon="detail.app.icon" />
         <div class="admin-identity-copy">
           <strong>{{ detail.app.name }}</strong>
           <small>{{ detail.app.author }} · {{ detail.app.category || '未分类' }}</small>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/business/AppIcon.vue'
 /**
  * 全局唯一的「安装 / 更新权限确认」弹窗。
  *
@@ -58,41 +59,34 @@ async function decline() {
     @close="reject"
   >
     <div v-if="consent" class="permission-dialog">
-      <p class="permission-lead">
-        <span class="permission-icon">{{ consent.icon }}</span>
-        将{{ isUpdate ? '更新' : '安装' }}
+      <div class="permission-lead">
+        <AppIcon :app-key="`market:${consent.appId}`" :icon="consent.icon" :size="44" />
         <strong>{{ consent.appName }}</strong>
-        <template v-if="consent.version"> v{{ consent.version }}</template>
-      </p>
-
-      <ul class="permission-baseline">
-        <li>在隔离的 iframe 沙箱内运行，不能注册宿主路由或读取宿主存储。</li>
-        <li>本地数据只写入该应用自己的命名空间。</li>
-        <li v-if="consent.network.length">允许访问网络：{{ consent.network.join('、') }}</li>
-        <li v-else>不允许访问网络。</li>
-        <li>下载完成后核对 SHA-256；不一致会立即终止安装。</li>
-      </ul>
-
-      <ul v-if="capabilityDetails.length" class="permission-caps">
-        <li v-for="item in capabilityDetails" :key="item.key">
-          <strong>{{ item.label }}</strong
-          >：{{ item.description }}
-        </li>
-      </ul>
-
-      <p v-if="consent.addedNetwork.length" class="permission-warning">
-        本次新增联网权限：{{ consent.addedNetwork.join('、') }}
-      </p>
-      <p v-if="consent.addedCapabilities.length" class="permission-warning">
-        本次新增能力权限：{{ consent.addedCapabilities.length }} 项，确认后才会生效。
-      </p>
-
+        <span v-if="consent.version">v{{ consent.version }}</span>
+      </div>
+      <dl class="permission-list">
+        <template v-for="item in capabilityDetails" :key="item.key">
+          <dt>
+            {{ item.label }} <small v-if="consent.addedCapabilities.includes(item.key)">新增</small>
+          </dt>
+          <dd>{{ item.description }}</dd>
+        </template>
+        <dt>联网权限</dt>
+        <dd v-if="consent.network.length">
+          <div v-for="domain in consent.network" :key="domain">
+            {{ domain }} <small v-if="consent.addedNetwork.includes(domain)">新增</small>
+          </div>
+        </dd>
+        <dd v-else>不允许联网</dd>
+        <dt>本地数据</dt>
+        <dd>仅能访问该应用的隔离存储</dd>
+      </dl>
       <div class="dialog-actions">
         <button type="button" class="decline-btn" :disabled="savingDecision" @click="decline">
           {{ savingDecision ? '保存中…' : isUpdate ? '取消更新' : '不安装' }}
         </button>
         <button type="button" class="confirm-btn" :disabled="savingDecision" @click="approve">
-          确认并继续
+          {{ isUpdate ? '确认更新' : '确认安装' }}
         </button>
       </div>
     </div>
@@ -108,39 +102,32 @@ async function decline() {
   color: var(--text-primary);
 }
 
-.permission-icon {
-  font-size: var(--font-size-4xl);
-  line-height: 1;
-}
-
-.permission-baseline,
-.permission-caps {
-  padding-left: 1.2rem;
+.permission-lead span,
+.permission-list dd {
   color: var(--text-secondary);
+}
+.permission-lead,
+.permission-list {
+  overflow-wrap: anywhere;
+}
+.permission-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 12px 20px;
+  line-height: 1.6;
   font-size: var(--font-size-body);
-  line-height: 1.8;
+  padding: 16px 0;
+  border-block: 1px solid var(--border-light);
 }
-
-.permission-caps {
-  margin-top: 0.5rem;
-  padding: 0.6rem 0.8rem 0.6rem 2rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-secondary);
-  font-size: var(--font-size-control);
-  line-height: 1.7;
+.permission-list small {
+  display: inline-block;
+  font-size: var(--font-size-meta);
+  font-weight: 600;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  padding: 0 5px;
+  border-radius: 5px;
 }
-
-.permission-warning {
-  margin: 0.6rem 0 0;
-  padding: 0.7rem 0.8rem;
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  border-radius: 8px;
-  background: rgba(245, 158, 11, 0.08);
-  color: #b45309;
-  font-size: var(--font-size-control);
-}
-
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

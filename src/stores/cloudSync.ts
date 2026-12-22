@@ -41,7 +41,7 @@ export const CLOUD_SYNC_CATEGORIES: CloudSyncCategoryDefinition[] = [
   {
     id: 'workspace',
     title: '工作区布局',
-    description: '工作区、应用顺序和名称，不包含最近使用记录',
+    description: '工作区、应用顺序与外观，不含本机照片和最近使用记录',
     icon: '⌂',
   },
   {

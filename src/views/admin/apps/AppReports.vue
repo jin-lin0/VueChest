@@ -113,7 +113,7 @@ defineExpose({ loading, refresh })
     >
       <ul class="admin-rows">
         <li v-for="item in result.items" :key="item.id" class="admin-row report">
-          <MarketIcon :icon="item.app?.icon" />
+          <MarketIcon :app-id="item.appId" :icon="item.app?.icon" />
           <div class="body">
             <div class="heading">
               <strong>{{ item.app?.name || '应用 #' + item.appId }}</strong>

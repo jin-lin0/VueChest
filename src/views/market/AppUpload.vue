@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/business/AppIcon.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ArrowLeft, Check, FileCheck, FileUp, Info, Package, Settings } from '@lucide/vue'
 import { formatFileSize } from '@/utils/common'
@@ -293,7 +294,11 @@ async function handleSubmit() {
               <span>应用信息</span>
             </div>
             <div class="meta-card">
-              <div class="meta-icon">{{ parsedMeta.icon }}</div>
+              <AppIcon
+                :app-key="targetApp ? `market:${targetApp.id}` : undefined"
+                :icon="parsedMeta.icon"
+                :size="56"
+              />
               <div class="meta-body">
                 <div class="meta-name">
                   {{ parsedMeta.name }}
@@ -548,19 +553,6 @@ async function handleSubmit() {
   background: var(--bg-subtle);
   border: 1px solid var(--border-light);
   border-radius: 14px;
-}
-
-.meta-icon {
-  font-size: var(--font-size-8xl);
-  flex-shrink: 0;
-  width: 56px;
-  height: 56px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-card);
-  border-radius: 14px;
-  box-shadow: 0 2px 8px rgba(102, 126, 234, 0.15);
 }
 
 .meta-body {

@@ -2,201 +2,279 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
-
-const mocks = vi.hoisted(() => ({
-  fetchApps: vi.fn(),
-  checkForUpdates: vi.fn(),
-  fetchRanking: vi.fn(),
-  apiGet: vi.fn(),
-  // 由 mock 工厂填入；测试用它控制 store 的可见状态
-  store: null as null | {
-    availableApps: { value: unknown[] }
-    ranking: { value: unknown[] }
-    isLoading: { value: boolean }
-    fetchError: { value: string }
-  },
-}))
-
-vi.mock('@/lib/request', () => ({
-  API_BASE: 'http://localhost:3000',
-  api: { get: mocks.apiGet, post: vi.fn(), put: vi.fn(), delete: vi.fn() },
-}))
-
-vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: vi.fn(), back: vi.fn() }),
-}))
-
-vi.mock('@/composables/useToast', () => ({
-  useToast: () => ({ addToast: vi.fn(), removeToast: vi.fn() }),
-}))
-
-vi.mock('@/stores/market', async () => {
-  const { ref, reactive, computed } = await import('vue')
-  mocks.store = {
-    availableApps: ref([]),
-    ranking: ref([]),
-    isLoading: ref(false),
-    fetchError: ref(''),
-  }
-  // 用 reactive 模拟 Pinia 对 ref 的解包，保证模板读取到布尔状态。
-  const state = reactive({
-    ...mocks.store,
-    availableUpdates: computed(() => []),
-    fetchApps: mocks.fetchApps,
-    checkForUpdates: mocks.checkForUpdates,
-    fetchRanking: mocks.fetchRanking,
-    isInstalled: () => false,
-    hasUpdate: () => false,
-    isUpdating: () => false,
-    installApp: vi.fn(),
-    updateApp: vi.fn(),
-  })
-  return {
-    PermissionCancelledError: class PermissionCancelledError extends Error {},
-    useMarketStore: () => state,
-  }
-})
-
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
+import { useMarketStore, PermissionCancelledError } from '@/stores/market'
+import { useWorkspaceStore } from '@/stores/workspace'
 import AppMarket from '../AppMarket.vue'
+import AppMarketDetail from '../AppMarketDetail.vue'
+import InstalledApps from '../InstalledApps.vue'
+import AppUpdates from '../AppUpdates.vue'
+import MarketLayout from '../MarketLayout.vue'
 
+const mocks = vi.hoisted(() => ({ get: vi.fn(), clear: vi.fn(), patch: vi.fn() }))
+vi.mock('@/lib/request', () => ({ api: { get: mocks.get } }))
+vi.mock('@/lib/storage', () => ({
+  getStorage: (_: string, fallback: unknown) => fallback,
+  setStorage: vi.fn(),
+  applyStoragePatch: mocks.patch,
+}))
+vi.mock('@/lib/sandbox-bridge', () => ({
+  clearSandboxStorage: mocks.clear,
+  inspectSandboxStorage: vi.fn(),
+}))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ isAuthenticated: false }) }))
+vi.mock('@/components/AppComments.vue', () => ({ default: { render: () => null } }))
+
+const item = {
+  id: 1,
+  name: '测试应用',
+  icon: '🎯',
+  description: '效率工具',
+  version: '1.0.0',
+  category: '工具',
+  downloads: 3,
+  updatedAt: '2026-01-02',
+  size: 135,
+}
+const installed = { ...item, route: '/market-installed/1', installedAt: 100, updatedAt: undefined }
 let app: App
+let router: Router
+let store: ReturnType<typeof useMarketStore>
 let root: HTMLElement
-
-function store() {
-  if (!mocks.store) throw new Error('store mock 未初始化')
-  return mocks.store
-}
-
-/** 铺开微任务队列：onMounted 里有一个 await 的分类请求。 */
-async function flush() {
-  for (let i = 0; i < 8; i++) await nextTick()
-}
-
-function searchInput(): HTMLInputElement {
-  const el = document.querySelector('.search-input')
-  if (!el) throw new Error('搜索框未渲染')
-  return el as HTMLInputElement
-}
-
-function type(value: string) {
-  const input = searchInput()
+let items: (typeof item)[]
+let pages: number
+const el = (selector: string) => document.querySelector<HTMLElement>(selector)!
+const button = (label: string) =>
+  Array.from(document.querySelectorAll('button')).find(
+    (node) => node.textContent?.trim() === label,
+  )!
+function type(value: string, composing = false) {
+  const input = el('.search-input') as HTMLInputElement
   input.value = value
-  input.dispatchEvent(new Event('input'))
+  input.dispatchEvent(new InputEvent('input', { isComposing: composing }))
 }
-
+async function flush() {
+  await vi.advanceTimersByTimeAsync(0)
+  await nextTick()
+}
+async function click(selector: string) {
+  el(selector).click()
+  await flush()
+}
+async function mount(path = '/market') {
+  const pinia = createPinia()
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/market-installed/:id', component: { render: () => null } },
+      { path: '/', component: { render: () => null } },
+      {
+        path: '/market',
+        component: MarketLayout,
+        children: [
+          { path: '', name: 'market', component: AppMarket },
+          { path: 'installed', name: 'market-installed-management', component: InstalledApps },
+          { path: 'updates', name: 'market-updates', component: AppUpdates },
+          { path: ':id', name: 'market-detail', component: AppMarketDetail },
+        ],
+      },
+    ],
+  })
+  app = createApp(RouterView)
+  app.use(pinia)
+  store = useMarketStore(pinia)
+  vi.spyOn(store, 'fetchApps')
+  await router.push(path)
+  app.use(router)
+  app.mount(root)
+  await flush()
+}
 beforeEach(() => {
   vi.useFakeTimers()
-  mocks.fetchApps.mockReset().mockResolvedValue(undefined)
-  mocks.checkForUpdates.mockReset().mockResolvedValue([])
-  mocks.fetchRanking.mockReset().mockResolvedValue(undefined)
-  mocks.apiGet.mockReset().mockResolvedValue({ data: [] })
-
-  root = document.createElement('div')
+  vi.clearAllMocks()
+  items = []
+  pages = 1
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/categories')) return { data: [{ name: '工具' }] }
+    if (url.endsWith('/versions')) return { data: [] }
+    if (url.endsWith('/1')) return { data: item }
+    return { data: { items, total: items.length, totalPages: pages } }
+  })
+  root = document.createElement('main')
+  root.className = 'app-main'
   document.body.append(root)
-  app = createApp(AppMarket)
-  app.mount(root)
 })
-
 afterEach(() => {
   app.unmount()
   root.remove()
   vi.useRealTimers()
 })
-
-describe('应用市场搜索框', () => {
-  it('连续敲字不逐字符发请求，窗口过后只发一次且用最后的关键字', async () => {
-    await flush()
-    // 挂载时的一次列表请求
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(1)
-
-    for (const value of ['周', '周杰', '周杰伦']) {
-      type(value)
-      await nextTick()
-      // 每敲一下都等一小会儿，模拟真实打字速度（远小于防抖窗口）
+describe('发现应用', () => {
+  it('输入法组合时不搜索，连续输入只发送最后的关键词', async () => {
+    await mount()
+    type('gong', true)
+    await vi.advanceTimersByTimeAsync(500)
+    for (const q of ['工', '工具', '工具箱']) {
+      type(q)
       await vi.advanceTimersByTimeAsync(60)
     }
-
-    // 还没到防抖窗口：一次都不该发
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(1)
-
-    await vi.advanceTimersByTimeAsync(1000)
-
-    // 三次敲击只换来最后一次请求
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(2)
-    expect(mocks.fetchApps.mock.calls[1][0]).toMatchObject({
-      keyword: '周杰伦',
-      page: 1,
-      limit: 20,
-    })
+    expect(store.fetchApps).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(store.fetchApps).toHaveBeenCalledTimes(2)
+    expect(store.fetchApps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keyword: '工具箱', page: 1, limit: 18 }),
+    )
   })
-
-  it('防抖窗口内维持等待态，不闪「暂无应用」', async () => {
-    await flush()
-    // 挂载后列表为空且没有请求在飞 —— 此时「暂无应用」是正确的
-    expect(document.querySelector('.market-skel')).toBeNull()
-    expect(document.body.textContent).toContain('暂无应用')
-
-    type('周杰伦')
+  it('等待防抖和请求时不闪空态', async () => {
+    await mount()
+    expect(root.textContent).toContain('暂无应用')
+    type('测试')
     await nextTick()
-
-    // 请求尚未发出，但界面必须已进入等待态：
-    // 否则 filteredApps 会拿「周杰伦」去过滤空列表，闪出「暂无应用」
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(1)
-    expect(document.querySelector('.market-skel')).not.toBeNull()
-    expect(document.body.textContent).not.toContain('暂无应用')
-
-    // 窗口过后请求发出、等待态交还给 store
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(2)
-    expect(document.querySelector('.market-skel')).toBeNull()
+    expect(el('.market-skel')).toBeTruthy()
+    expect(root.textContent).not.toContain('暂无应用')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(root.textContent).toContain('没有匹配的应用')
+    store.isLoading = true
+    await nextTick()
+    expect(el('.market-skel')).toBeTruthy()
   })
-
-  it('空白关键字不带到服务端（与原行为一致）', async () => {
-    await flush()
+  it('立即清空搜索，忽略空白关键词', async () => {
+    await mount('/market?q=1')
+    await click('.search-clear')
+    expect(store.fetchApps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keyword: undefined }),
+    )
     type('   ')
-    await vi.advanceTimersByTimeAsync(1000)
-
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(2)
-    expect(mocks.fetchApps.mock.calls[1][0].keyword).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(store.fetchApps).toHaveBeenCalledTimes(2)
+    expect(router.currentRoute.value.fullPath).toBe('/market')
   })
-
-  it('切换类目是离散动作，必须立即发请求而不是等防抖', async () => {
+  it('切换分类时立即提交新词，清除页码，取消待执行的搜索', async () => {
+    pages = 3
+    items = [item]
+    await mount('/market?page=2')
+    type('测试')
+    await click('.category-tab:nth-child(2)')
+    expect(store.fetchApps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keyword: '测试', category: '工具', page: 1 }),
+    )
+    await vi.advanceTimersByTimeAsync(500)
+    expect(store.fetchApps).toHaveBeenCalledTimes(2)
+  })
+  it('翻页和详情往返保留搜索、分类、排序、筛选和滚动位置', async () => {
+    pages = 3
+    items = [item]
+    await mount('/market?q=测试&category=工具&sort=rating&official=1')
+    await click('[aria-label="下一页"]')
+    const list = router.currentRoute.value.fullPath
+    expect(store.fetchApps).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2, sort: 'rating', official: true }),
+    )
+    root.scrollTop = 360
+    await click('.mk-hit')
+    expect(router.currentRoute.value.name).toBe('market-detail')
+    expect(root.scrollTop).toBe(0)
+    expect(mocks.get.mock.calls.some(([url]) => url.endsWith('/versions'))).toBe(false)
+    await click('.mk-back')
+    expect(router.currentRoute.value.fullPath).toBe(list)
+    expect(root.scrollTop).toBe(360)
+  })
+  it('隐藏已安装把安装列表传给服务端，命令面板请求不覆盖发现页', async () => {
+    items = [item]
+    await mount()
+    store.installedApps.push(installed)
+    await click('.mk-tools .mk-btn')
+    await click('[aria-label="隐藏已安装"]')
+    expect(store.fetchApps).toHaveBeenLastCalledWith(expect.objectContaining({ exclude: [1] }))
+    items = []
+    await store.queryCatalog({ keyword: '其它' })
+    expect(store.availableApps).toHaveLength(1)
+  })
+})
+describe('市场应用操作', () => {
+  it('已安装按名称和描述组合搜索，不向应用目录发请求', async () => {
+    await mount('/market/installed')
+    store.installedApps.push(installed, { ...installed, id: 2, name: '另一个应用' })
+    type('测试 工具')
+    await vi.advanceTimersByTimeAsync(400)
+    expect(root.querySelectorAll('.mk-row')).toHaveLength(1)
+    expect(root.textContent).toContain('测试应用')
+    expect(store.fetchApps).not.toHaveBeenCalled()
+  })
+  it('安装失败可原地重试，取消授权不会继续显示失败状态', async () => {
+    items = [item]
+    await mount()
+    const install = vi
+      .spyOn(store, 'installApp')
+      .mockRejectedValueOnce(new Error('下载失败'))
+      .mockRejectedValueOnce(new PermissionCancelledError('install'))
+    await click('.mk-actions button')
+    expect(button('重试')).toBeTruthy()
+    button('重试').click()
     await flush()
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(1)
-
-    const tabs = Array.from(document.querySelectorAll('.category-tab')) as HTMLElement[]
-    const dev = tabs.find((el) => el.textContent?.includes('开发'))
-    if (!dev) throw new Error('未找到「开发」类目')
-    dev.click()
-    await nextTick()
-
-    // 一个 tick 内就该发出去，无需推进定时器
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(2)
-    expect(mocks.fetchApps.mock.calls[1][0]).toMatchObject({ category: '开发', page: 1 })
+    expect(install).toHaveBeenCalledTimes(2)
+    expect(button('安装')).toBeTruthy()
   })
-
-  it('清空搜索是离散动作，必须立即发请求', async () => {
+  it('首次安装放入当前工作区，安装按钮变成打开', async () => {
+    items = [item]
+    await mount()
+    const workspace = useWorkspaceStore()
+    vi.spyOn(store, 'installApp').mockImplementation(async () => {
+      store.installedApps.push(installed)
+    })
+    await click('.mk-actions button')
+    expect(workspace.activeWorkspace.items.some((entry) => entry.appKey === 'market:1')).toBe(true)
+    expect(el('.mk-actions a').getAttribute('href')).toBe('/market-installed/1')
+    await click('.mk-actions .mk-icon')
+    button('添加到工作区').click()
     await flush()
-    type('周杰伦')
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(2)
-
-    const clear = document.querySelector('.search-clear') as HTMLElement | null
-    if (!clear) throw new Error('清空按钮未渲染')
-    clear.click()
-    await nextTick()
-
-    expect(mocks.fetchApps).toHaveBeenCalledTimes(3)
-    expect(mocks.fetchApps.mock.calls[2][0].keyword).toBeUndefined()
+    await vi.waitFor(() => expect(el('[role="dialog"]')).toBeTruthy())
+    await click('[role="dialog"] [role="switch"]')
+    expect(workspace.activeWorkspace.items.some((entry) => entry.appKey === 'market:1')).toBe(false)
+    expect(store.isInstalled(1)).toBe(true)
   })
-
-  it('store 在飞时的骨架屏仍然生效（新增条件没有把原条件顶掉）', async () => {
-    store().isLoading.value = true
+  it.each([false, true])('卸载前确认，按用户选择删除本地数据 %s', async (remove) => {
+    await mount('/market/installed')
+    store.installedApps.push(installed)
     await nextTick()
-    expect(document.querySelector('.market-skel')).not.toBeNull()
-
-    store().isLoading.value = false
-    await nextTick()
-    expect(document.querySelector('.market-skel')).toBeNull()
+    await click('.mk-actions .mk-icon')
+    button('卸载').click()
+    await flush()
+    await vi.waitFor(() => expect(el('[role="dialog"]')).toBeTruthy())
+    const toggle = '[aria-label="同时删除本地数据"]'
+    expect(el(toggle).getAttribute('aria-checked')).toBe('false')
+    expect(store.isInstalled(1)).toBe(true)
+    if (remove) await click(toggle)
+    button('确认卸载').click()
+    await flush()
+    expect(store.isInstalled(1)).toBe(false)
+    expect(mocks.clear).toHaveBeenCalledTimes(remove ? 1 : 0)
+  })
+  it('命令面板清除数据入口仍需确认，取消后不再重复弹出', async () => {
+    await mount()
+    store.installedApps.push(installed)
+    await router.push('/market/installed?action=clear&app=1')
+    await flush()
+    await vi.waitFor(() => expect(button('确认清除')).toBeTruthy())
+    button('取消').click()
+    await flush()
+    expect(router.currentRoute.value.fullPath).toBe('/market/installed')
+    expect(mocks.clear).not.toHaveBeenCalled()
+  })
+  it('需要确认新权限的更新不会显示全部更新入口', async () => {
+    await mount('/market/updates')
+    store.installedApps.push(installed)
+    store.latestApps[1] = {
+      ...item,
+      author: '作者',
+      isOfficial: false,
+      createdAt: item.updatedAt,
+      version: '2.0.0',
+      permissions: ['clipboard'],
+    }
+    await flush()
+    expect(root.textContent).toContain('需确认新权限')
+    expect(root.textContent).not.toContain('全部更新')
   })
 })

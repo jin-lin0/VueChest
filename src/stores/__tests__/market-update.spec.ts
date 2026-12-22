@@ -437,6 +437,34 @@ describe('market app updates', () => {
     expect(store.hasRollback(1)).toBe(false)
   })
 
+  it('批量更新跳过权限扩大的版本，保留可手动确认的条目和原版本记录', async () => {
+    mocks.storage.set('market_installed_apps', [
+      installed,
+      { ...installed, id: 2 },
+      { ...installed, id: 3 },
+    ])
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('new bundle')))
+    const store = useMarketStore()
+    store.initInstalledApps()
+    store.latestApps = {
+      1: latest,
+      2: { ...latest, id: 2, permissions: ['cloud'] },
+      3: { ...latest, id: 3, allowNetwork: ['new.example.com'] },
+    }
+    await store.updateAll()
+    expect(store.pendingPermissionConsent).toBeNull()
+    expect(store.installedApps[0]).toMatchObject({
+      version: latest.version,
+      previousVersion: installed.version,
+    })
+    expect(store.availableUpdates.map((item) => item.installed.id)).toEqual([2, 3])
+    expect(
+      mocks.apiGet.mock.calls.map(([path]) => path).filter((path) => path.endsWith('/download')),
+    ).toEqual(['/api/market/apps/1/download'])
+    expect(store.updateErrors[2]).toBeFalsy()
+    expect(store.updateErrors[3]).toBeFalsy()
+  })
+
   it('asks the user before an update that adds network access and stages nothing until approved', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('expanded bundle')))
     declarePermissions({ allowNetwork: ['new.example.com'] })

@@ -32,7 +32,7 @@ vi.mock('@/stores/market', () => ({
       return mocks.installState.availableApps
     },
     isInstalled: () => false,
-    fetchApps: mocks.fetchApps,
+    queryCatalog: mocks.fetchApps,
     fetchAppDetail: async () => null,
     ensureBundle: async () => '',
   }),
@@ -40,7 +40,10 @@ vi.mock('@/stores/market', () => ({
 
 vi.mock('@/stores/workspace', () => ({
   useWorkspaceStore: () => ({
-    config: { workspaces: [{ id: 'default', name: '我的工作台' }], recentApps: [] },
+    config: {
+      workspaces: [{ id: 'default', name: '我的工作台', appearance: { icon: 'grid' } }],
+      recentApps: [],
+    },
     recordRecent: vi.fn(),
     setActiveWorkspace: vi.fn(),
   }),
@@ -129,7 +132,7 @@ beforeEach(async () => {
   ]
   mocks.installState.availableApps = []
   mocks.storage.clear()
-  mocks.fetchApps.mockClear()
+  mocks.fetchApps.mockResolvedValue({ items: [] })
   mocks.fetchDocCatalog.mockReset().mockResolvedValue({ folders: [], documents: [] })
 
   root = document.createElement('div')

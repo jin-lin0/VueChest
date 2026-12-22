@@ -248,7 +248,7 @@ function downloadApp(id: number) {
           <tr v-for="app in result.items" :key="app.id">
             <th scope="row" class="identity">
               <div class="admin-identity">
-                <MarketIcon :icon="app.icon" />
+                <MarketIcon :app-id="app.id" :icon="app.icon" />
                 <div class="admin-identity-copy">
                   <div class="name">
                     <strong>{{ app.name }}</strong

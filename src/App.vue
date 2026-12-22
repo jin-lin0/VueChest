@@ -8,7 +8,6 @@ import CommandPalette from '@/components/business/CommandPalette.vue'
 import { useConfirmController } from '@/composables/useConfirm'
 import { registerToastHost } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
-import { useCloudSyncStore } from '@/stores/cloudSync'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { recordGameLaunchFromRoute } from '@/apps/game-center/profile'
 
@@ -29,7 +28,6 @@ const MarketPermissionDialog = defineAsyncComponent(
 )
 const authStore = useAuthStore()
 const workspaceStore = useWorkspaceStore()
-const cloudSyncStore = useCloudSyncStore()
 const isRouteLoading = ref(false)
 let syncUserRequest = 0
 
@@ -71,6 +69,9 @@ watch(
 
     // 先读取账号保存的同步选择，再决定是否拉取工作区，避免用户取消某一类别后
     // 下一台设备仍在登录时自动覆盖本地数据。旧后端没有 /sync 时继续沿用工作区同步。
+    const syncModule = await import('@/stores/cloudSync').catch(() => null)
+    if (!syncModule || requestId !== syncUserRequest) return
+    const cloudSyncStore = syncModule.useCloudSyncStore()
     try {
       await cloudSyncStore.fetchRemote()
     } catch {

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   BookOpenText,
   Cloud,
   GripVertical,
+  Image,
+  SwatchBook,
   House,
   LayoutGrid,
   PanelsTopLeft,
@@ -15,14 +17,18 @@ import {
   ShieldCheck,
   Store,
   Trash2,
+  X,
   type LucideIcon,
 } from '@lucide/vue'
+import { marks } from '@/views/workspace/appearance'
 import { APP_MODULES } from '@/config'
 import { useAuthStore } from '@/stores/auth'
-import { useMarketStore } from '@/stores/market'
+import AppIcon from './AppIcon.vue'
+import { useMarketStore, type MarketAppItem } from '@/stores/market'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { getStorage, setStorage } from '@/lib/storage'
 import { useToast } from '@/composables/useToast'
+import { useOverlay } from '@/composables/useOverlay'
 import { loadBuiltinAppCommandProviders } from '@/apps/app-commands'
 import type { AppCommandOutcome, AppCommandProvider } from '@/lib/app-command'
 import { readerColorSettings, titleColor } from '@/docs/visibilityColors'
@@ -54,7 +60,7 @@ watch(
 const RECENT_ACTIONS_KEY = 'command-palette:recent-actions'
 const query = ref('')
 const selectedIndex = ref(0)
-const inputRef = ref<HTMLInputElement | null>(null)
+const panel = ref<HTMLElement | null>(null)
 const commandCatalogVersion = ref(0)
 const recentActionIds = ref<string[]>(getStorage<string[]>(RECENT_ACTIONS_KEY, []) || [])
 let commandProvidersPromise: Promise<AppCommandProvider[]> | null = null
@@ -68,6 +74,7 @@ interface CommandItem {
   route?: string
   action?: () => AppCommandOutcome | void | Promise<AppCommandOutcome | void>
   appKey?: string
+  iconKey?: string
   keywords: string
   kindLabel?: string
   labelColor?: string
@@ -97,7 +104,7 @@ const appCommands = computed<CommandItem[]>(() => [
     icon: app.icon,
     route: app.route,
     appKey: `builtin:${app.id}`,
-    keywords: `${app.name} ${app.description} application tool`,
+    keywords: `${app.name} ${app.description} ${app.summary ?? ''} application tool`,
   })),
   ...marketStore.installedApps.map((app) => ({
     id: `app-market-${app.id}`,
@@ -111,8 +118,22 @@ const appCommands = computed<CommandItem[]>(() => [
   })),
 ])
 
+const marketMatches = shallowRef<MarketAppItem[]>([])
+watch([isOpen, () => query.value.trim()], ([visible, keyword], _, onCleanup) => {
+  marketMatches.value = []
+  if (!visible || !keyword) return
+  let active = true
+  const timer = setTimeout(async () => {
+    const data = await marketStore.queryCatalog({ keyword, limit: 20 }).catch(() => null)
+    if (active && data) marketMatches.value = data.items
+  }, 250)
+  onCleanup(() => {
+    active = false
+    clearTimeout(timer)
+  })
+})
 const marketCommands = computed<CommandItem[]>(() =>
-  marketStore.availableApps
+  marketMatches.value
     .filter((app) => !marketStore.isInstalled(app.id))
     .map((app) => ({
       id: `market-${app.id}`,
@@ -120,6 +141,7 @@ const marketCommands = computed<CommandItem[]>(() =>
       label: `${app.name}（市场）`,
       description: app.description,
       icon: app.icon,
+      iconKey: `market:${app.id}`,
       route: `/market/${app.id}`,
       keywords: `${app.name} ${app.description} 市场 安装`,
     })),
@@ -131,7 +153,7 @@ const workspaceCommands = computed<CommandItem[]>(() =>
     type: 'navigation' as const,
     label: `切换到 ${workspace.name}`,
     description: '切换当前工作区并返回首页',
-    icon: PanelsTopLeft,
+    icon: marks[workspace.appearance.icon][1],
     action: () => {
       workspaceStore.setActiveWorkspace(workspace.id)
       router.push('/')
@@ -197,6 +219,24 @@ const navigationCommands = computed<CommandItem[]>(() => {
       keywords: '全局 设置 preferences',
     },
     {
+      id: 'action-personalize',
+      type: 'navigation',
+      label: '工作区个性化',
+      description: '调整当前工作区外观与布局',
+      icon: SwatchBook,
+      route: '/?panel=personalize',
+      keywords: '图标 列数 密度 颜色 背景 外观 个性化 customize',
+    },
+    {
+      id: 'action-background',
+      type: 'navigation',
+      label: '首页背景',
+      description: '更换默认背景',
+      icon: Image,
+      route: '/?panel=background',
+      keywords: '壁纸 照片 背景 主题 wallpaper',
+    },
+    {
       id: 'action-create-workspace',
       type: 'navigation',
       label: '创建工作区',
@@ -209,7 +249,7 @@ const navigationCommands = computed<CommandItem[]>(() => {
       id: 'action-organize-apps',
       type: 'navigation',
       label: '整理当前工作区',
-      description: '添加或移除当前工作区应用',
+      description: '添加、移除或排序应用',
       icon: GripVertical,
       route: '/?panel=organize',
       keywords: '整理 应用 工作区',
@@ -340,14 +380,14 @@ const handleOpen = (initialQuery = '') => {
   void ensureCommandProviders()
   query.value = initialQuery
   selectedIndex.value = 0
-  if (marketStore.availableApps.length === 0) void marketStore.fetchApps({ limit: 50 })
-  nextTick(() => inputRef.value?.focus())
 }
 
 const close = () => {
   query.value = ''
   emit('close')
 }
+
+useOverlay({ isOpen: () => isOpen.value, element: () => panel.value, onClose: close })
 
 // 父级每次打开面板都会更新 initialQuery（例如从首页搜索按钮带过来的词），
 // 这里跟着跑一次打开时的初始化动作。isOpen 在 props.open 变 false 时由上面的 watch 归位。
@@ -387,14 +427,9 @@ const execute = async (item: CommandItem | undefined) => {
   }
 }
 
-// 面板只负责**打开后**的键盘导航：Cmd/Ctrl+K 开关与外部 openCommandPalette() 事件由
-// CommandPalette.vue 的热键壳处理 —— 那些必须常驻，否则面板未加载时热键会失灵。
 const handleKeydown = (event: KeyboardEvent) => {
-  if (!isOpen.value) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    close()
-  } else if (event.key === 'ArrowDown') {
+  if (event.isComposing || !results.value.length) return
+  if (event.key === 'ArrowDown') {
     event.preventDefault()
     selectedIndex.value = Math.min(selectedIndex.value + 1, results.value.length - 1)
   } else if (event.key === 'ArrowUp') {
@@ -403,7 +438,11 @@ const handleKeydown = (event: KeyboardEvent) => {
   } else if (event.key === 'Enter') {
     event.preventDefault()
     void execute(results.value[selectedIndex.value])
-  }
+    return
+  } else return
+  void nextTick(() => {
+    panel.value?.querySelector('.palette-item.selected')?.scrollIntoView({ block: 'nearest' })
+  })
 }
 
 watch(query, () => {
@@ -445,14 +484,6 @@ watch(
   },
   { immediate: true },
 )
-
-onMounted(() => {
-  window.addEventListener('keydown', handleKeydown)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown)
-})
 </script>
 
 <template>
@@ -460,6 +491,7 @@ onUnmounted(() => {
     <Transition name="palette">
       <div v-if="isOpen" class="palette-backdrop vc-dialog-backdrop" @mousedown.self="close">
         <section
+          ref="panel"
           class="palette-panel vc-dialog-surface"
           role="dialog"
           aria-modal="true"
@@ -468,14 +500,18 @@ onUnmounted(() => {
           <div class="palette-search">
             <span class="palette-mark"><Search :size="19" aria-hidden="true" /></span>
             <input
-              ref="inputRef"
               v-model="query"
+              autofocus
+              @keydown="handleKeydown"
               type="text"
               placeholder="搜索应用、页面、操作或文档…"
               autocomplete="off"
               aria-label="搜索命令"
             />
-            <kbd>ESC</kbd>
+            <button type="button" class="close-palette" aria-label="关闭全局搜索" @click="close">
+              <kbd>ESC</kbd>
+              <X :size="20" aria-hidden="true" />
+            </button>
           </div>
 
           <div class="palette-results">
@@ -489,7 +525,13 @@ onUnmounted(() => {
               @mouseenter="selectedIndex = index"
               @click="execute(item)"
             >
-              <span v-if="item.icon" class="item-icon" aria-hidden="true">
+              <AppIcon
+                v-if="typeof item.icon === 'string' && (item.type === 'app' || item.iconKey)"
+                :icon="item.icon"
+                :app-key="item.iconKey || item.appKey"
+                :size="36"
+              />
+              <span v-else-if="item.icon" class="item-icon" aria-hidden="true">
                 <component v-if="typeof item.icon !== 'string'" :is="item.icon" :size="18" />
                 <template v-else>{{ item.icon }}</template>
               </span>
@@ -567,6 +609,19 @@ onUnmounted(() => {
   background: transparent;
   color: var(--text-primary);
   font-size: var(--font-size-title-lg);
+}
+
+.close-palette {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.close-palette svg {
+  display: none;
 }
 
 kbd {
@@ -714,6 +769,22 @@ kbd {
 .palette-leave-to .palette-panel {
   transform: translateY(-14px) scale(0.98);
   opacity: 0;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .palette-footer > span:not(.palette-count),
+  .close-palette kbd {
+    display: none;
+  }
+
+  .close-palette svg {
+    display: block;
+  }
+
+  .close-palette {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 @media (max-width: 640px) {

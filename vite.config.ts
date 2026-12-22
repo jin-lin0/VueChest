@@ -24,6 +24,8 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) },
+      // 直接使用 vuedraggable 的 Vue 3 模块，避免在工作台重复加载 UMD 附带的旧浏览器补丁。
+      { find: /^vuedraggable$/, replacement: 'vuedraggable/src/vuedraggable.js' },
       // 第三方 CJS 依赖也只使用运行时，SFC 模板已在构建时编译。
       { find: /^vue$/, replacement: 'vue/dist/vue.runtime.esm-bundler.js' },
     ],
