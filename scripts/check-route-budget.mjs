@@ -64,7 +64,14 @@ const routeBudgets = [
     name: '面试题库',
     // 参考答案展开后才加载 Markdown，延后加载体积单独统计。
     budget: 26 * 1024,
-    resolveKey: () => 'src/apps/interview/App.vue',
+    resolveKey: () =>
+      manifest['src/apps/interview/App.vue']
+        ? 'src/apps/interview/App.vue'
+        : Object.keys(manifest).find((key) =>
+            manifest[key].dynamicImports?.includes(
+              'src/apps/interview/components/QuestionDetail.vue',
+            ),
+          ),
     deferredDynamic: [{ name: 'MarkdownView' }],
     deferredBudget: 60 * 1024,
   },

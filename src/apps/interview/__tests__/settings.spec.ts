@@ -50,7 +50,15 @@ const questions = [
     sourceUrls: [source],
     followUps: [{ id: 7, title: '闭包' }],
   },
-  { id: 7, title: '闭包', answer: '参考答案', options: ['A', 'B'], heat: 0 },
+  {
+    id: 7,
+    title: '闭包',
+    answer: '参考答案',
+    categoryId: 3,
+    difficulty: 'medium',
+    options: ['A', 'B'],
+    heat: 0,
+  },
 ]
 const root = document.createElement('div')
 let app: App | undefined
@@ -163,9 +171,9 @@ it('只读模式自动显示答案并隐藏练习和扩展内容，切回后保�
     find('.detail-meta, .practice, .reveal-button, .question-sources, .analysis-section, .follow'),
   ).toBeNull()
   expect(find('.interview-workbench')?.style.getPropertyValue('--quiz-scale')).toBe('1.125')
-  expect(find('.detail-card')?.style.getPropertyValue('--quiz-content-width')).toBe('1040px')
+  expect(find('.detail-shell')?.style.getPropertyValue('--quiz-content-width')).toBe('1040px')
   await mount('/interview?questionId=9')
-  expect(find('.answer-section')).toBeTruthy()
+  await vi.waitFor(() => expect(find('.answer-section')).toBeTruthy())
   expect(find('textarea')).toBeNull()
   await openSettings()
   await choose('标准模式')
@@ -242,7 +250,7 @@ it('面经筛选和练习顺序在重新进入后依然可用，明确的题目�
   input.value = '云杉'
   input.dispatchEvent(new Event('input'))
   find('.board .start')!.click()
-  await vi.waitFor(() => expect(find('.session-label')?.textContent).toContain('1 / 2'))
+  await vi.waitFor(() => expect(find('.position')?.textContent).toContain('1 / 2'))
   await mount()
   await vi.waitFor(() =>
     expect(root.querySelector<HTMLInputElement>('[aria-label="搜索面经"]')?.value).toBe('云杉'),
@@ -251,7 +259,7 @@ it('面经筛选和练习顺序在重新进入后依然可用，明确的题目�
   await vi.waitFor(() => expect(find('.session-label')?.textContent).toContain('云杉'))
   expect(find('.detail-card h1')?.textContent).toBe('手写函数')
   await mount('/interview?questionId=7')
-  expect(find('.detail-card h1')?.textContent).toBe('闭包')
+  await vi.waitFor(() => expect(find('.detail-card h1')?.textContent).toBe('闭包'))
 })
 
 it('仅记住进度时可直接继续，题目被删除后移除失效的入口', async () => {
@@ -273,4 +281,109 @@ it('仅记住进度时可直接继续，题目被删除后移除失效的入口'
   find('.resume-question')!.click()
   await vi.waitFor(() => expect(find('.error-state')?.textContent).toContain('题目不存在'))
   expect(cache.has(STORAGE_KEYS.INTERVIEW_PROGRESS)).toBe(false)
+})
+
+it('列表标出可练习题，隐藏零热度与单页分页，详情切题时保留已展开答案', async () => {
+  await mount()
+  expect(find('[data-question-id="9"] .mode-tag')?.textContent).toContain('手写实现')
+  expect(root.querySelectorAll('.question-row .question-heat')).toHaveLength(1)
+  expect(find('.catalog-pagination')).toBeNull()
+  find('[data-question-id="9"]')!.click()
+  await vi.waitFor(() => expect(find('.position')?.textContent).toBe('1 / 2'))
+  await vi.waitFor(() => expect(find('.question-sources a')?.textContent).toContain('云杉 · 一面'))
+  expect(find('.question-sources a')?.getAttribute('href')).toBe(source)
+  find('.reveal-button')!.click()
+  await nextTick()
+  expect(find('.answer-section')).toBeTruthy()
+  find('.question-navigation button:last-child')!.click()
+  await vi.waitFor(() => expect(find('.position')?.textContent).toBe('2 / 2'))
+  expect(find('.answer-section')).toBeNull()
+  find('.question-navigation button:first-child')!.click()
+  await vi.waitFor(() => expect(find('.answer-section')).toBeTruthy())
+})
+
+it.each(['guest', 'admin', 'readonly'])(
+  '空白答案没有展开入口，仅管理员可补充答案（%s）',
+  async (mode) => {
+    useAuthStore.mockReturnValueOnce({
+      isAuthenticated: mode !== 'guest',
+      isAdmin: mode !== 'guest',
+    })
+    cache.set(STORAGE_KEYS.INTERVIEW_SETTINGS, {
+      mode: mode === 'readonly' ? 'readonly' : 'standard',
+    })
+    cache.set(STORAGE_KEYS.INTERVIEW_SHOW_ANSWER, true)
+    await mount()
+    get.mockResolvedValueOnce({
+      questions: [{ ...questions[1], answer: ' \n\t' }],
+      total: 1,
+      totalPages: 1,
+    })
+    const input = root.querySelector<HTMLInputElement>('[aria-label="搜索题目"]')!
+    input.value = '闭包'
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await vi.waitFor(() => expect(find('.question-title mark')?.textContent).toBe('闭包'))
+    expect(!!find('.missing')).toBe(mode !== 'readonly')
+    find('[data-question-id="7"]')!.click()
+    await vi.waitFor(() => expect(find('.empty-answer')?.textContent).toContain('暂无答案'))
+    expect(find('.answer-section, .reveal-button')).toBeNull()
+    if (mode === 'admin')
+      expect(find('.empty-answer a')?.getAttribute('href')).toBe('/admin/questions/7/edit')
+    else expect(find('.empty-answer a')).toBeNull()
+  },
+)
+
+it('答案筛选按确认提交、取消不生效，清除条件同步更新列表和记忆', async () => {
+  cache.set(STORAGE_KEYS.INTERVIEW_SETTINGS, { rememberFilters: true })
+  await mount()
+  async function openFilters() {
+    find('.filter-button')!.click()
+    await vi.waitFor(() => expect(dialog()?.getAttribute('aria-label')).toBe('筛选题目'))
+  }
+  await openFilters()
+  await choose('暂无答案')
+  await closeSettings()
+  expect(find('.filter-tags')).toBeNull()
+  await openFilters()
+  await choose('已有答案')
+  await choose('应用筛选')
+  await vi.waitFor(() => expect(find('.filter-tags')?.textContent).toContain('已有答案'))
+  expect(get).toHaveBeenCalledWith(
+    expect.stringMatching(/questions\?.*answered=yes/),
+    expect.anything(),
+  )
+  expect(cache.get(STORAGE_KEYS.INTERVIEW_FILTERS)).toMatchObject({ answered: 'yes' })
+  await mount()
+  expect(find('.filter-tags')?.textContent).toContain('已有答案')
+  find('[aria-label="清除筛选 已有答案"]')!.click()
+  await nextTick()
+  expect(find('.filter-tags')).toBeNull()
+  expect(cache.get(STORAGE_KEYS.INTERVIEW_FILTERS)).toMatchObject({ answered: '' })
+  expect(get.mock.calls.filter(([url]) => url.includes('/questions?')).at(-1)?.[0]).not.toContain(
+    'answered=',
+  )
+})
+
+it('手机底栏展开后定位答案，收起时回到题干', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 760px)',
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+  try {
+    await mount()
+    find('[data-question-id="7"]')!.click()
+    await vi.waitFor(() => expect(find('.question-navigation .reveal-button')).toBeTruthy())
+    const answer = vi.spyOn(find('#reference-answer')!, 'scrollIntoView')
+    const heading = vi.spyOn(find('.detail-card h1')!, 'scrollIntoView')
+    expect(answer).not.toHaveBeenCalled()
+    find('.reveal-button')!.click()
+    await vi.waitFor(() => expect(answer).toHaveBeenCalledOnce())
+    find('.reveal-button')!.click()
+    await vi.waitFor(() => expect(heading).toHaveBeenCalledOnce())
+    expect(find('.answer-section')).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

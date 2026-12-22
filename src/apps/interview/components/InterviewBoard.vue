@@ -19,7 +19,7 @@ const { keyword, company, position, round, days, ranked } = toRefs(filters.value
 const emit = defineEmits<{ practice: [ids: number[], index: number, label: string] }>()
 const auth = useAuthStore()
 const { addToast } = useToast()
-const sources = ref<InterviewSource[]>([])
+const sources = defineModel<InterviewSource[]>('sources', { required: true })
 const loading = ref(false)
 const loadError = ref('')
 const page = ref(1)
@@ -183,6 +183,7 @@ async function save() {
           :key="item.id"
           type="button"
           class="rank"
+          :data-question-id="item.id"
           @click="
             emit(
               'practice',
@@ -234,6 +235,7 @@ async function save() {
               v-for="(q, i) in s.questions"
               :key="q.id"
               class="entry"
+              :data-question-id="q.id"
               type="button"
               @click="start(s, i)"
             >

@@ -1,23 +1,23 @@
 <template>
   <div class="interview-workbench" :style="{ '--quiz-scale': settings.fontSize / 16 }">
-    <header class="workbench-bar" :class="{ 'catalog-bar': !showingQuestion }">
+    <header v-if="!currentVisit" class="workbench-bar">
       <button
         class="icon-button"
         type="button"
-        :aria-label="trail.length ? '返回上一级' : showingQuestion ? '返回题库' : '返回工作台'"
-        :title="trail.length ? '返回上一级' : showingQuestion ? '返回题库' : '返回工作台'"
+        :aria-label="showingQuestion ? '返回题库' : '返回工作台'"
+        :title="showingQuestion ? '返回题库' : '返回工作台'"
         @click="goBack"
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+        <ArrowLeft :size="18" aria-hidden="true" />
       </button>
-
-      <div v-if="!showingQuestion" class="catalog-brand">
-        <span class="brand-mark" aria-hidden="true">Q</span>
+      <div class="catalog-brand">
         <h1>面试题库</h1>
-      </div>
-
-      <div v-else-if="session?.label" class="session-label">
-        <span>{{ session.label }}</span> {{ session.index + 1 }} / {{ session.total }}
+        <span
+          v-if="!showingQuestion && activeView !== 'interviews' && catalogResults"
+          class="catalog-count"
+          role="status"
+          >{{ loading ? '正在更新…' : filteredTotal + ' 道题' }}</span
+        >
       </div>
       <div class="bar-actions">
         <DocEntryButton
@@ -64,12 +64,6 @@
             <component :is="view.icon" aria-hidden="true" />{{ view.name }}
           </button>
         </div>
-        <span
-          v-if="activeView !== 'interviews' && catalogResults"
-          class="catalog-count"
-          role="status"
-          >{{ loading ? '正在更新…' : filteredTotal + ' 道题' }}</span
-        >
       </div>
       <button
         v-if="lastProgress"
@@ -85,6 +79,7 @@
       </button>
       <InterviewBoard
         v-model:filters="boardFilters"
+        v-model:sources="sources"
         :read-only="readOnly"
         :show-sources="settings.showSources"
         v-if="activeView === 'interviews'"
@@ -93,29 +88,20 @@
       />
       <template v-else>
         <div class="catalog-toolbar">
-          <div class="catalog-search">
-            <label class="search-field">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="m20 20-4-4" />
-              </svg>
-              <input
-                v-model="searchKeyword"
-                type="search"
-                aria-label="搜索题目"
-                :placeholder="searchScope === 'title' ? '搜索题目标题' : '搜索题目、答案或标签'"
-                @input="handleSearch"
-                @keydown.enter="applySearch"
-              />
-            </label>
-            <CustomSelect
-              v-model="searchScope"
-              :options="QUESTION_SEARCH_SCOPE_OPTIONS"
-              aria-label="搜索范围"
-              block
-              @change="applySearch"
+          <label class="search-field">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-4-4" />
+            </svg>
+            <input
+              v-model="searchKeyword"
+              type="search"
+              aria-label="搜索题目"
+              :placeholder="searchScope === 'title' ? '搜索题目标题' : '搜索题目、答案或标签'"
+              @input="handleSearch"
+              @keydown.enter="applySearch"
             />
-          </div>
+          </label>
           <div class="filter-row">
             <CustomSelect
               v-model="selectedCategory"
@@ -131,8 +117,43 @@
               placeholder="全部难度"
               block
             />
-            <CustomSelect v-model="selectedSort" :options="sortOptions" aria-label="排序" block />
           </div>
+          <button
+            class="filter-button"
+            :class="{ active: appliedFilters.length }"
+            type="button"
+            aria-haspopup="dialog"
+            aria-label="筛选题目"
+            @click="filterOpen = true"
+          >
+            <SlidersHorizontal :size="16" aria-hidden="true" />筛选
+            <span v-if="appliedFilters.length">{{ appliedFilters.length }}</span>
+          </button>
+          <CatalogFilters
+            v-if="filterOpen"
+            v-model:open="filterOpen"
+            :selection="{
+              selectedCategory,
+              selectedDifficulty,
+              selectedSort,
+              answered,
+              searchScope,
+            }"
+            :categories="categoryOptions"
+            :difficulties="difficultyOptions"
+            @apply="applyFilters"
+          />
+        </div>
+        <div v-if="appliedFilters.length" class="filter-tags">
+          <button
+            v-for="filter in appliedFilters"
+            :key="filter.label"
+            type="button"
+            :aria-label="'清除筛选 ' + filter.label"
+            @click="filter.clear()"
+          >
+            {{ filter.label }}<X :size="13" aria-hidden="true" />
+          </button>
         </div>
 
         <section
@@ -190,24 +211,26 @@
                 @click="openQuestion(question, index)"
               >
                 <span class="question-main">
-                  <strong class="question-title">{{ question.title }}</strong>
+                  <strong class="question-title"
+                    ><SearchMatch :text="question.title" :keyword="catalogResults?.filters.keyword"
+                  /></strong>
                   <span v-if="!readOnly && settings.showMeta" class="question-meta">
-                    <span v-if="activeView === 'practice'" class="mode-tag">{{
-                      modeNames[question.practice?.mode ?? 'implement']
-                    }}</span>
+                    <QuestionDifficulty :difficulty="question.difficulty" />
                     <span>{{ getCategoryName(question.categoryId) }}</span>
-                    <span v-if="settings.showFollowUps && question.followUps?.length"
+                    <span v-if="practiceFor(question)" class="mode-tag"
+                      ><CodeXml :size="14" aria-hidden="true" />{{
+                        modeNames[question.practice?.mode ?? 'implement']
+                      }}</span
+                    >
+                    <span
+                      v-if="settings.showFollowUps && question.followUps?.length"
+                      class="mode-tag"
                       >{{ question.followUps.length }} 道追问</span
                     >
-                    <span class="difficulty-pill" :class="question.difficulty">{{
-                      getDifficultyLabel(question.difficulty)
-                    }}</span>
-                    <span
-                      v-for="tag in question.tags?.slice(0, 2)"
-                      :key="tag"
-                      class="question-tag"
-                      >{{ tag }}</span
-                    >
+                    <span v-for="tag in visibleTags(question)" :key="tag" class="question-tag"
+                      ><SearchMatch :text="tag" :keyword="tagKeyword"
+                    /></span>
+                    <span v-if="!question.answer?.trim()" class="missing">暂无答案</span>
                   </span>
                 </span>
               </button>
@@ -222,9 +245,9 @@
                   @click="addQuestionHeat(question)"
                 >
                   <Flame aria-hidden="true" />
-                  {{ question.heat }}
+                  <template v-if="question.heat">{{ question.heat }}</template>
                 </button>
-                <span v-else-if="settings.showMeta" class="question-heat">
+                <span v-else-if="settings.showMeta && question.heat" class="question-heat">
                   <Flame aria-hidden="true" />
                   热度 {{ question.heat }}
                 </span>
@@ -232,7 +255,9 @@
                   class="favorite-button"
                   type="button"
                   :class="{ active: favoriteIds.has(question.id) }"
-                  :aria-label="favoriteIds.has(question.id) ? '取消收藏' : '收藏题目'"
+                  :aria-label="
+                    (favoriteIds.has(question.id) ? '取消收藏 ' : '收藏题目 ') + question.title
+                  "
                   :title="favoriteIds.has(question.id) ? '取消收藏' : '收藏题目'"
                   :aria-pressed="favoriteIds.has(question.id)"
                   @click="toggleQuestionFavorite(question.id)"
@@ -255,6 +280,7 @@
 
         <CustomPagination
           class="catalog-pagination"
+          v-if="totalPages > 1"
           aria-label="题库分页"
           item-label="题"
           :current-page="currentPage"
@@ -268,178 +294,36 @@
       </template>
     </main>
 
-    <main v-if="currentVisit" class="detail-shell">
-      <article
-        :key="currentVisit.question.id"
-        class="detail-card"
-        :style="{ '--quiz-content-width': `${contentWidth}px` }"
-      >
-        <div v-if="trail.length && !readOnly && settings.showFollowUps" class="trail">
-          <button type="button" class="reset-button" @click="returnToParent">← 返回上一级</button>
-          <span>第 {{ trail.length }} 层追问</span>
-          <button v-if="trail.length > 1" type="button" class="reset-button" @click="returnToRoot">
-            回到原题
-          </button>
-        </div>
-        <div v-if="!readOnly" class="detail-meta">
-          <template v-if="settings.showMeta">
-            <span>{{ getCategoryName(currentVisit.question.categoryId) }}</span>
-            <span class="difficulty-pill" :class="currentVisit.question.difficulty">{{
-              getDifficultyLabel(currentVisit.question.difficulty)
-            }}</span>
-          </template>
-          <div class="detail-actions">
-            <button
-              v-if="settings.showMeta && authStore.isAuthenticated"
-              class="question-heat heat-button"
-              type="button"
-              :aria-label="`加热度，当前热度 ${currentVisit.question.heat}`"
-              title="加热度 +1"
-              :disabled="
-                heatingIds.has(currentVisit.question.id) ||
-                currentVisit.question.heat >= MAX_QUESTION_HEAT
-              "
-              @click="addQuestionHeat(currentVisit.question)"
-            >
-              <Flame aria-hidden="true" />
-              加热度 {{ currentVisit.question.heat }}
-            </button>
-            <span v-else-if="settings.showMeta" class="question-heat">
-              <Flame aria-hidden="true" />
-              热度 {{ currentVisit.question.heat }}
-            </span>
-            <button
-              class="detail-favorite"
-              type="button"
-              :class="{ active: favoriteIds.has(currentVisit.question.id) }"
-              :aria-pressed="favoriteIds.has(currentVisit.question.id)"
-              @click="toggleQuestionFavorite(currentVisit.question.id)"
-            >
-              <Star aria-hidden="true" />
-              {{ favoriteIds.has(currentVisit.question.id) ? '已收藏' : '收藏' }}
-            </button>
-            <RouterLink
-              v-if="canEditQuestions"
-              class="detail-edit"
-              :to="{ name: 'admin-question-edit', params: { id: currentVisit.question.id } }"
-            >
-              编辑题目
-            </RouterLink>
-          </div>
-        </div>
-        <h1 ref="questionHeading" tabindex="-1">{{ currentVisit.question.title }}</h1>
-        <QuestionCodeBlock
-          v-if="
-            currentVisit.question.codeSnippet &&
-            currentVisit.question.codeSnippet.source !== currentPractice?.starter
-          "
-          class="question-code"
-          :snippet="currentVisit.question.codeSnippet"
-        />
-
-        <div v-if="currentVisit.question.options?.length" class="options-section">
-          <component
-            :is="readOnly ? 'div' : 'button'"
-            v-for="(option, index) in currentVisit.question.options"
-            :key="option"
-            class="option-item"
-            :class="{ selected: !readOnly && currentVisit.selectedAnswer === option }"
-            :aria-pressed="readOnly ? undefined : currentVisit.selectedAnswer === option"
-            :type="readOnly ? undefined : 'button'"
-            @click="!readOnly && (currentVisit.selectedAnswer = option)"
-          >
-            <span>{{ String.fromCharCode(65 + index) }}</span>
-            {{ option }}
-          </component>
-        </div>
-
-        <PracticePanel
-          v-if="currentPractice"
-          :question-id="currentVisit.question.id"
-          :practice="currentPractice"
-        />
-        <div class="answer-toolbar">
-          <h2 v-if="answerVisible" id="reference-answer-title">参考答案</h2>
-          <button
-            v-if="!readOnly"
-            class="reveal-button"
-            type="button"
-            :aria-expanded="currentVisit.showAnswer"
-            aria-controls="reference-answer"
-            @click="currentVisit.showAnswer = !currentVisit.showAnswer"
-          >
-            {{ currentVisit.showAnswer ? '收起答案' : '查看参考答案' }}
-          </button>
-        </div>
-        <div id="reference-answer">
-          <section
-            v-if="answerVisible"
-            class="answer-section"
-            aria-labelledby="reference-answer-title"
-          >
-            <MarkdownView :content="currentVisit.question.answer" />
-            <div
-              v-if="!readOnly && settings.showAnalysis && currentVisit.question.analysis"
-              class="analysis-section"
-            >
-              <h3>答题解析</h3>
-              <p>{{ currentVisit.question.analysis }}</p>
-            </div>
-          </section>
-        </div>
-        <FollowUp
-          v-if="!readOnly && settings.showFollowUps"
-          v-model="currentVisit.chat"
-          :question="currentVisit.question"
-          :path="followPath"
-          :busy="navigationLoading"
-          @open="openFollowUp"
-        />
-        <footer
-          v-if="!readOnly && settings.showSources && currentSources.length"
-          class="question-sources"
-        >
-          <h2>原始面试链接</h2>
-          <ul>
-            <li v-for="source in currentSources" :key="source.href">
-              <a :href="source.href" target="_blank" rel="noopener noreferrer">
-                <ExternalLink aria-hidden="true" />
-                <span
-                  >{{ source.label }} <small>{{ source.address }}</small></span
-                >
-              </a>
-            </li>
-          </ul>
-        </footer>
-      </article>
-
-      <nav
-        v-if="!trail.length"
-        class="question-navigation"
-        aria-label="练习题目导航"
-        :aria-busy="navigationLoading"
-      >
-        <button
-          type="button"
-          :disabled="!canGoPrevious || navigationLoading"
-          @click="moveQuestion(-1)"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
-          上一题
-        </button>
-        <button v-if="session?.label && !canGoNext" type="button" @click="goBack">完成练习</button>
-        <button
-          v-else
-          type="button"
-          :disabled="!canGoNext || navigationLoading"
-          @click="moveQuestion(1)"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-          下一题
-        </button>
-      </nav>
-    </main>
-
+    <QuestionDetail
+      v-if="currentVisit"
+      :question="currentVisit.question"
+      :preferences="preferences"
+      :category="getCategoryName(currentVisit.question.categoryId)"
+      :label="session?.label || views.find((view) => view.id === session?.view)?.name || '题目详情'"
+      :position="session ? session.index + 1 + ' / ' + session.total : undefined"
+      :navigation="{
+        previous: canGoPrevious,
+        next: canGoNext,
+        busy: navigationLoading,
+        finish: !!session?.label && !canGoNext,
+      }"
+      :path="followPath"
+      :favorite="favoriteIds.has(currentVisit.question.id)"
+      :heating="heatingIds.has(currentVisit.question.id)"
+      :authenticated="authStore.isAuthenticated"
+      :can-edit="canEditQuestions"
+      v-model:sources="sources"
+      v-model:show-answer="currentVisit.showAnswer"
+      v-model:selected-answer="currentVisit.selectedAnswer"
+      v-model:chat="currentVisit.chat"
+      @back="goBack"
+      @root="returnToRoot"
+      @settings="settingsOpen = true"
+      @favorite="toggleQuestionFavorite(currentVisit.question.id)"
+      @heat="addQuestionHeat(currentVisit.question)"
+      @follow="openFollowUp"
+      @move="moveQuestion"
+    />
     <main v-else-if="showingQuestion" class="catalog-shell">
       <div v-if="linkedQuestionError" class="catalog-panel catalog-state error-state" role="alert">
         <strong>题目加载失败</strong>
@@ -459,12 +343,15 @@
 </template>
 
 <script setup lang="ts">
+import QuestionDifficulty from './components/QuestionDifficulty.vue'
 import {
+  ArrowLeft,
   BookOpen,
   ChevronRight,
   History,
   CodeXml,
-  ExternalLink,
+  SlidersHorizontal,
+  X,
   Flame,
   Layers,
   PencilLine,
@@ -477,14 +364,20 @@ import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomPagination from '@/components/common/CustomPagination.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import MarkdownView from '@/components/common/MarkdownViewLazy'
+import SearchMatch from './components/SearchMatch.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { useToast } from '@/composables/useToast'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { api } from '@/lib/request'
 import { getStorage, removeStorage, setStorage } from '@/lib/storage'
 import { useAuthStore } from '@/stores/auth'
-import type { Category, Question, QuestionWithNeighbors, FollowUpChat } from '@/types/interview'
+import type {
+  Category,
+  Question,
+  QuestionWithNeighbors,
+  FollowUpChat,
+  InterviewSource,
+} from '@/types/interview'
 import { debounce } from '@/utils/common'
 import { modeNames, practiceFor } from './practice'
 import {
@@ -492,23 +385,22 @@ import {
   useCatalogFilters,
   useInterviewSettings,
   type CatalogView,
+  type CatalogSelection,
 } from './settings'
-import { MAX_QUESTION_HEAT, parseQuestionSourceUrl } from './question-metadata'
-import { buildQuery, QUESTION_SEARCH_SCOPE_OPTIONS, readInterviewFavoriteIds } from './utils'
+import { MAX_QUESTION_HEAT } from './question-metadata'
+import { buildQuery, readInterviewFavoriteIds } from './utils'
 
 const InterviewSettings = defineAsyncComponent(() => import('./components/InterviewSettings.vue'))
-const PracticePanel = defineAsyncComponent(() => import('./components/PracticePanel.vue'))
-const FollowUp = defineAsyncComponent(() => import('./components/FollowUp.vue'))
+const QuestionDetail = defineAsyncComponent(() => import('./components/QuestionDetail.vue'))
+const CatalogFilters = defineAsyncComponent(() => import('./components/CatalogFilters.vue'))
 const InterviewBoard = defineAsyncComponent(() => import('./components/InterviewBoard.vue'))
-const QuestionCodeBlock = defineAsyncComponent(
-  () => import('@/components/common/QuestionCodeBlock.vue'),
-)
 
 type QuestionFilters = {
   categoryId: string | number
   difficulty: string | number
   keyword: string
   searchScope: string
+  answered: string
   sort: string
   practice: string
 }
@@ -549,17 +441,12 @@ type QuestionSession = {
   visits: Partial<Record<number, QuestionVisit>>
 }
 
-const difficultyOptions: SelectOption[] = [
+const difficultyOptions = [
   { value: '', label: '全部难度' },
   { value: 'easy', label: '简单' },
   { value: 'medium', label: '中等' },
   { value: 'hard', label: '困难' },
 ]
-const sortOptions: SelectOption[] = [
-  { value: '', label: '无排序' },
-  { value: 'heat', label: '按热度排序' },
-]
-
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
@@ -568,7 +455,7 @@ const canEditQuestions = computed(() => authStore.isAuthenticated && authStore.i
 const { addToast } = useToast()
 const settingsOpen = ref(false)
 const preferences = useInterviewSettings()
-const { settings, readOnly, contentWidth, showAnswerByDefault } = preferences
+const { settings, readOnly, showAnswerByDefault } = preferences
 const {
   activeView,
   pageSize,
@@ -577,8 +464,11 @@ const {
   selectedCategory,
   selectedDifficulty,
   selectedSort,
+  answered,
   boardFilters,
 } = useCatalogFilters(settings)
+const sources = ref<InterviewSource[]>([])
+const filterOpen = ref(false)
 const categories = ref<Category[]>([])
 const categoryOptions = computed<SelectOption[]>(() => [
   { value: '', label: '全部分类' },
@@ -602,17 +492,44 @@ const filters = computed<QuestionFilters>(() => ({
   keyword: appliedKeyword.value,
   searchScope: appliedKeyword.value ? searchScope.value : '',
   sort: selectedSort.value,
+  answered: answered.value,
   practice: activeView.value === 'practice' ? '1' : '',
 }))
-const hasFilters = computed(() =>
-  Boolean(
-    selectedCategory.value ||
-      selectedDifficulty.value ||
-      selectedSort.value ||
-      searchScope.value ||
-      searchKeyword.value.trim(),
-  ),
+const appliedFilters = computed(() =>
+  [
+    { label: getCategoryName(Number(selectedCategory.value)), field: selectedCategory },
+    { label: getDifficultyLabel(selectedDifficulty.value), field: selectedDifficulty },
+    { label: answered.value === 'yes' ? '已有答案' : '暂无答案', field: answered },
+    { label: '仅搜题目', field: searchScope },
+    { label: '按热度', field: selectedSort },
+  ]
+    .filter(({ field }) => field.value)
+    .map(({ label, field }) => ({
+      label,
+      clear: () => {
+        field.value = ''
+      },
+    })),
 )
+const hasFilters = computed(() => !!appliedFilters.value.length || !!searchKeyword.value.trim())
+const tagKeyword = computed(() => {
+  const scope = catalogResults.value?.filters
+  return scope?.searchScope === 'title' ? '' : (scope?.keyword ?? '')
+})
+function visibleTags(question: Question) {
+  const tags = question.tags ?? []
+  const term = tagKeyword.value.toLowerCase()
+  if (!term) return tags.slice(0, 2)
+  return tags.filter((tag, i) => i < 2 || tag.toLowerCase().includes(term))
+}
+function applyFilters(values: CatalogSelection) {
+  selectedCategory.value = values.selectedCategory
+  selectedDifficulty.value = values.selectedDifficulty
+  answered.value = values.answered
+  searchScope.value = values.searchScope
+  selectedSort.value = values.selectedSort
+  applySearch()
+}
 const currentPage = ref(1)
 const requestedPage = ref(1)
 const requestedPageSize = ref(pageSize.value)
@@ -637,7 +554,6 @@ const questions = computed(() => {
     : (catalogResults.value?.questions ?? [])
 })
 
-const questionHeading = ref<HTMLElement | null>(null)
 const session = ref<QuestionSession | null>(null)
 const navigationLoading = ref(false)
 const linkedQuestionParam = computed(() => route.query.questionId)
@@ -655,28 +571,10 @@ const baseVisit = computed(() =>
 )
 const trail = ref<QuestionVisit[]>([])
 const currentVisit = computed(() => trail.value.at(-1) ?? baseVisit.value)
-const answerVisible = computed(() => readOnly.value || currentVisit.value?.showAnswer)
-const currentPractice = computed(() =>
-  !readOnly.value && currentVisit.value ? practiceFor(currentVisit.value.question) : null,
-)
 const followPath = computed(() =>
   [baseVisit.value, ...trail.value].flatMap((v) => (v ? [v.question.id] : [])),
 )
 const showingQuestion = computed(() => isLinkedQuestion.value || !!currentVisit.value)
-const currentSources = computed(() =>
-  (currentVisit.value?.question.sourceUrls ?? []).flatMap((source) => {
-    const url = parseQuestionSourceUrl(source)
-    if (!url) return []
-    const isNowcoder = url.hostname === 'nowcoder.com' || url.hostname.endsWith('.nowcoder.com')
-    return [
-      {
-        href: url.href,
-        label: isNowcoder ? '牛客原帖' : '面试原帖',
-        address: url.host + url.pathname,
-      },
-    ]
-  }),
-)
 const canGoPrevious = computed(() =>
   isLinkedQuestion.value
     ? !!linkedVisit.value?.question.previousQuestionId
@@ -799,6 +697,7 @@ function applySearch() {
 }
 const handleSearch = debounce(applySearch, 300)
 function resetFilters() {
+  answered.value = ''
   selectedCategory.value = ''
   selectedDifficulty.value = ''
   selectedSort.value = ''
@@ -837,13 +736,6 @@ function createVisit(question: Question): QuestionVisit {
   }
 }
 
-function focusQuestion() {
-  nextTick(() => {
-    document.querySelector('.app-main')?.scrollTo({ top: 0, behavior: 'instant' })
-    questionHeading.value?.focus({ preventScroll: true })
-  })
-}
-
 async function openFollowUp(id: number) {
   if (navigationLoading.value || followPath.value.includes(id)) return
   const parent = currentVisit.value
@@ -852,7 +744,6 @@ async function openFollowUp(id: number) {
     const question = await api.get<Question>(`/api/questions/${id}`, { auth: false })
     if (currentVisit.value !== parent || readOnly.value || !settings.showFollowUps) return
     trail.value.push(createVisit(question))
-    focusQuestion()
   } catch {
     if (currentVisit.value === parent) addToast('error', '追问加载失败，请重试')
   } finally {
@@ -862,12 +753,10 @@ async function openFollowUp(id: number) {
 
 function returnToRoot() {
   trail.value = []
-  focusQuestion()
 }
 
 function returnToParent() {
   trail.value.pop()
-  focusQuestion()
 }
 
 const lastProgress = ref<QuestionProgress | null>(loadProgress())
@@ -939,7 +828,6 @@ async function openOrderedQuestion(
     pages: {},
     visits: { [index]: createVisit(question) },
   }
-  focusQuestion()
 }
 
 function isMissingQuestion(error: unknown) {
@@ -1044,7 +932,6 @@ async function openQuestion(question: Question, listIndex: number) {
     pages,
     visits: { [index]: createVisit(question) },
   }
-  focusQuestion()
 }
 
 async function loadSessionQuestion(activeSession: QuestionSession, index: number) {
@@ -1096,7 +983,6 @@ async function moveQuestion(step: -1 | 1) {
     }
   }
   activeSession.index = index
-  focusQuestion()
 }
 
 async function goBack() {
@@ -1121,7 +1007,7 @@ async function goBack() {
 }
 
 const getDifficultyLabel = (difficulty: string) =>
-  ({ easy: '简单', medium: '中等', hard: '困难' })[difficulty] ?? difficulty
+  difficultyOptions.find((option) => option.value === difficulty)?.label ?? difficulty
 const getCategoryName = (categoryId: number) =>
   categories.value.find((category) => category.id === categoryId)?.name ?? '未分类'
 
@@ -1164,7 +1050,6 @@ watch(
       )
       if (controller.signal.aborted) return
       linkedVisit.value = { ...createVisit(question), question }
-      focusQuestion()
     } catch (error) {
       if (!controller.signal.aborted) {
         if (lastProgress.value?.id === Number(id) && isMissingQuestion(error)) clearProgress()

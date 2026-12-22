@@ -30,9 +30,15 @@ type CatalogFilters = {
   selectedCategory: number | ''
   selectedDifficulty: string
   selectedSort: string
+  answered: string
   pageSize: number
   boardFilters: BoardFilters
 }
+
+export type CatalogSelection = Pick<
+  CatalogFilters,
+  'selectedCategory' | 'selectedDifficulty' | 'selectedSort' | 'searchScope' | 'answered'
+>
 
 export function useInterviewSettings() {
   const saved = getStorage<Record<string, unknown>>(STORAGE_KEYS.INTERVIEW_SETTINGS)
@@ -83,6 +89,7 @@ export function useCatalogFilters(settings: { rememberFilters: boolean }) {
         ? saved.selectedDifficulty
         : '',
     selectedSort: saved?.selectedSort === 'heat' ? 'heat' : '',
+    answered: saved?.answered === 'yes' || saved?.answered === 'no' ? saved.answered : '',
     pageSize:
       saved && questionPageSizes.includes(saved.pageSize) ? saved.pageSize : QUESTION_PAGE_SIZE,
     boardFilters: {
