@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { createRouterGuard } from './guards'
 
+const questionEditorMeta = { adminLayout: 'editor', adminParent: 'admin-questions' } as const
+
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
@@ -209,19 +211,19 @@ const router = createRouter({
           path: 'questions/create',
           name: 'admin-question-create',
           component: () => import('../views/admin/QuestionEditor.vue'),
-          meta: { title: '新建题目' },
+          meta: { ...questionEditorMeta, title: '新建题目' },
         },
         {
           path: 'questions/:id/edit',
           name: 'admin-question-edit',
           component: () => import('../views/admin/QuestionEditor.vue'),
-          meta: { title: '编辑题目' },
+          meta: { ...questionEditorMeta, title: '编辑题目' },
         },
         {
           path: 'docs',
           name: 'admin-docs',
           component: () => import('../views/admin/DocumentManagement.vue'),
-          meta: { title: '文档管理' },
+          meta: { title: '文档管理', adminLayout: 'workspace' },
           children: [
             {
               path: 'new',

@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import Docs from '@/views/Docs.vue'
 import DocumentManagement from '@/views/admin/DocumentManagement.vue'
+import { adminLayoutKey } from '@/layouts/useAdminLayout'
 import DocumentTree from '@/views/admin/docs/DocumentTree.vue'
 import DocumentEditor from '@/views/admin/DocumentEditor.vue'
 import type { DocCatalog } from '../api'
@@ -200,7 +201,6 @@ describe('文档可见范围', () => {
           path: '/admin/docs',
           name: 'admin-docs',
           component: DocumentManagement,
-          props: { actionsId: actions.id },
           children: [
             { path: ':id/edit', name: 'admin-doc-edit', component: DocumentEditor },
             { path: 'new', name: 'admin-doc-create', component: DocumentEditor },
@@ -210,6 +210,11 @@ describe('文档可见范围', () => {
     })
     await router.push(path)
     app = createApp(RouterView).use(router)
+    app.provide(adminLayoutKey, {
+      toolsTarget: '#' + actions.id,
+      actionsTarget: '#unused-actions',
+      openNavigation: vi.fn(),
+    })
     app.mount(root)
     if (path === '/admin/docs') await vi.waitFor(() => expect(editEntry()).toBeTruthy())
     return { actions, router }

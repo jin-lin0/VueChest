@@ -1,6 +1,6 @@
 <template>
   <div ref="editorRoot" class="question-editor">
-    <Teleport :to="'#' + actionsId" defer>
+    <Teleport :to="actionsTarget" defer>
       <div class="header-actions">
         <div v-if="isEdit" class="question-stepper" role="group" aria-label="切换题目">
           <button
@@ -430,6 +430,7 @@ import MarkdownEditor, {
 } from '@/components/common/MarkdownEditor.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
+import { useAdminLayout } from '@/layouts/useAdminLayout'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { useQuestionSequence } from './useQuestionSequence'
 import type { Question, Category, Difficulty } from '@/types/interview'
@@ -440,7 +441,7 @@ import QuestionSaveButton from './QuestionSaveButton.vue'
 import QuestionTraining from './QuestionTraining.vue'
 import type { CodePractice, QuestionLink } from '@/types/interview'
 
-defineProps<{ actionsId: string }>()
+const { actionsTarget } = useAdminLayout()
 
 const router = useRouter()
 const route = useRoute()

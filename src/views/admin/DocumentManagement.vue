@@ -32,6 +32,7 @@ import MarkdownEditorSettings from '@/components/common/MarkdownEditorSettings.v
 import SidebarEdgeToggle from '@/components/common/SidebarEdgeToggle.vue'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
+import { useAdminLayout } from '@/layouts/useAdminLayout'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { api } from '@/lib/request'
 import { getStorage, setStorage } from '@/lib/storage'
@@ -63,8 +64,7 @@ import { transferScope, type TransferSource } from './docs/documentTransfer'
 import { previewOrder, type TreeMove } from './docs/treeOrder'
 import type DocumentEditor from './DocumentEditor.vue'
 
-defineProps<{ actionsId: string }>()
-const emit = defineEmits<{ 'open-navigation': [] }>()
+const { toolsTarget, openNavigation } = useAdminLayout()
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -508,7 +508,7 @@ async function removeDocument(doc: DocSummary) {
     class="doc-workspace"
     :class="{ compact: isCompact, 'directory-collapsed': !isCompact && directoryCollapsed }"
   >
-    <Teleport :to="`#${actionsId}`" defer>
+    <Teleport :to="toolsTarget" defer>
       <div class="entry-actions">
         <button
           v-if="entries?.choices.length"
@@ -736,7 +736,7 @@ async function removeDocument(doc: DocSummary) {
               type="button"
               class="vc-doc-button admin-trigger"
               aria-label="打开后台导航"
-              @click="emit('open-navigation')"
+              @click="openNavigation"
             >
               <Menu :size="18" />
             </button>

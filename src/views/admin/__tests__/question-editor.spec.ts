@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, type App } from 'vue'
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
 import QuestionEditor from '../QuestionEditor.vue'
+import { adminLayoutKey } from '@/layouts/useAdminLayout'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), confirm: vi.fn() }))
 vi.mock('@/lib/request', () => ({ api }))
@@ -21,7 +22,6 @@ const scope = 'categoryId=4&keyword=JS&training=yes&sort=updated'
 let app: App
 let router: Router
 async function mount(create = false) {
-  const props = { actionsId: 'actions' }
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -30,13 +30,11 @@ async function mount(create = false) {
         path: '/admin/questions/:id/edit',
         name: 'admin-question-edit',
         component: QuestionEditor,
-        props,
       },
       {
         path: '/admin/questions/create',
         name: 'admin-question-create',
         component: QuestionEditor,
-        props,
       },
       { path: '/interview', name: 'interview', component: { render: () => null } },
     ],
@@ -48,6 +46,11 @@ async function mount(create = false) {
   )
   document.body.innerHTML = '<div id="actions"></div><div id="root"></div>'
   app = createApp({ render: () => h(RouterView) }).use(router)
+  app.provide(adminLayoutKey, {
+    toolsTarget: '#unused-tools',
+    actionsTarget: '#actions',
+    openNavigation: vi.fn(),
+  })
   app.mount('#root')
   await nextTick()
   await nextTick()

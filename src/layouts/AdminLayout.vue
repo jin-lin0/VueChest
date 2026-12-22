@@ -1,11 +1,8 @@
 <template>
   <div
     class="admin-layout"
-    :class="{
-      'dark-mode': isDark,
-      'question-workspace': isQuestionEditor,
-      'docs-workspace': isDocumentWorkspace,
-    }"
+    :class="{ 'dark-mode': isDark }"
+    :data-admin-layout="route.meta.adminLayout"
   >
     <aside class="sidebar" :class="{ collapsed: isCollapsed }">
       <AdminSidebar
@@ -50,13 +47,13 @@
             type="button"
             aria-label="打开后台导航"
             :aria-expanded="mobileOpen"
-            @click="mobileOpen = true"
+            @click="openNavigation"
           >
             <Menu :size="20" aria-hidden="true" />
           </button>
           <nav class="breadcrumb" aria-label="当前位置">
-            <router-link v-if="isQuestionEditor" :to="{ name: 'admin-questions' }">
-              题目管理
+            <router-link v-if="parentPage" :to="parentPage.fullPath">
+              {{ parentPage.meta.title }}
             </router-link>
             <span v-else class="breadcrumb-item">后台管理</span>
             <span class="breadcrumb-sep">/</span>
@@ -64,20 +61,18 @@
           </nav>
         </div>
         <div class="header-right">
-          <div :id="documentActionsId" class="document-actions"></div>
+          <div :id="toolsId" class="page-tools"></div>
           <button class="header-btn" @click="goToHome" title="返回前台" aria-label="返回前台">
             <House :size="18" aria-hidden="true" />
-            <span v-if="!isQuestionEditor" class="header-btn-text">返回前台</span>
+            <span class="header-btn-text">返回前台</span>
           </button>
         </div>
-        <div :id="questionActionsId" class="question-actions"></div>
+        <div :id="actionsId" class="page-actions"></div>
       </header>
 
-      <div class="page-content">
+      <div ref="pageContent" class="page-content">
         <router-view v-slot="{ Component }">
-          <transition name="page" mode="out-in">
-            <component :is="Component" v-bind="pageActionProps" />
-          </transition>
+          <component :is="Component" @vue:before-mount="pageContent?.scrollTo(0, 0)" />
         </router-view>
       </div>
     </main>
@@ -88,7 +83,7 @@
 
 <script setup lang="ts">
 import '@/styles/admin-management.css'
-import { ref, computed, useId } from 'vue'
+import { ref, computed, provide, useId, useTemplateRef } from 'vue'
 import {
   BookOpenText,
   ChartNoAxesColumn,
@@ -107,11 +102,13 @@ import Toast from '@/components/common/Toast.vue'
 import Drawer from '@/components/common/Drawer.vue'
 import SidebarEdgeToggle from '@/components/common/SidebarEdgeToggle.vue'
 import AdminSidebar from './AdminSidebar.vue'
+import { adminLayoutKey } from './useAdminLayout'
 import { roleText } from '@/utils/common'
 
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
+const pageContent = useTemplateRef<HTMLElement>('pageContent')
 
 const toastRef = ref<InstanceType<typeof Toast> | null>(null)
 function showToast(type: 'success' | 'error' | 'warning' | 'info', message: string) {
@@ -120,9 +117,18 @@ function showToast(type: 'success' | 'error' | 'warning' | 'info', message: stri
 
 const isCollapsed = ref(false)
 const sidebarId = useId()
-const questionActionsId = `question-actions-${useId()}`
-const documentActionsId = `document-actions-${useId()}`
+const actionsId = `page-actions-${useId()}`
+const toolsId = `page-tools-${useId()}`
 const mobileOpen = ref(false)
+function openNavigation() {
+  mobileOpen.value = true
+}
+provide(adminLayoutKey, {
+  toolsTarget: '#' + toolsId,
+  actionsTarget: '#' + actionsId,
+  openNavigation,
+})
+
 // 主题状态与公开页共享同一份（composables/useTheme 模块级单例）
 const { isDark, toggleTheme } = useTheme()
 
@@ -166,20 +172,9 @@ const menuItems = computed(() => {
   return items
 })
 
-const isQuestionEditor = computed(
-  () => route.name === 'admin-question-edit' || route.name === 'admin-question-create',
-)
-const isDocumentWorkspace = computed(() => route.matched.some(({ name }) => name === 'admin-docs'))
-const pageActionProps = computed(() => {
-  if (isQuestionEditor.value) return { actionsId: questionActionsId }
-  if (isDocumentWorkspace.value)
-    return {
-      actionsId: documentActionsId,
-      onOpenNavigation: () => {
-        mobileOpen.value = true
-      },
-    }
-  return {}
+const parentPage = computed(() => {
+  const name = route.meta.adminParent
+  return name ? router.resolve({ name }) : null
 })
 const currentPageTitle = computed(() => route.meta.title ?? '仪表盘')
 
@@ -389,69 +384,70 @@ function goToHome() {
   padding: 24px;
 }
 
-.docs-workspace:has(.writing-actions) .top-header,
-.docs-workspace:has(.writing-workspace.is-focused) > .sidebar {
+[data-admin-layout='workspace']:has(.writing-actions) .top-header,
+[data-admin-layout='workspace']:has(.writing-workspace.is-focused) > .sidebar {
   display: none;
 }
 
-.docs-workspace .page-content {
+[data-admin-layout='workspace'] .page-content {
   min-height: 0;
   overflow: hidden;
   padding: 0;
 }
 
-.question-actions:empty,
-.document-actions:empty {
+.page-actions:empty,
+.page-tools:empty {
   display: none;
 }
 
-.question-workspace .top-header {
+[data-admin-layout='editor'] .top-header {
   padding: 10px 16px 10px 28px;
   box-shadow: none;
 }
 
-.question-workspace .header-btn {
+[data-admin-layout='editor'] .header-btn {
   padding: 8px;
 }
 
-.question-workspace .page-content {
+[data-admin-layout='editor'] .header-btn-text {
+  display: none;
+}
+
+[data-admin-layout='editor'] .page-content {
   padding: 28px 24px 28px 28px;
 }
 
-:global(#app:has(.question-workspace) .toast-container) {
+:global(#app:has([data-admin-layout='editor']) .toast-container) {
   inset-block: auto 16px;
   inset-inline-end: 16px;
 }
 
 @media (max-width: 940px) {
-  .question-workspace .top-header {
+  [data-admin-layout='editor'] .top-header {
     flex-wrap: wrap;
     padding-inline: 16px;
   }
 
-  .question-actions:not(:empty) {
+  .page-actions:not(:empty) {
     flex: 1 0 100%;
     order: 1;
   }
 
-  .question-workspace .page-content {
+  [data-admin-layout='editor'] .page-content {
     padding: 20px 16px;
   }
 }
 
-/* Page transition */
-.page-enter-active {
-  transition: all 0.25s ease;
+/* 只淡入新挂载的页面，避免旧页面在新布局下继续淡出。 */
+@media (prefers-reduced-motion: no-preference) {
+  .page-content > * {
+    animation: admin-page-in 140ms ease-out;
+  }
 }
-.page-leave-active {
-  transition: all 0.15s ease;
-}
-.page-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-.page-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
+
+@keyframes admin-page-in {
+  from {
+    opacity: 0.6;
+  }
 }
 </style>
