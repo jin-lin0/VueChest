@@ -592,6 +592,7 @@ export const useMarketStore = defineStore('market', () => {
   }
 
   async function uploadApp(formData: {
+    appId?: number
     name: string
     icon: string
     description: string
@@ -626,16 +627,20 @@ export const useMarketStore = defineStore('market', () => {
     await api.post('/api/uploads/complete', { kind: 'app', key: upload.key, sha256 })
 
     const { data } = await api.post<{
-      data: { id: number; name: string; version: string; status: string }
+      data: { id: number; name: string; version: string; status: string; isListed: boolean }
     }>('/api/market/apps', {
-      name: formData.name,
-      icon: formData.icon,
-      description: formData.description,
+      ...(formData.appId !== undefined
+        ? { appId: formData.appId }
+        : {
+            name: formData.name,
+            icon: formData.icon,
+            description: formData.description,
+            category: formData.category,
+            readme: formData.readme,
+            screenshots: formData.screenshots || [],
+          }),
       version: formData.version,
-      category: formData.category,
-      readme: formData.readme,
       releaseNotes: formData.releaseNotes,
-      screenshots: formData.screenshots || [],
       allowNetwork: formData.allowNetwork || [],
       permissions: normalizePermissions(formData.permissions),
       sha256,

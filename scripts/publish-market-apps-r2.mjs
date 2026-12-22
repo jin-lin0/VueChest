@@ -59,7 +59,9 @@ const apps = readdirSync(appsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .filter((entry) => (only.length ? only.includes(entry.name) : true))
 
+const { data: ownedApps } = await request('/api/developer/apps', { headers: auth })
 let published = 0
+let skipped = 0
 for (const entry of apps) {
   const appDir = join(appsDir, entry.name)
   const metaPath = join(appDir, 'meta.json')
@@ -83,6 +85,17 @@ for (const entry of apps) {
   })
   const sha256 = createHash('sha256').update(code).digest('hex')
   const version = meta.version || '1.0.0'
+  const target = meta.appId
+    ? ownedApps.find((item) => item.id === meta.appId)
+    : ownedApps.find((item) => item.name === meta.name)
+  if (meta.appId && !target) throw new Error(`${meta.name}: 未找到指定应用 ${meta.appId}`)
+  if (target?.version === version && target.status === 'approved') {
+    const { data } = await request(`/api/market/apps/${target.id}`, { headers: auth })
+    if (data.sha256 !== sha256) throw new Error(`${meta.name}: 应用包变化，请先提高版本号`)
+    console.log(`跳过已发布版本 ${meta.name} v${version}`)
+    skipped += 1
+    continue
+  }
   const presign = await request('/api/uploads/presign', {
     method: 'POST',
     headers: auth,
@@ -111,6 +124,7 @@ for (const entry of apps) {
     method: 'POST',
     headers: auth,
     body: JSON.stringify({
+      appId: target?.id,
       name: meta.name,
       icon: meta.icon,
       description: meta.description || '',
@@ -126,14 +140,9 @@ for (const entry of apps) {
       permissions: Array.isArray(meta.permissions) ? meta.permissions : [],
     }),
   })
-  await request(`/api/market/apps/${created.data.id}/approve`, {
-    method: 'POST',
-    headers: auth,
-    body: '{}',
-  }).catch(() => {})
   console.log(`已上传 ${meta.name} (id=${created.data.id})`)
   published += 1
 }
 
-if (!published) throw new Error('没有发布任何应用（检查是否缺少 dist 产物）')
+if (!published && !skipped) throw new Error('没有发布任何应用（检查是否缺少 dist 产物）')
 console.log(`\n完成：本次发布 ${published} 个应用（目标 ${apiBase}）`)
