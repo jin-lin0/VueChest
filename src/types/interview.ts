@@ -27,6 +27,7 @@ export interface Question {
   heat: number
   sourceUrls: string[] | null
   createdAt?: string
+  updatedAt?: string | null
 }
 
 export interface QuestionWithNeighbors extends Question {

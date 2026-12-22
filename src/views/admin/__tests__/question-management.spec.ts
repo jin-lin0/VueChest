@@ -459,3 +459,87 @@ describe('题目分类管理', () => {
     expect(dialog('管理分类').querySelector('[aria-label="查看「后端」的 1 道题目"]')).toBeTruthy()
   })
 })
+
+it('翻页保留已选项，修改筛选时清空选择', async () => {
+  mocks.apiGet.mockImplementation(async (path: string) => {
+    if (path.endsWith('/categories')) return categories
+    const second = path.includes('page=2')
+    return { questions: second ? [questions[2]] : questions.slice(0, 2), total: 3, totalPages: 2 }
+  })
+  await mount()
+  await checkRow(0)
+  const pageCheck = () => root.querySelector<HTMLInputElement>('[aria-label="全选当前页"]')!
+  expect(pageCheck().indeterminate).toBe(true)
+  button(root, '第 2 页').click()
+  await flush()
+  expect(root.querySelector('.batch-bar')?.textContent).toContain('已选 1 道题')
+  pageCheck().click()
+  await flush()
+  expect(root.querySelector('.batch-bar')?.textContent).toContain('已选 2 道题')
+  button(root, '第 1 页').click()
+  await flush()
+  expect(root.querySelector<HTMLInputElement>('.row-check input')!.checked).toBe(true)
+  await setInput(root.querySelector<HTMLInputElement>('input.search-input')!, '手写')
+  expect(root.querySelector('.batch-bar')).toBeNull()
+})
+
+it('全选匹配项分批编辑，后续批次失败时保留未完成部分供重试', async () => {
+  const ids = Array.from({ length: 153 }, (_, i) => i + 1)
+  mocks.apiGet.mockImplementation(async (path: string) => {
+    if (path.endsWith('/categories')) return categories
+    if (path.includes('/sequence?')) return { ids }
+    return { questions, total: 153, totalPages: 16 }
+  })
+  mocks.apiPost
+    .mockResolvedValueOnce({ data: { updated: 100 } })
+    .mockRejectedValueOnce(new Error('更新失败'))
+  await mount()
+  await checkRow(0)
+  button(root, '全选 153 道').click()
+  await flush()
+  button(root, '批量编辑').click()
+  await flush()
+  const panel = dialog('批量编辑')
+  panel.querySelector<HTMLElement>('[aria-label="目标难度"]')!.click()
+  await flush()
+  const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+    (el) => el.textContent?.trim() === '中等',
+  )!
+  option.click()
+  await flush()
+  button(panel, '确认编辑').click()
+  await flush()
+  expect(mocks.apiPost.mock.calls.map(([path, body]) => [path, body.ids])).toEqual([
+    ['/api/questions/batch-edit', ids.slice(0, 100)],
+    ['/api/questions/batch-edit', ids.slice(100)],
+  ])
+  expect(mocks.apiPost.mock.calls[0][1]).toMatchObject({ action: 'difficulty', value: 'medium' })
+  expect(root.querySelector('.batch-bar')?.textContent).toContain('已选 53 道题')
+  expect(document.body.textContent).toContain('已处理 100 道')
+})
+
+it('预览保留选择，进入编辑时带上高级筛选和排序', async () => {
+  mocks.storage.set(
+    (await import('@/config/storage-keys')).STORAGE_KEYS.QUESTION_LIST_PREFERENCES,
+    {
+      filters: { tags: ['手写', 'JS'], training: 'yes', sources: 'no' },
+      sort: 'heat',
+    },
+  )
+  await mount()
+  await checkRow(1)
+  button(root, '预览题目 两数之和').click()
+  await flush()
+  const panel = dialog('题目预览')
+  expect(panel.textContent).toContain('参考答案')
+  expect(root.querySelector('.batch-bar')?.textContent).toContain('已选 1 道题')
+  panel.querySelector<HTMLAnchorElement>('a')!.click()
+  await vi.waitFor(() => expect(router.currentRoute.value.params.id).toBe('7'))
+  const params = new URLSearchParams(String(router.options.history.state.questionScope))
+  expect(Object.fromEntries(params)).toEqual({
+    training: 'yes',
+    sources: 'no',
+    tags: '["手写","JS"]',
+    sort: 'heat',
+  })
+})

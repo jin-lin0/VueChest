@@ -1,150 +1,253 @@
 <template>
-  <div class="question-management">
-    <div class="page-header">
-      <div>
+  <div ref="pageRoot" class="question-management admin-page">
+    <div class="admin-page-header" :inert="busy">
+      <div class="heading">
         <h1>题目管理</h1>
-        <p class="page-desc">共 {{ total }} 道题目</p>
+        <span v-if="hasLoadedPage" class="admin-pill accent">{{ total }} 道</span>
       </div>
-      <button type="button" class="list-action primary" @click="goCreate">新建题目</button>
-    </div>
-
-    <div class="search-bar">
-      <div class="search-group">
-        <div class="search-input-wrapper">
-          <Search class="search-icon" :size="16" aria-hidden="true" />
-          <input
-            ref="searchInput"
-            v-model="searchKeyword"
-            aria-label="搜索题目"
-            :placeholder="searchScope === 'title' ? '搜索题目标题…' : '搜索题目…'"
-            class="search-input"
-          />
-          <AdminIconButton
-            v-if="searchKeyword"
-            class="search-clear"
-            variant="quiet"
-            label="清除搜索"
-            @click="clearSearch"
-          >
-            <X :size="16" aria-hidden="true" />
-          </AdminIconButton>
-        </div>
-        <CustomSelect
-          v-model="searchScope"
-          :options="QUESTION_SEARCH_SCOPE_OPTIONS"
-          aria-label="搜索范围"
-          width="104px"
-        />
-      </div>
-      <div class="filter-controls">
-        <div class="category-filter">
-          <CustomSelect
-            v-model="selectedCategory"
-            class="category-select"
-            :options="categoryFilterOptions"
-            aria-label="分类筛选"
-            placeholder="全部分类"
-          />
-          <button
-            type="button"
-            class="list-action"
-            aria-haspopup="dialog"
-            @click="categoryDialogOpen = true"
-          >
-            管理分类
-          </button>
-        </div>
-        <CustomSelect
-          v-model="selectedDifficulty"
-          class="difficulty-select"
-          :options="difficultyFilterOptions"
-          aria-label="难度筛选"
-          placeholder="全部难度"
-        />
-      </div>
-    </div>
-
-    <!-- 批量操作 -->
-    <div v-if="selectedIds.length > 0" class="batch-bar" :inert="isLoading || isMoving">
-      <span class="batch-info">已选 {{ selectedIds.length }} 道题</span>
-      <div class="batch-actions" role="group" aria-label="题目批量操作">
+      <div class="admin-actions">
         <button
           type="button"
-          class="list-action primary"
-          :disabled="categoriesLoading || !categories.length"
+          class="admin-button"
           aria-haspopup="dialog"
-          @click="openMoveDialog"
+          @click="categoryDialogOpen = true"
         >
-          移动到分类
+          <FolderCog :size="16" />管理分类
         </button>
-        <button type="button" class="list-action danger" @click="batchDelete">批量删除</button>
-        <button type="button" class="list-action quiet" @click="selectedIds = []">取消选择</button>
+        <button type="button" class="admin-button new-question" @click="goCreate">
+          <Plus :size="17" />新建题目
+        </button>
       </div>
     </div>
-
-    <!-- 加载态 -->
-    <div v-if="isLoading && !hasLoadedPage" class="loading-state" role="status">
-      <div class="loading-spinner"></div>
-      <span>加载中...</span>
-    </div>
-
-    <!-- 空状态 -->
-    <EmptyState
-      v-else-if="questions.length === 0"
-      :icon="hasFilters ? SearchX : FileQuestionMark"
-      :title="hasFilters ? '没有符合条件的题目' : '暂无题目'"
-    >
-      <button v-if="hasFilters" type="button" class="list-action" @click="clearFilters">
-        清除筛选
-      </button>
-      <button v-else type="button" class="list-action primary" @click="goCreate">新建题目</button>
-    </EmptyState>
-
-    <!-- 题目列表（紧凑） -->
-    <div v-else class="question-list" :aria-busy="isLoading" :inert="isLoading || isMoving">
-      <div v-for="question in questions" :key="question.id" class="question-row">
-        <div class="row-check">
-          <input
-            type="checkbox"
-            :aria-label="`选中题目 ${question.title}`"
-            :checked="selectedIds.includes(question.id)"
-            @change="toggleSelect(question.id)"
+    <div class="admin-panel">
+      <div class="admin-toolbar" :inert="busy">
+        <div class="search-group">
+          <div class="search-input-wrapper">
+            <Search class="search-icon" :size="16" aria-hidden="true" />
+            <input
+              ref="searchInput"
+              v-model="searchKeyword"
+              aria-label="搜索题目"
+              :placeholder="searchScope === 'title' ? '搜索题目标题…' : '搜索题目…'"
+              class="search-input"
+            />
+            <AdminIconButton
+              v-if="searchKeyword"
+              class="search-clear"
+              variant="quiet"
+              label="清除搜索"
+              @click="clearSearch"
+            >
+              <X :size="16" aria-hidden="true" />
+            </AdminIconButton>
+          </div>
+          <CustomSelect
+            v-model="searchScope"
+            :options="QUESTION_SEARCH_SCOPE_OPTIONS"
+            aria-label="搜索范围"
+            width="104px"
           />
         </div>
-        <RouterLink
-          class="row-body"
-          :to="{ name: 'admin-question-edit', params: { id: question.id } }"
-        >
-          <span class="row-title-row">
-            <span class="row-title">{{ question.title }}</span>
-            <span class="row-meta">
-              <span class="diff-badge" :class="question.difficulty">{{
-                difficultyText(question.difficulty)
-              }}</span>
-              <span class="cat-tag">{{ getCategoryName(question.categoryId) }}</span>
-              <span v-if="question.tags?.length" class="row-tags">
-                <span v-for="tag in question.tags.slice(0, 2)" :key="tag" class="row-tag">{{
-                  tag
-                }}</span>
-                <span v-if="question.tags.length > 2" class="row-tag-more"
-                  >+{{ question.tags.length - 2 }}</span
-                >
-              </span>
-            </span>
-          </span>
-        </RouterLink>
-        <AdminIconButton
-          class="row-delete"
-          :label="`删除题目 ${question.title}`"
-          hint="删除题目"
-          variant="danger"
-          @click="confirmDelete(question)"
-        >
-          <Trash2 :size="16" aria-hidden="true" />
-        </AdminIconButton>
-      </div>
-    </div>
 
+        <CustomSelect
+          v-model="selectedCategory"
+          class="category-select"
+          :options="categoryFilterOptions"
+          aria-label="分类筛选"
+          width="150px"
+        />
+        <CustomSelect
+          v-model="selectedDifficulty"
+          :options="difficultyFilterOptions"
+          aria-label="难度筛选"
+          width="112px"
+        />
+        <button
+          type="button"
+          class="admin-button"
+          :class="{ primary: filterCount }"
+          aria-label="更多筛选"
+          aria-haspopup="dialog"
+          @click="filterOpen = true"
+        >
+          <ListFilter :size="16" />更多筛选<span v-if="filterCount">{{ filterCount }}</span>
+        </button>
+        <CustomSelect v-model="sort" :options="sorts" aria-label="排序方式" width="118px" />
+        <AdminIconButton v-if="hasFilters" label="清除筛选" variant="quiet" @click="clearFilters"
+          ><RotateCcw :size="16"
+        /></AdminIconButton>
+      </div>
+      <div v-if="selectedIds.length" class="batch-bar" :inert="blocked" :aria-busy="busy">
+        <span role="status">{{ busy ? '处理中…' : '已选 ' + selectedIds.length + ' 道题' }}</span>
+        <button
+          v-if="selectedIds.length < total"
+          type="button"
+          class="admin-button primary small"
+          @click="selectAll"
+        >
+          全选 {{ total }} 道
+        </button>
+        <div class="batch-actions" role="group" aria-label="题目批量操作">
+          <button
+            type="button"
+            class="admin-button small"
+            :disabled="!categories.length || categoriesLoading"
+            @click="openBatch('category')"
+          >
+            移动到分类
+          </button>
+          <button type="button" class="admin-button small" @click="openBatch('edit')">
+            批量编辑
+          </button>
+          <button type="button" class="admin-button small danger" @click="batchDelete">
+            批量删除
+          </button>
+          <button type="button" class="admin-button quiet small" @click="selectedIds = []">
+            取消选择
+          </button>
+        </div>
+      </div>
+      <div v-if="listFailed" class="admin-inline-state error" role="alert">
+        获取题目失败<button
+          type="button"
+          class="admin-button small"
+          @click="fetchQuestions(failedPage)"
+        >
+          重试
+        </button>
+      </div>
+      <div
+        v-else-if="isLoading && !hasLoadedPage"
+        class="admin-inline-state loading-state"
+        role="status"
+      >
+        加载中…
+      </div>
+      <EmptyState
+        v-else-if="!questions.length"
+        :icon="hasFilters ? SearchX : FileQuestionMark"
+        :title="hasFilters ? '没有符合条件的题目' : '暂无题目'"
+      >
+        <button v-if="hasFilters" type="button" class="admin-button" @click="clearFilters">
+          清除筛选
+        </button>
+        <button v-else type="button" class="admin-button primary" @click="goCreate">
+          新建题目
+        </button>
+      </EmptyState>
+      <table
+        v-else
+        class="question-list"
+        aria-label="题目列表"
+        :aria-busy="isLoading"
+        :inert="blocked"
+      >
+        <thead>
+          <tr>
+            <th class="check-column">
+              <input
+                type="checkbox"
+                aria-label="全选当前页"
+                :checked="pageChecked"
+                :indeterminate="someChecked && !pageChecked"
+                @change="togglePage"
+              />
+            </th>
+            <th scope="col">题目</th>
+            <th scope="col" class="category-column">分类</th>
+            <th scope="col" class="level-column">难度</th>
+            <th scope="col" class="practice-column">手写练习</th>
+            <th scope="col" class="links-column">追问</th>
+            <th scope="col" class="actions-column">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="question in questions"
+            :key="question.id"
+            class="question-row"
+            :class="{ selected: selected.has(question.id) }"
+          >
+            <td class="row-check">
+              <input
+                type="checkbox"
+                :aria-label="'选中题目 ' + question.title"
+                :checked="selected.has(question.id)"
+                @change="toggleSelect(question.id)"
+              />
+            </td>
+            <td class="title-cell">
+              <RouterLink class="row-body" :to="editorLocation(question.id)">
+                <span class="row-title">{{ question.title }}</span>
+                <span
+                  v-if="
+                    question.tags?.length ||
+                    question.options?.length ||
+                    sort === 'heat' ||
+                    sort === 'updated'
+                  "
+                  class="row-tags"
+                >
+                  <span v-if="question.options?.length" class="choice">选择题</span>
+                  <span v-if="sort === 'heat'">热度 {{ question.heat }}</span>
+                  <span v-if="sort === 'updated'">{{
+                    question.updatedAt
+                      ? new Date(question.updatedAt).toLocaleString()
+                      : '暂无修改记录'
+                  }}</span>
+                  <span v-for="tag in question.tags?.slice(0, 3)" :key="tag">{{ tag }}</span>
+                  <span v-if="question.tags?.length > 3" :title="question.tags.slice(3).join('、')"
+                    >+{{ question.tags.length - 3 }}</span
+                  >
+                </span>
+              </RouterLink>
+            </td>
+            <td class="cat-tag">{{ getCategoryName(question.categoryId) }}</td>
+            <td class="level">
+              <span
+                class="admin-pill"
+                :class="{ easy: 'success', medium: 'warning', hard: 'danger' }[question.difficulty]"
+                >{{ difficultyText(question.difficulty) }}</span
+              >
+            </td>
+            <td class="practice" :class="{ empty: !question.practice }">
+              <span v-if="question.practice" class="practice-info"
+                ><CodeXml :size="15" />{{
+                  question.practice.tests.length
+                    ? question.practice.tests.length + ' 用例'
+                    : '无用例'
+                }}</span
+              >
+              <span v-else>—</span>
+            </td>
+            <td class="links" :class="{ empty: !question.followUps?.length }">
+              <span v-if="question.followUps?.length" class="practice-info"
+                ><MessagesSquare :size="14" />{{ question.followUps.length }}</span
+              >
+              <span v-else>—</span>
+            </td>
+            <td class="row-actions">
+              <div>
+                <AdminIconButton
+                  :label="'预览题目 ' + question.title"
+                  hint="预览题目"
+                  variant="quiet"
+                  @click="preview = question"
+                  ><Eye :size="17"
+                /></AdminIconButton>
+                <AdminIconButton
+                  :label="'删除题目 ' + question.title"
+                  hint="删除题目"
+                  variant="danger"
+                  @click="confirmDelete(question)"
+                  ><Trash2 :size="16"
+                /></AdminIconButton>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
     <CustomPagination
       class="question-pagination"
       aria-label="题目管理分页"
@@ -154,7 +257,7 @@
       :page-size="pageSize"
       :page-sizes="pageSizes"
       :total="total"
-      :disabled="isLoading || isMoving"
+      :disabled="blocked"
       @update:current-page="changePage"
       @update:page-size="changePage(1, $event)"
     />
@@ -169,36 +272,92 @@
       @notice="showToast"
     />
 
-    <Modal
-      :open="moveIds.length > 0"
-      title="移动到分类"
-      :close-on-overlay="!isMoving"
-      :show-close="!isMoving"
-      :width="420"
-      @close="closeMoveDialog"
-    >
-      <p class="move-summary">已选 {{ moveIds.length }} 道题</p>
-      <CustomSelect
-        v-model="moveCategoryId"
-        :options="categoryOptions"
-        :disabled="isMoving"
-        aria-label="目标分类"
-        placeholder="请选择目标分类"
-        block
-      />
+    <QuestionFilterDialog
+      v-if="filterOpen"
+      :filters="filters"
+      @close="filterOpen = false"
+      @apply="applyFilters"
+    />
+    <Drawer :open="!!preview" title="题目预览" side="right" :width="660" @close="preview = null">
+      <template v-if="preview">
+        <div class="preview-meta">
+          <span class="admin-pill accent">{{ getCategoryName(preview.categoryId) }}</span>
+          <span>{{ difficultyText(preview.difficulty) }}</span>
+          <span v-if="preview.practice">手写练习 · {{ preview.practice.tests.length }} 用例</span>
+        </div>
+        <h2 class="preview-title">{{ preview.title }}</h2>
+        <QuestionPreviewContent :question="preview" details />
+      </template>
       <template #footer>
-        <AdminIconButton label="取消移动" :disabled="isMoving" @click="closeMoveDialog">
-          <X :size="18" aria-hidden="true" />
-        </AdminIconButton>
-        <AdminIconButton
-          :label="isMoving ? '正在移动题目' : '确认移动'"
-          variant="primary"
-          :disabled="isMoving || !moveCategory"
-          :busy="isMoving"
-          @click="moveQuestions"
+        <RouterLink v-if="preview" class="admin-button primary" :to="editorLocation(preview.id)"
+          ><PencilLine :size="15" />编辑题目</RouterLink
         >
-          <Check :size="19" aria-hidden="true" />
-        </AdminIconButton>
+      </template>
+    </Drawer>
+    <Modal
+      :open="!!batch"
+      :title="batch === 'category' ? '移动到分类' : '批量编辑'"
+      :close-on-overlay="!busy"
+      :show-close="!busy"
+      :width="420"
+      @close="closeBatch"
+    >
+      <div class="batch-form" :inert="busy">
+        <p>已选 {{ selectedIds.length }} 道题</p>
+        <CustomSelect
+          v-if="batch === 'category'"
+          v-model="moveCategoryId"
+          :options="categoryOptions"
+          aria-label="目标分类"
+          placeholder="请选择目标分类"
+          block
+        />
+        <template v-else>
+          <CustomSelect v-model="batchAction" :options="batchActions" aria-label="编辑内容" block />
+          <CustomSelect
+            v-if="batchAction === 'difficulty'"
+            v-model="batchValue"
+            :options="difficultyFilterOptions.slice(1)"
+            aria-label="目标难度"
+            placeholder="请选择难度"
+            block
+          />
+          <input
+            v-else-if="batchAction === 'addSource'"
+            v-model="batchValue"
+            class="admin-input"
+            type="url"
+            placeholder="原始面试链接"
+            aria-label="原始面试链接"
+          />
+          <input
+            v-else
+            v-model="batchValue"
+            class="admin-input"
+            placeholder="标签"
+            aria-label="标签"
+          />
+          <div class="tags" v-if="batchAction.endsWith('Tags') && batchTags.length">
+            <span v-for="tag in batchTags" :key="tag" class="admin-pill">{{ tag }}</span>
+          </div>
+        </template>
+        <p v-if="batchError" class="admin-field-error" role="alert">{{ batchError }}</p>
+      </div>
+      <template #footer>
+        <AdminIconButton
+          :label="batch === 'category' ? '取消移动' : '取消编辑'"
+          :disabled="busy"
+          @click="closeBatch"
+          ><X :size="18"
+        /></AdminIconButton>
+        <AdminIconButton
+          :label="batch === 'category' ? '确认移动' : '确认编辑'"
+          variant="primary"
+          :disabled="busy || !canSubmit"
+          :busy="busy"
+          @click="submitBatch"
+          ><Check :size="19"
+        /></AdminIconButton>
       </template>
     </Modal>
 
@@ -207,9 +366,44 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, onUnmounted, computed, useTemplateRef } from 'vue'
+import {
+  ref,
+  shallowRef,
+  nextTick,
+  watch,
+  onMounted,
+  onUnmounted,
+  computed,
+  useTemplateRef,
+} from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
-import { Check, FileQuestionMark, Search, SearchX, Trash2, X } from '@lucide/vue'
+import {
+  Check,
+  CodeXml,
+  Eye,
+  FileQuestionMark,
+  FolderCog,
+  ListFilter,
+  MessagesSquare,
+  PencilLine,
+  Plus,
+  RotateCcw,
+  Search,
+  SearchX,
+  Trash2,
+  X,
+} from '@lucide/vue'
+import Drawer from '@/components/common/Drawer.vue'
+import QuestionFilterDialog from './QuestionFilterDialog.vue'
+import QuestionPreviewContent from './QuestionPreviewContent.vue'
+import { parseQuestionSourceUrl } from '@/apps/interview/question-metadata'
+import {
+  emptyFilters,
+  sorts,
+  batchActions,
+  submitBatches,
+  type QuestionFilters,
+} from './question-list'
 import Toast from '@/components/common/Toast.vue'
 import CustomPagination from '@/components/common/CustomPagination.vue'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
@@ -240,6 +434,9 @@ interface QuestionListPreferences {
   difficulty: string
   page: number
   pageSize: number
+  sort: string
+  filters: QuestionFilters
+  scrollTop: number
 }
 
 const defaultPageSize = 10
@@ -268,11 +465,48 @@ const selectedCategory = ref<number | ''>(
 const selectedDifficulty = ref(
   difficultyFilterOptions.some(({ value }) => value === savedDifficulty) ? savedDifficulty : '',
 )
+const filterOpen = ref(false)
+const filters = ref<QuestionFilters>({ ...emptyFilters(), ...savedList?.filters })
+const sort = ref(sorts.find((option) => option.value === savedList?.sort)?.value ?? '')
+const filterCount = computed(() => Object.values(filters.value).filter((v) => v.length > 0).length)
+function applyFilters(value: QuestionFilters) {
+  filterOpen.value = false
+  if (JSON.stringify(filters.value) !== JSON.stringify(value)) filters.value = value
+}
 const hasFilters = computed(
-  () => !!(searchKeyword.value.trim() || selectedCategory.value || selectedDifficulty.value),
+  () =>
+    !!(
+      searchKeyword.value.trim() ||
+      selectedCategory.value ||
+      selectedDifficulty.value ||
+      filterCount.value
+    ),
 )
 
-const questions = ref<Question[]>([])
+const pageRoot = useTemplateRef<HTMLElement>('pageRoot')
+const preview = shallowRef<Question | null>(null)
+const questions = shallowRef<Question[]>([])
+const listFailed = ref(false)
+const failedPage = ref(1)
+const pendingSearch = ref(false)
+const busy = ref(false)
+const blocked = computed(() => busy.value || isLoading.value || pendingSearch.value)
+const scope = computed(() => ({
+  categoryId: selectedCategory.value,
+  difficulty: selectedDifficulty.value,
+  keyword: searchKeyword.value.trim(),
+  searchScope: searchKeyword.value.trim() ? searchScope.value : '',
+  ...filters.value,
+  tags: filters.value.tags.length ? JSON.stringify(filters.value.tags) : '',
+  sort: sort.value,
+}))
+function editorLocation(id: number) {
+  return {
+    name: 'admin-question-edit',
+    params: { id },
+    state: { questionScope: buildQuery(scope.value) },
+  }
+}
 const categories = ref<Category[]>([])
 const categoriesLoading = ref(true)
 const categoriesLoadFailed = ref(false)
@@ -285,9 +519,38 @@ const isLoading = ref(true)
 const hasLoadedPage = ref(false)
 
 const selectedIds = ref<number[]>([])
-const moveIds = ref<number[]>([])
+const selected = computed(() => new Set(selectedIds.value))
+const pageChecked = computed(
+  () => questions.value.length > 0 && questions.value.every((q) => selected.value.has(q.id)),
+)
+const someChecked = computed(() => questions.value.some((q) => selected.value.has(q.id)))
+const batch = ref<'category' | 'edit' | null>(null)
+const batchAction = ref('difficulty')
+const batchValue = ref('')
+const batchError = ref('')
+const batchTags = computed(() => [
+  ...new Set(
+    batchValue.value
+      .split(/[,，\n]/)
+      .map((tag) => tag.trim())
+      .filter(Boolean),
+  ),
+])
+const canSubmit = computed(() =>
+  batch.value === 'category'
+    ? !!moveCategory.value
+    : batchAction.value.endsWith('Tags')
+      ? batchTags.value.length > 0
+      : !!batchValue.value.trim(),
+)
+watch(batchAction, () => {
+  batchValue.value = ''
+  batchError.value = ''
+})
+watch(batchValue, () => {
+  batchError.value = ''
+})
 const moveCategoryId = ref<number | null>(null)
-const isMoving = ref(false)
 const moveCategory = computed(() => categories.value.find(({ id }) => id === moveCategoryId.value))
 
 const categoryOptions = computed<SelectOption[]>(() =>
@@ -303,53 +566,61 @@ let listRequest: AbortController | undefined
 let categoriesRequest: AbortController | undefined
 
 watch(
-  [searchKeyword, searchScope, selectedCategory, selectedDifficulty],
-  (
-    [keyword, scope, category, difficulty],
-    [, previousScope, previousCategory, previousDifficulty],
-  ) => {
+  [searchKeyword, searchScope, selectedCategory, selectedDifficulty, filters, sort],
+  (values, previous) => {
     clearTimeout(searchTimer)
-    searchTimer = undefined
-    if (
-      !keyword.trim() ||
-      scope !== previousScope ||
-      category !== previousCategory ||
-      difficulty !== previousDifficulty
-    ) {
+    selectedIds.value = []
+    pendingSearch.value =
+      !!values[0].trim() && values.slice(1).every((v, i) => v === previous[i + 1])
+    if (!pendingSearch.value) {
       void fetchQuestions(1)
       return
     }
+    listRequest?.abort()
     searchTimer = setTimeout(() => {
-      searchTimer = undefined
+      pendingSearch.value = false
       void fetchQuestions(1)
-    }, 400)
+    }, 350)
   },
 )
 
-function changePage(page: number, limit = pageSize.value) {
-  if (isLoading.value || page < 1 || page > totalPages.value) return
-  if (searchTimer !== undefined) {
-    clearTimeout(searchTimer)
-    searchTimer = undefined
-    void fetchQuestions(1, limit)
-    return
-  }
-  void fetchQuestions(page, limit)
+async function changePage(page: number, limit = pageSize.value) {
+  if (blocked.value || page < 1 || page > totalPages.value) return
+  await fetchQuestions(page, limit)
+  const parent = pageRoot.value?.closest('.page-content')
+  if (parent) parent.scrollTop = 0
 }
 
+watch(
+  () => router.currentRoute.value.name,
+  (name) => {
+    if (name === 'admin-question-edit' || name === 'admin-question-create') {
+      rememberList(
+        currentPage.value,
+        pageSize.value,
+        pageRoot.value?.closest('.page-content')?.scrollTop ?? 0,
+      )
+    }
+  },
+  // 路由提交时立即读取，等待父级 RouterView 更新后页面引用就已经释放了。
+  { flush: 'sync' },
+)
 onMounted(async () => {
   await Promise.all([fetchCategories(), fetchQuestions()])
+  await nextTick()
+  const parent = pageRoot.value?.closest('.page-content')
+  if (parent && savedList?.scrollTop) parent.scrollTop = savedList.scrollTop
 })
 
 onUnmounted(() => {
   // 离开列表前记下还在等待防抖的搜索。
-  if (searchTimer !== undefined) rememberList(1, pageSize.value)
+  if (pendingSearch.value) rememberList(1, pageSize.value)
   clearTimeout(searchTimer)
   listRequest?.abort()
   categoriesRequest?.abort()
 })
 
-function rememberList(page: number, limit: number) {
+function rememberList(page: number, limit: number, scrollTop = 0) {
   const preferences: QuestionListPreferences = {
     keyword: searchKeyword.value,
     searchScope: searchScope.value,
@@ -357,6 +628,9 @@ function rememberList(page: number, limit: number) {
     difficulty: selectedDifficulty.value,
     page,
     pageSize: limit,
+    filters: filters.value,
+    sort: sort.value,
+    scrollTop,
   }
   setStorage(STORAGE_KEYS.QUESTION_LIST_PREFERENCES, preferences)
 }
@@ -389,15 +663,8 @@ async function fetchQuestions(page = currentPage.value, limit = pageSize.value) 
   const request = new AbortController()
   listRequest = request
   isLoading.value = true
-  const keyword = searchKeyword.value.trim()
-  const query = buildQuery({
-    page,
-    limit,
-    categoryId: selectedCategory.value,
-    difficulty: selectedDifficulty.value,
-    keyword,
-    searchScope: keyword ? searchScope.value : '',
-  })
+  listFailed.value = false
+  const query = buildQuery({ page, limit, ...scope.value })
   try {
     const data = await api.get<{ questions: Question[]; total: number; totalPages: number }>(
       `/api/questions?${query}`,
@@ -412,9 +679,11 @@ async function fetchQuestions(page = currentPage.value, limit = pageSize.value) 
     currentPage.value = page
     pageSize.value = limit
     hasLoadedPage.value = true
-    selectedIds.value = []
   } catch {
-    if (!request.signal.aborted) showToast('error', '获取题目失败')
+    if (!request.signal.aborted) {
+      failedPage.value = page
+      listFailed.value = true
+    }
   } finally {
     if (!request.signal.aborted) isLoading.value = false
   }
@@ -446,6 +715,7 @@ function clearSearch() {
 }
 
 function clearFilters() {
+  filters.value = emptyFilters()
   searchKeyword.value = ''
   selectedDifficulty.value = ''
   selectedCategory.value = ''
@@ -453,176 +723,158 @@ function clearFilters() {
 
 function viewCategory(id: number) {
   categoryDialogOpen.value = false
-  if (selectedCategory.value === id && !selectedDifficulty.value && !searchKeyword.value) {
-    void fetchQuestions(1)
-    return
-  }
-  searchKeyword.value = ''
-  selectedDifficulty.value = ''
+  clearFilters()
   selectedCategory.value = id
 }
 
-function openMoveDialog() {
-  moveCategoryId.value = null
-  moveIds.value = [...selectedIds.value]
+function togglePage() {
+  const ids = questions.value.map((q) => q.id)
+  selectedIds.value = pageChecked.value
+    ? selectedIds.value.filter((id) => !ids.includes(id))
+    : [...new Set([...selectedIds.value, ...ids])]
 }
-
-function closeMoveDialog() {
-  if (!isMoving.value) moveIds.value = []
-}
-
-async function moveQuestions() {
-  const category = moveCategory.value
-  if (!category || !moveIds.value.length || isMoving.value) return
-
-  isMoving.value = true
+async function selectAll() {
+  if (blocked.value) return
+  if (total.value === questions.value.length) {
+    selectedIds.value = questions.value.map((q) => q.id)
+    return
+  }
+  busy.value = true
   try {
-    const { data } = await api.post<{ data: { requested: number; moved: number } }>(
-      '/api/questions/batch-category',
-      { ids: moveIds.value, categoryId: category.id },
+    const { ids } = await api.get<{ ids: number[] }>(
+      '/api/questions/sequence?' + buildQuery(scope.value),
+      { auth: false },
     )
-    moveIds.value = []
-    selectedIds.value = []
-    const message = `已将 ${data.moved} 道题目移动到「${category.name}」`
-    if (data.moved === data.requested) showToast('success', message)
-    else showToast('warning', `${message}，其余题目已在目标分类或已不存在`)
-  } catch (error) {
-    showToast('error', error instanceof Error ? error.message : '移动题目失败')
+    selectedIds.value = ids
+  } catch {
+    showToast('error', '全选失败')
   } finally {
-    await Promise.all([fetchQuestions(), fetchCategories()])
-    isMoving.value = false
+    busy.value = false
   }
 }
 
-async function confirmDelete(question: Question) {
-  const ok = await confirm(`确定删除「${question.title}」？`)
-  if (!ok) return
-  deleteQuestion(question.id)
+function openBatch(mode: 'category' | 'edit') {
+  moveCategoryId.value = null
+  batchAction.value = 'difficulty'
+  batchValue.value = ''
+  batchError.value = ''
+  batch.value = mode
 }
-
-async function deleteQuestion(id: number) {
+function closeBatch() {
+  if (!busy.value) batch.value = null
+}
+async function submitBatch() {
+  if (!canSubmit.value || busy.value) return
+  if (batch.value === 'category' && moveCategory.value) {
+    await runBatch('batch-category', { categoryId: moveCategory.value.id })
+    return
+  }
+  if (batchAction.value === 'addSource' && !parseQuestionSourceUrl(batchValue.value)) {
+    batchError.value = '请输入有效的面试链接'
+    return
+  }
+  await runBatch('batch-edit', {
+    action: batchAction.value,
+    value: batchAction.value.endsWith('Tags') ? batchTags.value : batchValue.value.trim(),
+  })
+}
+async function confirmDelete(question: Question) {
+  if (busy.value || !(await confirm('确定删除「' + question.title + '」？'))) return
+  busy.value = true
   try {
-    await api.delete(`/api/questions/${id}`)
+    await api.delete('/api/questions/' + question.id)
+    selectedIds.value = selectedIds.value.filter((id) => id !== question.id)
     showToast('success', '已删除')
     await Promise.all([fetchQuestions(), fetchCategories()])
-  } catch (e) {
-    showToast('error', e instanceof Error ? e.message : '删除失败')
+  } catch (error) {
+    showToast('error', error instanceof Error ? error.message : '删除失败')
+  } finally {
+    busy.value = false
   }
 }
 
 async function batchDelete() {
-  const ok = await confirm(`确定删除 ${selectedIds.value.length} 道题目？`)
-  if (!ok) return
-  const requested = selectedIds.value.length
+  if (blocked.value || !selectedIds.value.length) return
+  if (await confirm('确定删除 ' + selectedIds.value.length + ' 道题目？'))
+    await runBatch('batch-delete', {})
+}
+
+async function runBatch(
+  path: Parameters<typeof submitBatches>[0],
+  payload: Record<string, unknown>,
+) {
+  const ids = [...selectedIds.value]
+  if (busy.value || !ids.length) return
+  busy.value = true
   try {
-    // 使用服务端实际删除数量反馈结果。
-    const res = await api.post<{ data: { requested: number; deleted: number } }>(
-      '/api/questions/batch-delete',
-      { ids: selectedIds.value },
+    const count = await submitBatches(path, ids, payload, (done) => {
+      selectedIds.value = selectedIds.value.filter((id) => !done.includes(id))
+    })
+    const skipped = ids.length - count
+    const partial = skipped > 0
+    let message = '已更新 ' + count + ' 道题目' + (partial ? '，其余未变更' : '')
+    if (path === 'batch-category') {
+      message =
+        '已将 ' +
+        count +
+        ' 道题目移动到「' +
+        moveCategory.value?.name +
+        '」' +
+        (partial ? '，其余题目已在目标分类或已不存在' : '')
+    } else if (path === 'batch-delete') {
+      message = '已删除 ' + count + ' 道题目' + (partial ? '，另有 ' + skipped + ' 道已不存在' : '')
+    }
+    showToast(partial ? 'warning' : 'success', message)
+  } catch (error) {
+    const completed = ids.length - selectedIds.value.length
+    showToast(
+      'error',
+      (completed ? '已处理 ' + completed + ' 道，' : '') +
+        (error instanceof Error ? error.message : '批量操作失败'),
     )
-    const deleted = res.data?.deleted ?? requested
-    if (deleted === requested) showToast('success', `已删除 ${deleted} 道题目`)
-    else showToast('warning', `已删除 ${deleted} 道题目，另有 ${requested - deleted} 道已不存在`)
-    selectedIds.value = []
-  } catch (e) {
-    // 失败也要刷新：服务端可能已经删掉了一部分，界面必须回到真实状态
-    showToast('error', e instanceof Error ? e.message : '批量删除失败')
   } finally {
+    batch.value = null
     await Promise.all([fetchQuestions(), fetchCategories()])
+    busy.value = false
   }
 }
 </script>
 
 <style scoped>
 .question-management {
-  max-width: 1200px;
-  margin: 0 auto;
+  --admin-icon-size: 32px;
+  gap: 16px;
 }
-
-.page-header {
+.heading,
+.practice-info,
+.row-actions > div,
+.preview-meta,
+.tags,
+.batch-bar,
+.batch-actions {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.page-header h1 {
-  margin: 0;
-  font-size: var(--font-size-4xl);
-  color: var(--text-primary);
-}
-
-.page-desc {
-  margin: 4px 0 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-}
-
-.list-action {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  min-height: 38px;
-  padding: 0 11px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--font-size-control);
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.list-action:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.list-action.primary {
-  border-color: transparent;
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.list-action.primary:hover:not(:disabled) {
-  border-color: var(--accent);
-  background: var(--accent-bg);
-}
-
-.list-action.quiet {
-  border-color: transparent;
-  background: transparent;
-}
-
-.list-action.danger {
-  color: var(--danger-text);
-}
-
-.list-action.danger:hover:not(:disabled) {
-  background: var(--danger-bg);
-}
-
-.list-action:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.list-action:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.search-bar {
-  display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 16px;
 }
-
+.heading {
+  gap: 12px;
+}
+.new-question,
+.new-question:hover:not(:disabled) {
+  background: var(--gradient-primary);
+  color: var(--accent-contrast);
+  border-color: transparent;
+}
+.new-question:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.admin-toolbar {
+  gap: 8px;
+  padding: 16px;
+}
+.admin-toolbar .admin-button {
+  height: 38px;
+}
 .search-group {
   display: flex;
   flex: 1 1 310px;
@@ -668,265 +920,286 @@ async function batchDelete() {
   right: 4px;
 }
 
-.filter-controls,
-.category-filter {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.filter-controls {
+.batch-bar,
+.batch-actions,
+.tags,
+.preview-meta {
   flex-wrap: wrap;
-  gap: 8px;
 }
-
-.category-filter {
-  gap: 4px;
-}
-
-.filter-controls .category-select {
-  width: 148px;
-  min-width: 0;
-}
-
-.filter-controls .difficulty-select {
-  width: 116px;
-  min-width: 0;
-}
-
 .batch-bar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px 5px 12px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  margin-bottom: 12px;
-}
-
-.batch-info {
+  position: sticky;
+  top: -24px;
+  z-index: 3;
+  background: var(--accent-bg);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-card));
+  padding: 9px 16px;
   font-size: var(--font-size-control);
+  color: var(--accent-text);
   font-weight: 600;
-  color: var(--text-secondary);
+  border-top: 1px solid var(--border-light);
 }
-
 .batch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.batch-actions .list-action {
-  min-height: 34px;
-  padding-inline: 9px;
-}
-
-.move-summary {
-  margin: 0 0 12px;
-  color: var(--text-secondary);
-}
-
-.loading-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 48px 0;
-  color: var(--text-secondary);
-}
-
-.loading-spinner {
-  width: 30px;
-  height: 30px;
-  border: 3px solid var(--border-light);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: vc-spin 0.8s linear infinite;
-}
-
-.question-list {
-  display: flex;
-  flex-direction: column;
+  margin-left: auto;
   gap: 6px;
 }
-
-.question-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 10px 7px 14px;
-  background: var(--bg-card);
-  border-radius: 8px;
-  box-shadow: var(--shadow-sm);
-  border: 1px solid transparent;
-  transition: all 0.15s;
+.batch-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
 }
-
-.question-row:hover {
-  border-color: var(--border-light);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+.batch-form p {
+  margin: 0;
+  font-size: var(--font-size-control);
 }
-
-.row-check input {
+.tags span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.question-list {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: var(--font-size-control);
+}
+th,
+td {
+  border-top: 1px solid var(--border-light);
+  padding: 10px 8px;
+}
+th {
+  background: var(--bg-subtle);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+.check-column,
+.row-check {
+  width: 46px;
+  text-align: center;
+}
+input[type='checkbox'] {
   width: 16px;
   height: 16px;
+  vertical-align: middle;
   cursor: pointer;
   accent-color: var(--accent);
-  display: block;
+  margin: 0;
 }
-
+.category-column {
+  width: 14%;
+}
+.level-column {
+  width: 8%;
+}
+.practice-column {
+  width: 10%;
+}
+.links-column {
+  width: 7%;
+}
+.actions-column {
+  width: 96px;
+  text-align: center;
+}
+.title-cell {
+  padding-block: 0;
+}
 .row-body {
-  flex: 1;
-  min-width: 0;
-  padding-block: 4px;
+  display: block;
+  padding: 12px 0;
   text-decoration: none;
-}
-
-.row-title-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.row-title {
-  min-width: 0;
-  font-size: var(--font-size-body);
-  font-weight: 500;
   color: var(--text-primary);
-  white-space: nowrap;
+}
+.row-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-weight: 550;
+  font-size: var(--font-size-body);
 }
-
-.row-body:hover .row-title,
-.row-body:focus-visible .row-title {
-  color: var(--accent-text);
-}
-
-.row-meta {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  flex-shrink: 0;
-  min-width: 0;
-  max-width: 55%;
-}
-
-.diff-badge {
-  flex: none;
-  padding: 1px 7px;
-  border-radius: 10px;
-  font-size: var(--font-size-meta);
-  font-weight: 500;
-}
-.diff-badge.easy {
-  background: var(--success-bg);
-  color: var(--success-text);
-}
-.diff-badge.medium {
-  background: var(--warning-bg);
-  color: var(--warning-text);
-}
-.diff-badge.hard {
-  background: var(--danger-bg);
-  color: var(--danger-text);
-}
-
-.cat-tag {
-  flex: none;
-  max-width: min(140px, 55%);
-  padding: 1px 7px;
-  border-radius: 10px;
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  font-size: var(--font-size-meta);
-}
-
 .row-tags {
   display: flex;
-  gap: 3px;
-  min-width: 0;
-}
-.row-tag {
-  padding: 1px 6px;
-  border-radius: 8px;
-  background: var(--tag-bg);
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-}
-.row-tag-more {
-  flex: none;
-  font-size: var(--font-size-caption);
+  align-items: center;
+  gap: 12px;
   color: var(--text-muted);
+  font-size: var(--font-size-small);
+  margin-top: 4px;
 }
-
-.cat-tag,
-.row-tag {
+.row-tags span {
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
+}
+.row-tags .choice,
+.practice-info,
+.row-body:hover,
+.row-body:focus-visible {
+  color: var(--accent-text);
+}
+.practice-info {
+  gap: 5px;
+  font-size: var(--font-size-small);
   white-space: nowrap;
 }
-
-.row-delete {
-  --admin-icon-size: 34px;
+.links .practice-info {
+  color: var(--text-secondary);
 }
-
-@media (hover: hover) and (pointer: fine) {
-  .row-delete {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .question-row:is(:hover, :focus-within) .row-delete {
-    opacity: 1;
-    pointer-events: auto;
-  }
+.cat-tag {
+  overflow-wrap: anywhere;
 }
-
-.question-pagination {
-  margin-top: 20px;
+.empty {
+  color: var(--text-muted);
 }
-
-@media (max-width: 640px) {
-  .search-group,
-  .filter-controls {
+.row-actions > div {
+  justify-content: center;
+  gap: 2px;
+}
+.question-row:hover,
+.question-row:focus-within {
+  background: var(--bg-hover);
+}
+.question-row.selected {
+  background: var(--accent-bg);
+}
+.preview-meta {
+  font-size: var(--font-size-small);
+  color: var(--text-secondary);
+  gap: 12px;
+  margin-top: 6px;
+}
+.preview-title {
+  font-size: var(--font-size-heading);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  margin: 16px 0;
+}
+@container admin-page (max-width:920px) {
+  .search-group {
     flex-basis: 100%;
   }
-
-  .category-filter {
-    flex: 1 1 155px;
-  }
-
-  .filter-controls .category-select {
+  .admin-toolbar > .category-select {
     flex: 1;
-    width: auto;
   }
-
-  .filter-controls .difficulty-select {
-    flex: 1 1 90px;
-    width: auto;
+  .category-column {
+    width: 16%;
   }
-
-  .row-title-row {
-    display: grid;
-    gap: 4px;
+  .level-column {
+    width: 72px;
   }
-
-  .row-meta {
-    max-width: 100%;
+  .practice-column {
+    width: 86px;
+  }
+  .links-column {
+    width: 58px;
+  }
+  .actions-column {
+    width: 82px;
+  }
+  .batch-actions {
+    margin-left: 0;
   }
 }
-
-@media (max-width: 380px) {
-  .filter-controls .difficulty-select {
-    flex-basis: 84px;
+@container admin-page (max-width:720px) {
+  .admin-toolbar {
+    padding: 10px;
   }
-
-  .filter-controls :deep(.select-trigger) {
-    padding-inline: 6px;
+  .admin-toolbar > :not(.search-group, .icon-button) {
+    flex: 1 1 40%;
+    min-width: 0;
+  }
+  .heading h1 {
+    font-size: var(--font-size-heading);
+  }
+  .admin-actions {
+    gap: 6px;
+  }
+  .admin-actions .admin-button {
+    padding-inline: 8px;
+    font-size: var(--font-size-small);
+  }
+  .question-list,
+  .question-list tbody,
+  .question-list thead {
+    display: block;
+  }
+  .question-list thead tr {
+    display: flex;
+    align-items: center;
+    border-top: 1px solid var(--border-light);
+    background: var(--bg-subtle);
+  }
+  th:not(:nth-child(-n + 2), .actions-column) {
+    display: none;
+  }
+  .actions-column {
+    margin-left: auto;
+  }
+  .question-row {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto auto auto auto;
+    align-items: center;
+    grid-template-rows: auto auto;
+    gap: 6px 8px;
+    padding: 12px 6px;
+    border-top: 1px solid var(--border-light);
+  }
+  td,
+  th {
+    border: none;
+    padding: 0;
+  }
+  th {
+    padding-block: 10px;
+  }
+  .row-check {
+    align-self: start;
+    padding-top: 3px;
+    width: auto;
+  }
+  .title-cell {
+    grid-column: 2/-1;
+    min-width: 0;
+  }
+  .row-body {
+    padding: 0 6px 0 0;
+  }
+  .row-title {
+    -webkit-line-clamp: 3;
+  }
+  .cat-tag {
+    grid-column: 2;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: var(--font-size-small);
+  }
+  .empty {
+    display: none;
+  }
+  .row-actions {
+    grid-column: 6;
+  }
+  .practice-info {
+    font-size: var(--font-size-caption);
+    gap: 2px;
+  }
+  .batch-bar {
+    padding: 10px;
+  }
+}
+@media (max-width: 520px) {
+  .question-management {
+    gap: 10px;
+  }
+  .admin-page-header {
+    gap: 10px;
+  }
+  .admin-button.small {
+    padding-inline: 5px;
   }
 }
 </style>

@@ -95,7 +95,14 @@ function apply() {
   }
   editing.value = null
 }
-defineExpose({ isOpen: computed(() => !!editing.value) })
+const hasChanges = computed(() => {
+  if (picking.value) return JSON.stringify(links.value) !== JSON.stringify(followUps.value)
+  return (
+    editing.value === 'practice' &&
+    JSON.stringify(draft.value) !== JSON.stringify(practice.value ?? defaultPractice())
+  )
+})
+defineExpose({ isOpen: computed(() => !!editing.value), hasChanges })
 </script>
 
 <template>

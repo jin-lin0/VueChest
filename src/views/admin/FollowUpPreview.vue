@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { ArrowLeft, Check, Plus } from '@lucide/vue'
-import MarkdownView from '@/components/common/MarkdownViewLazy'
+import QuestionPreviewContent from './QuestionPreviewContent.vue'
 import { api } from '@/lib/request'
 import type { Question, QuestionLink } from '@/types/interview'
 import AdminIconButton from './AdminIconButton.vue'
 
-const QuestionCodeBlock = defineAsyncComponent(
-  () => import('@/components/common/QuestionCodeBlock.vue'),
-)
 const props = defineProps<{
   item: QuestionLink | Question
   linked: boolean
@@ -56,25 +53,7 @@ defineExpose({ focus: () => backButton.value?.focus({ preventScroll: true }) })
     </header>
     <article tabindex="0" :aria-label="item.title">
       <h3>{{ item.title }}</h3>
-      <template v-if="question">
-        <QuestionCodeBlock v-if="question.codeSnippet" :snippet="question.codeSnippet" />
-        <QuestionCodeBlock
-          v-if="
-            question.practice?.starter && question.practice.starter !== question.codeSnippet?.source
-          "
-          label="初始代码"
-          :snippet="{ source: question.practice.starter, language: 'javascript' }"
-        />
-        <ol v-if="question.options?.length" type="A">
-          <li v-for="(option, index) in question.options" :key="index">{{ option }}</li>
-        </ol>
-        <h4>参考答案</h4>
-        <MarkdownView :content="question.answer" />
-        <template v-if="question.analysis">
-          <h4>解析</h4>
-          <p>{{ question.analysis }}</p>
-        </template>
-      </template>
+      <QuestionPreviewContent v-if="question" :question="question" />
       <p v-else-if="failed" role="alert">
         题目加载失败 <button type="button" @click="load">重试</button>
       </p>
@@ -135,36 +114,10 @@ h3 {
   line-height: 1.5;
   margin: 0 0 12px;
 }
-h4 {
-  font-size: var(--font-size-control);
-  margin: 16px 0 8px;
-  border-top: 1px solid var(--border-light);
-  padding-top: 14px;
-}
-ol {
-  padding-left: 22px;
-}
-p {
-  margin: 0;
-  white-space: pre-wrap;
-}
 [role='alert'] {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-article :deep(.markdown-body) {
-  font-size: var(--font-size-control);
-}
-article :deep(.markdown-body + .markdown-body) {
-  margin-top: 10px;
-}
-article :deep(.markdown-body > :first-child) {
-  margin-top: 0;
-}
-article :deep(pre) {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 @media (max-width: 700px) {
   .preview {

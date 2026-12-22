@@ -85,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { Check, Plus } from '@lucide/vue'
 import { QUESTION_PAGE_SIZE } from '@/apps/interview/config'
 import { buildQuery, QUESTION_SEARCH_SCOPE_OPTIONS } from '@/apps/interview/utils'
@@ -97,6 +97,8 @@ import AdminIconButton from './AdminIconButton.vue'
 
 const props = defineProps<{
   currentQuestionId?: string
+  outline?: QuestionLink[]
+  active?: boolean
   selectedIds?: number[]
   previewId?: number
   excludeId?: string
@@ -107,7 +109,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [id: number]
   pick: [item: QuestionLink]
-  preview: [question: Question, trigger: HTMLElement]
+  preview: [question: QuestionLink, trigger: HTMLElement]
 }>()
 
 const searchInput = ref('')
@@ -115,7 +117,7 @@ const keyword = ref('')
 const searchScope = ref('')
 const page = ref(1)
 const totalPages = ref(1)
-const questions = ref<Question[]>([])
+const questions = ref<QuestionLink[]>([])
 const itemsRef = ref<HTMLUListElement | null>(null)
 const hasResults = ref(false)
 const displayedPage = ref(1)
@@ -124,8 +126,8 @@ const loadError = ref('')
 const retryCount = ref(0)
 
 function applySearch() {
-  page.value = 1
   keyword.value = searchInput.value.trim()
+  page.value = props.outline && !keyword.value ? currentPage(props.outline) : 1
 }
 
 function changePage(target: number) {
@@ -138,14 +140,53 @@ watch(searchInput, (_input, _previous, onCleanup) => {
   onCleanup(() => clearTimeout(timer))
 })
 
+function currentPage(items: QuestionLink[]) {
+  const index = items.findIndex((q) => String(q.id) === props.currentQuestionId)
+  return Math.floor(Math.max(0, index) / QUESTION_PAGE_SIZE) + 1
+}
 watch(
-  [page, keyword, searchScope, retryCount, () => props.refreshKey],
+  [() => props.currentQuestionId, () => props.outline, () => props.active],
+  () => {
+    if (!props.outline || !props.active) return
+    if (!keyword.value) page.value = currentPage(props.outline)
+  },
+  { immediate: true },
+)
+
+watch(
+  [page, keyword, searchScope, retryCount, () => props.refreshKey, () => props.outline],
   async ([currentPage, search, scope], _previous, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     loading.value = true
     loadError.value = ''
     try {
+      // 编辑侧栏在本轮题序内检索，追问选择器仍可搜索整个题库。
+      if (props.outline) {
+        let items = props.outline
+        if (search) {
+          const query = buildQuery({ keyword: search, searchScope: scope })
+          const { ids } = await api.get<{ ids: number[] }>('/api/questions/sequence?' + query, {
+            auth: false,
+            signal: controller.signal,
+          })
+          if (controller.signal.aborted) return
+          const matches = new Set(ids)
+          items = items.filter((item) => matches.has(item.id))
+        }
+        totalPages.value = Math.max(1, Math.ceil(items.length / QUESTION_PAGE_SIZE))
+        if (currentPage > totalPages.value) {
+          page.value = totalPages.value
+          return
+        }
+        questions.value = items.slice(
+          (currentPage - 1) * QUESTION_PAGE_SIZE,
+          currentPage * QUESTION_PAGE_SIZE,
+        )
+        displayedPage.value = currentPage
+        hasResults.value = true
+        return
+      }
       const query = buildQuery({
         page: currentPage,
         limit: QUESTION_PAGE_SIZE,
@@ -174,6 +215,27 @@ watch(
     } finally {
       if (!controller.signal.aborted) loading.value = false
     }
+  },
+  { immediate: true },
+)
+
+watch(
+  [questions, () => props.currentQuestionId, () => props.active],
+  async () => {
+    if (!props.outline || !props.active) return
+    await nextTick()
+    const list = itemsRef.value
+    if (!list) return
+    const current = list.querySelector<HTMLElement>('[aria-current="true"]')
+    list.scrollTop = current
+      ? Math.max(
+          0,
+          current.getBoundingClientRect().top -
+            list.getBoundingClientRect().top +
+            list.scrollTop -
+            (list.clientHeight - current.offsetHeight) / 2,
+        )
+      : 0
   },
   { immediate: true },
 )
