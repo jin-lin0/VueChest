@@ -85,7 +85,14 @@ const routeBudgets = [
     name: 'B站字幕分析',
     // 分析完成后才展示 Markdown，延后加载体积单独统计。
     budget: 36 * 1024,
-    resolveKey: () => 'src/apps/bilibili-subtitle/App.vue',
+    resolveKey: () =>
+      manifest['src/apps/bilibili-subtitle/App.vue']
+        ? 'src/apps/bilibili-subtitle/App.vue'
+        : Object.keys(manifest).find((key) =>
+            manifest[key].dynamicImports?.includes(
+              'src/apps/bilibili-subtitle/components/TranscriptReader.vue',
+            ),
+          ),
     deferredDynamic: [{ name: 'MarkdownView' }],
     deferredBudget: 60 * 1024,
   },

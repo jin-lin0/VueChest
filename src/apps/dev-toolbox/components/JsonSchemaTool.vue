@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSharedInput } from '../composables/useToolTab'
 import { ref } from 'vue'
 import { debounce } from '@/utils/common'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -22,7 +23,7 @@ const schemaInput = ref(
   "required": ["a"]
 }`,
 )
-const dataInput = ref('{\n  "a": "x"\n}')
+const dataInput = useSharedInput()
 const valid = ref<boolean | null>(null)
 const errorMsg = ref('')
 const errorsText = ref('')
@@ -45,6 +46,7 @@ const run = debounce(() => {
   errorsText.value = ''
   valid.value = null
 
+  if (!dataInput.value.trim()) return
   let schema: unknown
   let data: unknown
 
@@ -52,14 +54,12 @@ const run = debounce(() => {
     schema = JSON.parse(schemaInput.value)
   } catch (err) {
     errorMsg.value = 'Schema 不是合法 JSON：' + (err as Error).message
-    addToast('error', 'Schema 解析失败')
     return
   }
   try {
     data = JSON.parse(dataInput.value)
   } catch (err) {
     errorMsg.value = 'Data 不是合法 JSON：' + (err as Error).message
-    addToast('error', 'Data 解析失败')
     return
   }
 
@@ -68,7 +68,6 @@ const run = debounce(() => {
     validate = ajv.compile(schema as object)
   } catch (err) {
     errorMsg.value = 'Schema 编译失败：' + (err as Error).message
-    addToast('error', 'Schema 编译失败')
     return
   }
 
@@ -77,8 +76,6 @@ const run = debounce(() => {
   if (!ok) {
     const errs = validate.errors ?? []
     errorsText.value = errs.map(formatAjvError).join('\n')
-  } else {
-    addToast('success', '校验通过 ✓')
   }
 }, 220)
 
@@ -113,11 +110,6 @@ function clearAll() {
 
 <template>
   <div class="json-schema-app">
-    <header class="head">
-      <h1>JSON Schema 校验</h1>
-      <p class="sub">基于 Ajv + ajv-formats 校验 JSON 数据（strict 关闭，支持 allErrors）。</p>
-    </header>
-
     <div class="toolbar">
       <div class="tb-group">
         <button class="btn" @click="loadExampleFail">示例(失败)</button>

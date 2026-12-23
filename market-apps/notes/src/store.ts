@@ -1,7 +1,6 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
-import { useListStore } from '../../shared/useListStore'
-import { getStorage } from './utils'
+import { getStorage, setStorage } from './utils'
 
 const STORAGE_KEY = 'notes'
 
@@ -26,115 +25,62 @@ const DEFAULT_NOTES = [
   },
 ]
 
-export interface Note {
-  id: number
+export interface Version {
   title: string
   content: string
   isMarkdown: boolean
-  createdAt: string
   updatedAt: string
+  tags?: string[]
 }
-
+export interface Note extends Version {
+  id: number
+  createdAt: string
+  versions?: Version[]
+}
 export const useNotesStore = defineStore('notes', () => {
-  const list = useListStore<Note>({ storageKey: STORAGE_KEY, defaultValue: DEFAULT_NOTES })
-  const notes = list.items
-  const selectedNoteId = ref<number | null>(null)
-  const isEditing = ref(false)
-  const editingNote = ref<Note | null>(null)
-  const isNewNote = ref(false)
-  const showPreview = ref(false)
-
-  const init = () => {
-    const loaded = getStorage<Note[]>(STORAGE_KEY, DEFAULT_NOTES) || DEFAULT_NOTES
-    notes.value = loaded.map((note) => ({ ...note, isMarkdown: note.isMarkdown ?? false }))
-    if (notes.value.length > 0) selectedNoteId.value = notes.value[0].id
+  const notes = ref<Note[]>(getStorage<Note[]>(STORAGE_KEY, DEFAULT_NOTES) ?? [])
+  const id = ref<number | null>(null)
+  const selected = computed(() => notes.value.find((n) => n.id === id.value))
+  let checkpoint = 0
+  function persist() {
+    setStorage(STORAGE_KEY, JSON.parse(JSON.stringify(notes.value)))
   }
-
-  const selectedNote = computed(() =>
-    selectedNoteId.value === null
-      ? null
-      : notes.value.find((note) => note.id === selectedNoteId.value) || null,
-  )
-
-  const selectNote = (id: number) => {
-    selectedNoteId.value = id
-    isEditing.value = false
-    isNewNote.value = false
-    showPreview.value = false
+  function select(next: number | null) {
+    if (id.value !== next) checkpoint = 0
+    id.value = next
   }
-
-  const createNewNote = () => {
-    const newNote: Note = {
-      id: Date.now(),
-      title: '新笔记',
+  function create() {
+    const now = new Date().toISOString()
+    const key = Date.now()
+    notes.value.unshift({
+      id: key,
+      title: '',
       content: '',
-      isMarkdown: false,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      isMarkdown: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+    select(key)
+    persist()
+  }
+  function change(patch: Partial<Version>, force = false) {
+    const n = selected.value
+    if (!n) return
+    if ((force || Date.now() - checkpoint > 60000) && (n.title || n.content)) {
+      const { title, content, isMarkdown, tags, updatedAt } = n
+      n.versions = [{ title, content, isMarkdown, tags, updatedAt }, ...(n.versions ?? [])].slice(
+        0,
+        12,
+      )
+      checkpoint = Date.now()
     }
-    isNewNote.value = true
-    isEditing.value = true
-    editingNote.value = newNote
-    selectedNoteId.value = null
-    showPreview.value = false
+    Object.assign(n, patch, { updatedAt: new Date().toISOString() })
+    persist()
   }
-
-  const startEditing = () => {
-    if (selectedNote.value) {
-      editingNote.value = { ...selectedNote.value }
-      isEditing.value = true
-      showPreview.value = false
-    }
+  function remove() {
+    notes.value = notes.value.filter((n) => n.id !== id.value)
+    select(null)
+    persist()
   }
-
-  const saveNote = () => {
-    if (!editingNote.value) return
-    editingNote.value.updatedAt = new Date().toISOString()
-    if (isNewNote.value) {
-      const added = list.add({ ...editingNote.value })
-      selectedNoteId.value = added.id
-      isNewNote.value = false
-    } else {
-      list.update(editingNote.value.id, { ...editingNote.value })
-    }
-    isEditing.value = false
-    editingNote.value = null
-    showPreview.value = false
-  }
-
-  const cancelEditing = () => {
-    if (isNewNote.value) {
-      isNewNote.value = false
-      if (notes.value.length > 0) selectedNoteId.value = notes.value[0].id
-    }
-    isEditing.value = false
-    editingNote.value = null
-    showPreview.value = false
-  }
-
-  const deleteNote = (id: number) => {
-    list.remove(id)
-    if (selectedNoteId.value === id)
-      selectedNoteId.value = notes.value.length > 0 ? notes.value[0].id : null
-    isEditing.value = false
-    isNewNote.value = false
-    editingNote.value = null
-  }
-
-  return {
-    notes,
-    selectedNoteId,
-    isEditing,
-    editingNote,
-    isNewNote,
-    showPreview,
-    selectedNote,
-    init,
-    selectNote,
-    createNewNote,
-    startEditing,
-    saveNote,
-    cancelEditing,
-    deleteNote,
-  }
+  return { notes, selected, select, create, change, remove }
 })

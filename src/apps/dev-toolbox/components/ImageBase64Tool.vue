@@ -9,6 +9,51 @@ defineOptions({ name: 'ImageBase64Tool' })
 const { addToast } = useToast()
 
 const previewUrl = ref('')
+const raw = ref('')
+const decode = ref(false)
+let generation = 0
+function toggle(reverse: boolean) {
+  if (reverse === decode.value) return
+  generation++
+  raw.value = reverse ? dataUrl.value : ''
+  decode.value = reverse
+  error.value = fileName.value = previewUrl.value = dataUrl.value = ''
+}
+function clearPreview() {
+  generation++
+  error.value = dataUrl.value = previewUrl.value = ''
+}
+async function restore() {
+  const current = ++generation
+  error.value = dataUrl.value = previewUrl.value = ''
+  try {
+    const payload = raw.value
+      .trim()
+      .replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
+      .replace(/\s+/g, '')
+    const header = atob(payload.slice(0, 24))
+    const kind = header.startsWith('\x89PNG')
+      ? 'png'
+      : header.startsWith('\xff\xd8\xff')
+        ? 'jpeg'
+        : header.startsWith('GIF8')
+          ? 'gif'
+          : header.slice(8, 12) === 'WEBP'
+            ? 'webp'
+            : header.startsWith('BM')
+              ? 'bmp'
+              : null
+    if (!kind) throw Error()
+    const image = new Image()
+    image.src = 'data:image/' + kind + ';base64,' + payload
+    await image.decode()
+    if (current !== generation) return
+    dataUrl.value = previewUrl.value = image.src
+    fileName.value = 'image.' + kind
+  } catch {
+    if (current === generation) error.value = '无法还原图片，请检查 Base64 或图片格式'
+  }
+}
 const dataUrl = ref('')
 const fileName = ref('')
 const fileSize = ref(0)
@@ -21,11 +66,13 @@ function formatSize(bytes: number): string {
 }
 
 function loadFile(file: File) {
-  error.value = ''
+  const current = ++generation
+  error.value = dataUrl.value = previewUrl.value = ''
   fileName.value = file.name
   fileSize.value = file.size
   const reader = new FileReader()
   reader.onload = () => {
+    if (current !== generation) return
     const result = reader.result
     if (typeof result === 'string') {
       dataUrl.value = result
@@ -36,6 +83,7 @@ function loadFile(file: File) {
     }
   }
   reader.onerror = () => {
+    if (current !== generation) return
     error.value = '读取文件失败'
     addToast('error', error.value)
   }
@@ -47,39 +95,49 @@ const { dragging, inputRef, onFile, onDragOver, onDragLeave, onDrop, openPicker 
   onLoad: loadFile,
   onError: (m) => addToast('error', m),
 })
-
 </script>
 
 <template>
   <div class="image-base64-app">
     <section class="card">
-      <div class="card-title">本地图片 → DataURL / Base64</div>
-      <input
-        ref="inputRef"
-        type="file"
-        accept="image/*"
-        class="hidden-input"
-        @change="onFile"
-      />
-      <div
-        class="drop"
-        :class="{ dragging }"
-        role="button"
-        tabindex="0"
-        @click="openPicker"
-        @keydown.enter.prevent="openPicker"
-        @keydown.space.prevent="openPicker"
-        @dragover.prevent="onDragOver"
-        @dragleave.prevent="onDragLeave"
-        @drop.prevent="onDrop"
-      >
-        <span>点击选择图片，或拖入图片文件</span>
+      <div class="actions">
+        <button :aria-pressed="!decode" @click="toggle(false)">图片转 Base64</button>
+        <button :aria-pressed="decode" @click="toggle(true)">Base64 转图片</button>
       </div>
+      <template v-if="decode">
+        <textarea
+          class="mono out"
+          v-model="raw"
+          aria-label="图片 Base64"
+          placeholder="Base64 或 Data URL"
+          @input="clearPreview"
+        ></textarea>
+        <div class="actions">
+          <button :disabled="!raw.trim()" @click="restore">还原图片</button
+          ><a v-if="dataUrl" :href="dataUrl" :download="fileName">下载图片</a>
+        </div>
+      </template>
+      <template v-else>
+        <input ref="inputRef" type="file" accept="image/*" class="hidden-input" @change="onFile" />
+        <div
+          class="drop"
+          :class="{ dragging }"
+          role="button"
+          tabindex="0"
+          @click="openPicker"
+          @keydown.enter.prevent="openPicker"
+          @keydown.space.prevent="openPicker"
+          @dragover.prevent="onDragOver"
+          @dragleave.prevent="onDragLeave"
+          @drop.prevent="onDrop"
+        >
+          <span>点击选择图片，或拖入图片文件</span>
+        </div>
+      </template>
       <p v-if="error" class="err">{{ error }}</p>
-      <p v-else-if="fileName" class="hint">
+      <p v-else-if="fileName && !decode" class="hint">
         已选择：<code class="mono">{{ fileName }}</code> · 大小 {{ formatSize(fileSize) }}
       </p>
-      <p v-else class="hint">选择本地图片后，自动生成 DataURL 与 Base64 编码。</p>
     </section>
 
     <div class="grid" v-if="dataUrl">
@@ -92,7 +150,12 @@ const { dragging, inputRef, onFile, onDragOver, onDragLeave, onDrop, openPicker 
         <div class="card-title">DataURL</div>
         <textarea class="mono out" readonly :value="dataUrl" spellcheck="false"></textarea>
         <div class="actions">
-          <CopyButton :text="dataUrl" variant="mini" success-text="已复制 DataURL" :toast="addToast" />
+          <CopyButton
+            :text="dataUrl"
+            variant="mini"
+            success-text="已复制 DataURL"
+            :toast="addToast"
+          />
           <CopyButton
             :text="dataUrl.indexOf(',') >= 0 ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl"
             variant="mini"
@@ -106,6 +169,25 @@ const { dragging, inputRef, onFile, onDragOver, onDragLeave, onDrop, openPicker 
 </template>
 
 <style scoped>
+.actions button,
+.actions a {
+  cursor: pointer;
+  border: 0;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-control);
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+}
+.actions button[aria-pressed='true'],
+.actions a {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+.actions {
+  margin: 9px 0;
+}
 .image-base64-app {
   max-width: 1320px;
   margin: 0 auto;

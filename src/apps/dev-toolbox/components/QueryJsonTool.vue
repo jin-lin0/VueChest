@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSharedInput } from '../composables/useToolTab'
 import { ref } from 'vue'
 import { debounce, downloadFile } from '@/utils/common'
 import { autoType } from '@/utils/devtoolbox'
@@ -12,14 +13,16 @@ defineOptions({ name: 'QueryJsonTool' })
 type Dir = 'query2json' | 'json2query'
 const dir = ref<Dir>('query2json')
 const autoInfer = ref(false)
-const input = ref('')
+const input = useSharedInput()
 const output = ref('')
 const error = ref('')
 
 const { addToast } = useToast()
 
 function queryToObject(qs: string): Record<string, unknown> {
-  const clean = qs.trim().replace(/^\?/, '')
+  const clean = /^https?:\/\//i.test(qs.trim())
+    ? new URL(qs).search.slice(1)
+    : qs.trim().replace(/^\?/, '')
   const sp = new URLSearchParams(clean)
   const map = new Map<string, string[]>()
   sp.forEach((value, key) => {
@@ -75,7 +78,7 @@ const run = debounce(() => {
   }
 }, 150)
 
-useRealtime(run, { watch: [input, dir, autoInfer] })
+useRealtime(run, { immediate: true, watch: [input, dir, autoInfer] })
 
 function download() {
   if (!output.value) return

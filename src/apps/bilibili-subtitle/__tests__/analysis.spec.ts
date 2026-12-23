@@ -71,6 +71,26 @@ afterEach(() => {
 })
 
 describe('subtitle analysis request ownership', () => {
+  it('keeps the custom prompt and results when drawing a mind map', async () => {
+    const analysis = await setup()
+    stream
+      .mockResolvedValueOnce(response('自定义内容'))
+      .mockResolvedValueOnce(response('- 中心主题'))
+    analysis.analysisType.value = 'custom'
+    analysis.customPrompt.value = '提取关键词'
+    await analysis.runAnalysis()
+    analysis.analysisType.value = 'mindmap'
+    await analysis.runAnalysis()
+    expect(stream.mock.calls[1]?.[1]).toMatchObject({
+      type: 'custom',
+      prompt: expect.stringContaining('思维导图'),
+    })
+    expect(analysis.analysisResults.value[0]?.content).toBe('- 中心主题')
+    analysis.analysisType.value = 'custom'
+    expect(analysis.customPrompt.value).toBe('提取关键词')
+    expect(analysis.analysisResults.value[0]?.content).toBe('自定义内容')
+  })
+
   it('does not publish a late cancelled result into the replacement run', async () => {
     const old = deferred<AnalysisResponse>()
     stream.mockImplementationOnce(() => old.promise).mockResolvedValueOnce(response('New result'))

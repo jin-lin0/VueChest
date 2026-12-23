@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { sendToApp } from '@/lib/app-transfer'
+import { useRouter } from 'vue-router'
 import { ref } from 'vue'
 import { debounce } from '@/utils/common'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -7,6 +9,8 @@ import CodeEditor from './CodeEditor.vue'
 import { useRealtime } from '../composables/useRealtime'
 
 defineOptions({ name: 'CurlTool' })
+
+const router = useRouter()
 
 type Direction = 'curl2fetch' | 'fetch2curl'
 
@@ -210,13 +214,6 @@ function swap() {
 
 <template>
   <div class="curl-app">
-    <header class="head">
-      <h1>Curl ⇄ Fetch 转换</h1>
-      <p class="sub">
-        启发式正则解析常见字段（-X / URL / -H / -d / -u / -F）。覆盖常见情形，无需完美。
-      </p>
-    </header>
-
     <div class="toolbar">
       <div class="seg">
         <button :class="{ active: direction === 'curl2fetch' }" @click="direction = 'curl2fetch'">
@@ -228,7 +225,18 @@ function swap() {
       </div>
       <button class="btn ghost" @click="swap">⇄ 交换方向</button>
       <div class="tb-group push-right">
-        <CopyButton :text="output" success-text="已复制结果" :toast="addToast" />
+        <button
+          class="btn ghost"
+          @click="
+            sendToApp(router, {
+              tool: 'curl',
+              text: direction === 'curl2fetch' ? curlInput : output,
+            })
+          "
+          :disabled="!(direction === 'curl2fetch' ? curlInput : output)"
+        >
+          到工作台调试</button
+        ><CopyButton :text="output" success-text="已复制结果" :toast="addToast" />
         <button class="btn ghost" @click="clearAll">清空</button>
       </div>
     </div>

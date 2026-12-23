@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { decodePipeline, encodePipeline, runPipeline, type PipelineStep } from '../pipeline'
+import {
+  decodePipeline,
+  encodePipeline,
+  runPipeline,
+  runPipelineStep,
+  shareable,
+  type PipelineStep,
+} from '../pipeline'
 
 const steps: PipelineStep[] = [
   { id: '1', operation: 'trim-lines' },
@@ -29,5 +36,37 @@ describe('tool pipeline', () => {
     expect(decodePipeline(encoded).map((item) => item.operation)).toEqual(
       steps.map((item) => item.operation),
     )
+  })
+  it('按顺序应用条件、替换和提取，跳过停用步骤并保留中间结果', async () => {
+    const plan: PipelineStep[] = [
+      { id: '1', operation: 'include-lines', pattern: 'ID' },
+      { id: '2', operation: 'uppercase', disabled: true },
+      { id: '3', operation: 'replace', pattern: 'ID', replacement: 'no' },
+      { id: '4', operation: 'matches', pattern: 'no[0-9]+' },
+    ]
+    const result = await runPipeline('ID1\r\nID2\r\nother', plan)
+    expect(result.stages.map((s) => s.output)).toEqual(['ID1\nID2', 'no1\nno2', 'no1\nno2'])
+    expect(await runPipelineStep('getHTTPValue\nuser-id', 'snake')).toBe('get_http_value\nuser_id')
+    expect(await runPipelineStep('U+4F60 0x1f600', 'unicode-decode')).toBe('你😀')
+  })
+  it('UTF-8 文本可在 URL 安全编码、Hex 转储和实体编码后还原', async () => {
+    const text = '中文 😀 |abc| <a href="foo"> &lt;'
+    const encoded = await runPipelineStep(text, 'base64-encode', { urlSafe: true })
+    expect(encoded).not.toMatch(/[+/=]/)
+    expect(await runPipelineStep(encoded, 'base64-decode', { urlSafe: true })).toBe(text)
+    expect(await runPipelineStep(await runPipelineStep(text, 'hex-dump'), 'hex-restore')).toBe(text)
+    expect(await runPipelineStep(await runPipelineStep(text, 'html-encode'), 'html-decode')).toBe(
+      text,
+    )
+  })
+  it('本地 JS 只能通过显式执行器运行，分享链接不支持自定义规则或参数', async () => {
+    const js: PipelineStep = { id: '1', operation: 'custom-js', ruleId: 'rule' }
+    await expect(runPipeline('x', [js])).rejects.toThrow('JS')
+    expect((await runPipeline('x', [js], async (s, id) => s + id)).output).toBe('xrule')
+    expect(shareable([{ id: '2', operation: 'replace', pattern: 'private' }])).toBe(false)
+    expect(() => encodePipeline([js])).toThrow()
+    expect(() => decodePipeline(btoa('["custom-js"]'))).toThrow()
+    expect(() => decodePipeline(btoa('["unknown"]'))).toThrow()
+    expect(() => decodePipeline(btoa(JSON.stringify(Array(21).fill('uppercase'))))).toThrow()
   })
 })

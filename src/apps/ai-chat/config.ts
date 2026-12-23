@@ -1,6 +1,7 @@
 import { api } from '@/lib/request'
 
 export interface ModelOption {
+  image?: boolean
   id: string
   name: string
 }
@@ -98,5 +99,13 @@ export async function fetchConversation(
   const res = await api.get<{
     data: { messages: ChatMessage[]; provider: string | null; model: string | null; title: string }
   }>(`/api/ai-chat/conversations/${id}/messages`, { signal })
+  return res.data
+}
+
+export async function forkConversation(id: string, through: number) {
+  const res = await api.post<{ data: { id: string; title: string } }>(
+    '/api/ai-chat/conversations/' + encodeURIComponent(id) + '/fork',
+    { through },
+  )
   return res.data
 }

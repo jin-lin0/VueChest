@@ -17,8 +17,7 @@ export interface StreamChatParams {
   signal?: AbortSignal
   /** OpenRouter 触发模型降级时，同步最终实际使用的模型。 */
   onModelResolved?: (model: string) => void
-  mode?: 'normal' | 'edit' | 'regenerate'
-  replaceFromMessageId?: number
+  image?: string
   onPersisted?: (result: {
     userMessageId: number | null
     assistantMessageId: number | null
@@ -62,8 +61,7 @@ export function useChatStream() {
       temperature = DEFAULT_TEMPERATURE,
       signal,
       onModelResolved,
-      mode = 'normal',
-      replaceFromMessageId,
+      image,
       onPersisted,
     } = params
 
@@ -83,8 +81,7 @@ export function useChatStream() {
           messages,
           maxTokens,
           temperature,
-          mode,
-          replaceFromMessageId,
+          image,
         }),
         signal,
       })

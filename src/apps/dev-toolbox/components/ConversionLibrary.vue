@@ -1,38 +1,33 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref } from 'vue'
+import Drawer from '@/components/common/Drawer.vue'
 import { strToU8, zipSync } from 'fflate'
-import CopyButton from '@/components/common/CopyButton.vue'
-import type { SelectOption } from '@/components/common/CustomSelect.vue'
-import CustomSelect from '@/components/common/CustomSelect.vue'
+import { downloadFile } from '@/utils/common'
 import { copyToClipboard } from '@/utils/clipboard'
-import { debounce, downloadFile } from '@/utils/common'
 import { useToast } from '@/composables/useToast'
-import { useRealtime } from '../composables/useRealtime'
 import {
-  decodePipeline,
+  shareable,
   encodePipeline,
-  PIPELINE_OPERATIONS,
   runPipeline,
+  PIPELINE_OPERATIONS,
   type PipelineStep,
 } from '../pipeline'
-
-defineOptions({ name: 'PipelineTool' })
-
-interface Preset {
-  id: string
-  name: string
-  steps: PipelineStep[]
-}
-
-interface HistoryItem {
-  id: string
-  createdAt: number
-  input: string
-  output: string
-  steps: PipelineStep[]
-}
-
+import {
+  STORAGE,
+  presets,
+  history,
+  persistHistory,
+  runRule,
+  type Preset,
+  type HistoryItem,
+} from '../textLibrary'
+const props = defineProps<{ steps: PipelineStep[]; panel: string }>()
+const steps = computed(() => props.steps)
+const emit = defineEmits<{
+  apply: [steps: PipelineStep[], input?: string, output?: string]
+  close: []
+}>()
+const { addToast } = useToast()
 interface BatchResult {
   id: string
   name: string
@@ -41,29 +36,9 @@ interface BatchResult {
   error?: string
 }
 
-const STORAGE = {
-  presets: 'dev-toolbox:pipeline:presets',
-  history: 'dev-toolbox:pipeline:history',
-  input: 'dev-toolbox:pipeline:input',
-  privacy: 'dev-toolbox:pipeline:privacy',
-}
-
-const route = useRoute()
-const { addToast } = useToast()
-const input = ref('')
-const output = ref('')
-const stages = ref<Array<{ step: PipelineStep; output: string }>>([])
-const steps = ref<PipelineStep[]>([
-  { id: crypto.randomUUID(), operation: 'trim-lines' },
-  { id: crypto.randomUUID(), operation: 'unique-lines' },
-])
-const busy = ref(false)
-const error = ref('')
-const privacyMode = ref(localStorage.getItem(STORAGE.privacy) === '1')
-const presets = ref<Preset[]>([])
-const history = ref<HistoryItem[]>([])
 const presetName = ref('')
 const batchResults = ref<BatchResult[]>([])
+const pendingFiles = ref<File[]>([])
 const batchBusy = ref(false)
 const batchCompleted = ref(0)
 const batchTotal = ref(0)
@@ -73,101 +48,15 @@ const editingPresetId = ref<string | null>(null)
 const editingPresetName = ref('')
 let batchDragDepth = 0
 
-const operationOptions: SelectOption[] = PIPELINE_OPERATIONS.map((item) => ({ ...item }))
-const canRun = computed(() => Boolean(input.value && steps.value.length && !busy.value))
 const successfulBatchResults = computed(() =>
   batchResults.value.filter((item) => item.output !== undefined),
 )
 const failedBatchCount = computed(
   () => batchResults.value.length - successfulBatchResults.value.length,
 )
-const realtimeRun = debounce(() => void execute(false), 220)
-useRealtime(realtimeRun, { watch: [input, steps], deep: true })
 
 function persistPresets() {
   localStorage.setItem(STORAGE.presets, JSON.stringify(presets.value))
-}
-
-function persistHistory() {
-  if (!privacyMode.value) localStorage.setItem(STORAGE.history, JSON.stringify(history.value))
-}
-
-onMounted(() => {
-  try {
-    presets.value = JSON.parse(localStorage.getItem(STORAGE.presets) || '[]')
-    history.value = privacyMode.value
-      ? []
-      : JSON.parse(localStorage.getItem(STORAGE.history) || '[]')
-  } catch {
-    presets.value = []
-    history.value = []
-  }
-  if (!privacyMode.value) input.value = localStorage.getItem(STORAGE.input) || ''
-  const encoded = typeof route.query.p === 'string' ? route.query.p : ''
-  if (encoded) {
-    try {
-      steps.value = decodePipeline(encoded)
-    } catch {
-      addToast('error', '深链中的流水线配置无效')
-    }
-  }
-})
-
-watch(input, (value) => {
-  if (!privacyMode.value) localStorage.setItem(STORAGE.input, value)
-})
-
-watch(privacyMode, (enabled) => {
-  localStorage.setItem(STORAGE.privacy, enabled ? '1' : '0')
-  if (enabled) {
-    history.value = []
-    localStorage.removeItem(STORAGE.history)
-    localStorage.removeItem(STORAGE.input)
-  }
-})
-
-function addStep() {
-  steps.value.push({ id: crypto.randomUUID(), operation: 'json-format' })
-}
-
-function removeStep(index: number) {
-  steps.value.splice(index, 1)
-}
-
-function moveStep(index: number, direction: -1 | 1) {
-  const target = index + direction
-  if (target < 0 || target >= steps.value.length) return
-  const [step] = steps.value.splice(index, 1)
-  steps.value.splice(target, 0, step)
-}
-
-async function execute(recordHistory = true) {
-  if (!canRun.value) return
-  busy.value = true
-  error.value = ''
-  try {
-    const result = await runPipeline(input.value, steps.value)
-    output.value = result.output
-    stages.value = result.stages
-    if (!privacyMode.value && recordHistory) {
-      history.value = [
-        {
-          id: crypto.randomUUID(),
-          createdAt: Date.now(),
-          input: input.value,
-          output: result.output,
-          steps: steps.value.map((step) => ({ ...step })),
-        },
-        ...history.value,
-      ].slice(0, 20)
-      persistHistory()
-    }
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '流水线执行失败'
-    output.value = ''
-  } finally {
-    busy.value = false
-  }
 }
 
 function savePreset() {
@@ -184,8 +73,7 @@ function savePreset() {
 }
 
 function applyPreset(preset: Preset) {
-  steps.value = preset.steps.map((step) => ({ ...step, id: crypto.randomUUID() }))
-  addToast('success', `已应用预设「${preset.name}」`)
+  emit('apply', preset.steps)
 }
 
 function removePreset(id: string) {
@@ -195,10 +83,7 @@ function removePreset(id: string) {
 }
 
 function restoreHistory(item: HistoryItem) {
-  input.value = item.input
-  output.value = item.output
-  steps.value = item.steps.map((step) => ({ ...step, id: crypto.randomUUID() }))
-  addToast('success', '已恢复本次运行')
+  emit('apply', item.steps, item.input, item.output)
 }
 
 function clearHistory() {
@@ -245,7 +130,8 @@ function onPresetNameKeydown(event: KeyboardEvent, preset: Preset) {
 
 function buildPipelineShareUrl(stepsConfig: PipelineStep[]) {
   const url = new URL(window.location.href)
-  url.searchParams.set('tool', 'pipeline')
+  url.searchParams.delete('preset')
+  url.searchParams.set('tool', 'text-transform')
   url.searchParams.set('p', encodePipeline(stepsConfig))
   return url.toString()
 }
@@ -285,13 +171,19 @@ function describeSteps(historySteps: PipelineStep[]) {
     .join(' → ')
 }
 
-async function processBatchFiles(files: File[]) {
+async function processBatchFiles(files: File[], confirmed = false) {
   if (!files.length || batchBusy.value) return
-  if (!steps.value.length) {
+  if (!steps.value.some((s) => !s.disabled)) {
     addToast('warning', '请先添加至少一个处理步骤')
     return
   }
 
+  if (!confirmed && steps.value.some((s) => s.operation === 'custom-js' && !s.disabled)) {
+    pendingFiles.value = files
+    return
+  }
+  pendingFiles.value = []
+  const plan = steps.value.map((s) => ({ ...s }))
   const acceptedFiles = files.slice(0, 30)
   if (files.length > 30) addToast('warning', '单次最多处理 30 个文件，已忽略其余文件')
   batchResults.value = []
@@ -301,7 +193,7 @@ async function processBatchFiles(files: File[]) {
   try {
     for (const file of acceptedFiles) {
       try {
-        const result = await runPipeline(await file.text(), steps.value)
+        const result = await runPipeline(await file.text(), plan, runRule)
         batchResults.value.push({
           id: crypto.randomUUID(),
           name: file.name,
@@ -332,7 +224,7 @@ async function processBatchFiles(files: File[]) {
 
 async function runBatch(event: Event) {
   const target = event.target as HTMLInputElement
-  await processBatchFiles([...(target.files || [])])
+  await processBatchFiles(Array.from(target.files || []))
   target.value = ''
 }
 
@@ -363,7 +255,7 @@ function onBatchDragLeave() {
 async function runDroppedBatch(event: DragEvent) {
   batchDragDepth = 0
   batchDragging.value = false
-  await processBatchFiles([...(event.dataTransfer?.files || [])])
+  await processBatchFiles(Array.from(event.dataTransfer?.files || []))
 }
 
 function clearBatchResults() {
@@ -373,117 +265,24 @@ function clearBatchResults() {
 }
 
 function downloadBatch() {
-  const usedNames = new Map<string, number>()
+  const usedNames = new Set<string>()
   const entries = Object.fromEntries(
     successfulBatchResults.value.map((item) => {
-      const occurrence = (usedNames.get(item.name) || 0) + 1
-      usedNames.set(item.name, occurrence)
-      const suffix = occurrence > 1 ? `-${occurrence}` : ''
-      return [`${item.name}${suffix}.out.txt`, strToU8(item.output || '')]
+      let name = item.name
+      let count = 1
+      while (usedNames.has(name)) name = item.name + '-' + ++count
+      usedNames.add(name)
+      return [name + '.out.txt', strToU8(item.output || '')]
     }),
   )
   downloadFile('pipeline-results.zip', new Blob([zipSync(entries)], { type: 'application/zip' }))
   addToast('success', `已打包 ${successfulBatchResults.value.length} 个处理结果`)
 }
 </script>
-
 <template>
-  <div class="pipeline-app">
-    <header class="pipeline-toolbar">
-      <div class="toolbar-copy">
-        <span class="eyebrow">WORKFLOW</span>
-        <h2>工具流水线</h2>
-        <p>上一步输出自动成为下一步输入；全部处理都在浏览器本地完成。</p>
-      </div>
-      <div class="toolbar-actions">
-        <div class="privacy-toggle-wrap">
-          <label class="privacy-toggle">
-            <input v-model="privacyMode" type="checkbox" />
-            <span></span>
-            隐私模式
-          </label>
-          <button
-            type="button"
-            class="privacy-help"
-            aria-label="隐私模式说明"
-            title="开启后不会在浏览器本地保存输入和历史记录；仅在当前会话可见，重载页面后不会恢复。"
-          >
-            ?
-            <span class="privacy-help-tip">
-              开启后不会在浏览器本地保存输入和历史记录，切换后会清空当前已保存记录，重载页面后不会恢复。
-            </span>
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <section class="steps-card">
-      <header class="section-heading">
-        <div>
-          <strong>处理步骤</strong><small>{{ steps.length }} 个步骤，按顺序执行</small>
-        </div>
-        <button class="add-step" @click="addStep">＋ 添加步骤</button>
-      </header>
-      <div v-for="(step, index) in steps" :key="step.id" class="step-row">
-        <span class="step-index">{{ String(index + 1).padStart(2, '0') }}</span>
-        <CustomSelect v-model="step.operation" :options="operationOptions" searchable block />
-        <div class="step-actions">
-          <button :disabled="index === 0" title="上移" @click="moveStep(index, -1)">↑</button>
-          <button :disabled="index === steps.length - 1" title="下移" @click="moveStep(index, 1)">
-            ↓
-          </button>
-          <button class="danger" title="删除" @click="removeStep(index)">×</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="io-grid">
-      <div class="io-card">
-        <header>
-          <div>
-            <strong>输入</strong><small>{{ input.length.toLocaleString() }} 字符</small>
-          </div>
-          <button class="tertiary-button" @click="input = ''">清空</button>
-        </header>
-        <textarea v-model="input" placeholder="粘贴文本或 JSON…"></textarea>
-      </div>
-      <div class="io-card">
-        <header>
-          <div>
-            <strong>结果</strong><small>{{ output.length.toLocaleString() }} 字符</small>
-          </div>
-          <CopyButton :text="output" variant="mini" :toast="addToast" />
-        </header>
-        <textarea :value="output" readonly placeholder="执行结果"></textarea>
-      </div>
-    </section>
-
-    <div class="run-panel">
-      <p v-if="error" class="pipeline-error">{{ error }}</p>
-      <span v-else>顶部“实时转换”开启时会自动运行，关闭后可手动执行。</span>
-      <button class="run-button" :disabled="!canRun" @click="() => execute()">
-        {{ busy ? '执行中…' : '▶ 运行流水线' }}
-      </button>
-    </div>
-
-    <details v-if="stages.length" class="stage-details">
-      <summary>查看每一步结果</summary>
-      <article v-for="(stage, index) in stages" :key="stage.step.id">
-        <strong>{{ index + 1 }} · {{ stage.step.operation }}</strong>
-        <pre>{{ stage.output }}</pre>
-      </article>
-    </details>
-
-    <section class="pipeline-extras">
-      <div class="extra-card preset-card">
-        <header>
-          <span>★</span>
-          <div>
-            <h3>预设</h3>
-            <p>保存常用步骤组合</p>
-          </div>
-          <small v-if="presets.length" class="card-count">{{ presets.length }}</small>
-        </header>
+  <Drawer :open="!!panel" side="right" :width="480" :title="panel" @close="emit('close')">
+    <section class="library">
+      <div v-if="panel === '预设'" class="extra-card preset-card">
         <div class="preset-create">
           <input
             v-model="presetName"
@@ -495,7 +294,7 @@ function downloadBatch() {
             保存
           </button>
         </div>
-        <p v-if="!presets.length" class="empty-state">保存后可一键恢复整套处理步骤</p>
+        <p v-if="!presets.length" class="empty-state">暂无预设</p>
         <div v-for="preset in presets" :key="preset.id" class="preset-row">
           <template v-if="editingPresetId === preset.id">
             <input
@@ -545,6 +344,7 @@ function downloadBatch() {
                 ✎
               </button>
               <button
+                v-if="shareable(preset.steps)"
                 class="icon-button"
                 title="复制分享链接"
                 :aria-label="`分享预设：${preset.name}`"
@@ -565,17 +365,17 @@ function downloadBatch() {
         </div>
       </div>
       <div
+        v-if="panel === '批量处理'"
         class="extra-card batch-card"
         @dragenter.prevent="onBatchDragEnter"
         @dragover.prevent="onBatchDragOver"
         @dragleave.prevent="onBatchDragLeave"
-        @drop.prevent="runDroppedBatch"
+        @drop.stop.prevent="runDroppedBatch"
       >
         <header>
           <span>▦</span>
           <div>
             <h3>批量文件</h3>
-            <p>选择文件，沿用当前步骤批量处理</p>
           </div>
           <small v-if="batchBusy" class="card-count">{{ batchCompleted }}/{{ batchTotal }}</small>
         </header>
@@ -607,8 +407,14 @@ function downloadBatch() {
         />
         <div v-if="batchDragging" class="batch-drop-overlay" role="status">
           <span>↓</span>
-          <strong>松开即可开始处理</strong>
+          <strong>松开添加文件</strong>
           <small>最多接收 30 个文本文件</small>
+        </div>
+        <div v-if="pendingFiles.length" class="batch-summary">
+          <button @click="processBatchFiles(pendingFiles, true)">
+            运行 JS · {{ Math.min(30, pendingFiles.length) }} 个文件
+          </button>
+          <button @click="pendingFiles = []">取消</button>
         </div>
         <div v-if="batchBusy" class="batch-progress" aria-label="批量处理进度">
           <span
@@ -627,6 +433,7 @@ function downloadBatch() {
               <button
                 v-if="successfulBatchResults.length"
                 class="download-batch"
+                :disabled="batchBusy"
                 @click="downloadBatch"
               >
                 ↓ 下载 ZIP
@@ -634,6 +441,7 @@ function downloadBatch() {
               <button
                 class="icon-button"
                 title="清空结果"
+                :disabled="batchBusy"
                 aria-label="清空批量处理结果"
                 @click="clearBatchResults"
               >
@@ -652,20 +460,15 @@ function downloadBatch() {
           </ul>
         </template>
       </div>
-      <div v-if="!privacyMode" class="extra-card history-card">
+      <div v-if="panel === '运行记录'" class="extra-card history-card">
         <header>
-          <span>◷</span>
-          <div>
-            <h3>最近运行</h3>
-            <p>恢复输入、结果与当时的处理步骤</p>
-          </div>
           <button v-if="history.length" class="text-button danger-action" @click="clearHistory">
             清空记录
           </button>
         </header>
-        <p v-if="!history.length" class="empty-state">手动运行一次后，记录会出现在这里</p>
+        <p v-if="!history.length" class="empty-state">暂无记录</p>
         <div v-else class="history-list">
-          <article v-for="item in history.slice(0, 8)" :key="item.id" class="history-row">
+          <article v-for="item in history" :key="item.id" class="history-row">
             <button class="history-main" @click="restoreHistory(item)">
               <span class="history-meta">
                 <time
@@ -694,465 +497,28 @@ function downloadBatch() {
         </div>
       </div>
     </section>
-  </div>
+  </Drawer>
 </template>
-
 <style scoped>
-.pipeline-app {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: clamp(18px, 2.5vw, 32px);
-  color: var(--text-body);
-  background:
-    radial-gradient(circle at 85% 0%, rgba(var(--accent-rgb), 0.08), transparent 32%),
-    var(--bg-page);
-}
-
-.pipeline-app > * {
-  box-sizing: border-box;
-  width: min(1120px, 100%);
-  margin-inline: auto;
-}
-
-.pipeline-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  margin-bottom: 18px;
-  padding: 8px 0 14px;
-  background: color-mix(in srgb, var(--bg-page) 88%, transparent);
-  backdrop-filter: blur(12px);
-}
-
-.privacy-toggle-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-right: 8px;
-  position: relative;
-}
-
-.toolbar-copy {
-  flex: 1;
-  min-width: 0;
-}
-
-.eyebrow {
-  color: var(--accent-text);
-  font-size: var(--font-size-caption);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-}
-
-.toolbar-copy h2 {
-  margin: 2px 0 3px;
-  color: var(--text-primary);
-  font-size: clamp(22px, 2.4vw, 30px);
-  line-height: 1.15;
-}
-
-.toolbar-copy p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--font-size-control);
-}
-
-.toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-.privacy-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-control);
-  white-space: nowrap;
-}
-
-.privacy-toggle input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.privacy-toggle > span {
-  position: relative;
-  width: 34px;
-  height: 18px;
-  border: 1px solid var(--border-light);
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  transition: 0.2s ease;
-}
-
-.privacy-toggle > span::after {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  content: '';
-  transition: 0.2s ease;
-}
-
-.privacy-toggle input:checked + span {
-  border-color: var(--accent);
-  background: var(--accent);
-}
-
-.privacy-toggle input:checked + span::after {
-  transform: translateX(16px);
-  background: white;
-}
-
-.privacy-help {
-  --size: 17px;
-  position: relative;
-  width: var(--size);
-  height: var(--size);
-  border: 1px solid var(--border-light);
-  border-radius: 50%;
-  background: var(--bg-subtle);
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: var(--font-size-meta);
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  transition:
-    color 0.2s ease,
-    border-color 0.2s ease,
-    background 0.2s ease;
-}
-
-.privacy-help:hover,
-.privacy-help:focus-visible {
-  color: var(--accent-text);
-  border-color: var(--accent);
-  background: var(--accent-bg);
-}
-
-.privacy-help:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent);
-  outline-offset: 2px;
-}
-
-.privacy-help-tip {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%) translateY(-4px);
-  width: 210px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-light);
-  border-radius: 8px;
-  background: color-mix(in srgb, #0f1324 92%, transparent);
-  color: var(--text-muted);
-  font-size: var(--font-size-meta);
-  line-height: 1.45;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-  white-space: normal;
-  z-index: 5;
-  box-shadow: var(--shadow-sm);
-}
-
-.privacy-help:hover .privacy-help-tip,
-.privacy-help:focus-visible .privacy-help-tip {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
-
-button {
-  font: inherit;
-}
-
-.secondary-button,
-.tertiary-button,
-.add-step,
-.step-actions button,
-.extra-card button {
-  border: 1px solid var(--border-light);
-  border-radius: 8px;
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    background 0.16s ease;
-}
-
-.secondary-button {
-  padding: 8px 11px;
-  white-space: nowrap;
-}
-
-.secondary-button:hover,
-.tertiary-button:hover,
-.add-step:hover,
-.step-actions button:hover:not(:disabled),
-.extra-card button:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-text);
-  background: var(--accent-bg);
-}
-
-.steps-card,
-.io-card,
-.extra-card,
-.stage-details {
-  border: 1px solid var(--border-light);
-  border-radius: 16px;
-  background: var(--bg-card);
-  box-shadow: var(--shadow-sm);
-}
-
-.steps-card {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 16px;
-}
-
-.section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 6px;
-}
-
-.section-heading > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.section-heading strong,
-.io-card strong {
-  color: var(--text-primary);
+.library {
   font-size: var(--font-size-body);
-}
-
-.section-heading small,
-.io-card small {
-  color: var(--text-muted);
-  font-size: var(--font-size-meta);
-}
-
-.add-step {
-  padding: 7px 11px;
-}
-
-.step-row {
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-  padding: 9px 10px;
-  border: 1px solid var(--border-light);
-  border-radius: 12px;
-  background: var(--bg-page);
-}
-
-.step-index {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: 9px;
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  font-size: var(--font-size-meta);
-  font-weight: 800;
-}
-
-.step-row :deep(.custom-select) {
-  width: 100%;
-  min-width: 0;
-}
-
-.step-actions {
-  display: flex;
-  gap: 5px;
-}
-
-.step-actions button {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  place-items: center;
-  padding: 0;
-}
-
-.step-actions button:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-
-.step-actions .danger:hover {
-  border-color: var(--danger);
-  color: var(--danger-text);
-  background: var(--danger-bg);
-}
-
-.io-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 16px;
-}
-
-.io-card {
-  display: flex;
-  min-width: 0;
-  min-height: 310px;
-  flex-direction: column;
-  padding: 16px;
-}
-
-.io-card header {
-  display: flex;
-  min-height: 30px;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 9px;
-}
-
-.io-card header > div {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.tertiary-button {
-  padding: 4px 8px;
-  font-size: var(--font-size-meta);
-}
-
-.io-card textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 220px;
-  flex: 1;
-  resize: vertical;
-  border: 1px solid var(--border-light);
-  border-radius: 11px;
-  outline: none;
-  padding: 13px 14px;
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: var(--font-size-control);
-  line-height: 1.65;
-  transition: border-color 0.16s ease;
-}
-
-.io-card textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.08);
-}
-
-.run-panel {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  margin-top: 12px;
-  padding: 10px 12px 10px 16px;
-  border: 1px solid var(--border-light);
-  border-radius: 13px;
-  background: var(--bg-card);
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-}
-
-.run-button {
-  min-width: 170px;
-  border: 0;
-  border-radius: 9px;
-  padding: 10px 18px;
-  background: var(--gradient-primary);
-  color: var(--accent-contrast);
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.run-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.pipeline-error,
-.failed {
-  color: var(--danger-text);
-}
-
-.stage-details {
-  margin-top: 16px;
-  padding: 13px 16px;
-}
-
-.stage-details summary {
-  color: var(--text-primary);
-  cursor: pointer;
-  font-weight: 650;
-}
-
-.stage-details article {
-  margin-top: 10px;
-}
-
-.stage-details pre {
-  max-height: 180px;
-  overflow: auto;
-  border-radius: 9px;
-  padding: 10px;
-  background: var(--bg-subtle);
   color: var(--text-body);
-  font-size: var(--font-size-small);
-  white-space: pre-wrap;
 }
-
-.pipeline-extras {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 16px;
-  align-items: start;
-  margin-top: 16px;
-  padding-bottom: 28px;
+.extra-card button {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: var(--text-secondary);
+  cursor: pointer;
 }
-
-.extra-card {
-  min-width: 0;
-  padding: 16px;
+.extra-card button:enabled:hover {
+  color: var(--accent-text);
+  background: var(--accent-bg);
 }
-
-.history-card {
-  grid-column: 1 / -1;
+.extra-card .failed {
+  color: var(--danger-text);
 }
-
 .extra-card > header {
   display: flex;
   align-items: center;
@@ -1610,106 +976,13 @@ button {
   margin: 6px 5px 0 0;
 }
 
-@media (max-width: 900px) {
-  .history-list {
-    grid-template-columns: 1fr;
-  }
+.history-list {
+  grid-template-columns: 1fr;
 }
-
-@media (max-width: 760px) {
-  .pipeline-app {
-    padding: 14px 12px 24px;
-  }
-
-  .pipeline-toolbar {
-    position: static;
-    align-items: stretch;
-    flex-direction: column;
-    padding-top: 2px;
-  }
-
-  .toolbar-actions {
-    justify-content: space-between;
-  }
-
-  .steps-card {
-    padding: 12px;
-  }
-
-  .section-heading {
-    align-items: flex-start;
-  }
-
-  .step-row {
-    grid-template-columns: 34px minmax(0, 1fr);
-    gap: 8px;
-    padding: 8px;
-  }
-
-  .step-index {
-    width: 28px;
-    height: 28px;
-  }
-
-  .step-actions {
-    grid-column: 2;
-    justify-content: flex-end;
-  }
-
-  .io-grid,
-  .pipeline-extras {
-    grid-template-columns: 1fr;
-  }
-
-  .io-card {
-    min-height: 250px;
-    padding: 13px;
-  }
-
-  .io-card textarea {
-    min-height: 185px;
-  }
-
-  .run-panel {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .run-button {
-    width: 100%;
-  }
-
-  .history-card {
-    grid-column: auto;
-  }
-}
-
-@media (max-width: 420px) {
-  .toolbar-actions {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .privacy-toggle,
-  .secondary-button {
-    justify-content: center;
-  }
-
-  .section-heading {
-    flex-direction: column;
-  }
-
-  .add-step {
-    width: 100%;
-  }
-
+@media (max-width: 480px) {
   .batch-intake {
-    grid-template-columns: 36px minmax(0, 1fr);
-  }
-
-  .choose-files-button {
-    grid-column: 1 / -1;
-    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
   }
 }
 </style>

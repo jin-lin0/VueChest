@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { sendToApp } from '@/lib/app-transfer'
+import JsonExplorer from '@/components/business/JsonExplorer.vue'
+import { computed, ref, watch } from 'vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import type { ApiResponse } from '../types'
 import { formatBytes, getStatusTone, type AssertionResult } from '../request-utils'
+const router = useRouter()
+const tree = ref(false)
 const props = defineProps<{
+  previous?: string
   response: ApiResponse | null
   isLoading: boolean
   error: string | null
@@ -20,6 +26,19 @@ const responseText = computed(() => {
     return String(props.response.data)
   }
 })
+const json = computed(() => {
+  try {
+    return typeof JSON.parse(responseText.value) === 'object'
+  } catch {
+    return false
+  }
+})
+watch(
+  () => props.response,
+  () => {
+    tree.value = false
+  },
+)
 </script>
 
 <template>
@@ -29,7 +48,6 @@ const responseText = computed(() => {
         <span class="step-number">02</span>
         <div>
           <h2>读取响应</h2>
-          <p>预览 Body 与响应 Header</p>
         </div>
       </div>
       <CopyButton
@@ -79,6 +97,23 @@ const responseText = computed(() => {
       </div>
     </div>
 
+    <div v-if="responseText && responseTab === 'preview'" class="response-tools">
+      <button v-if="json" @click="tree = !tree">{{ tree ? '原文' : '树形' }}</button>
+      <button v-if="json" @click="sendToApp(router, { tool: 'json', text: responseText })">
+        到 JSON 工具
+      </button>
+      <button
+        @click="
+          sendToApp(router, {
+            tool: 'diff',
+            text: previous || responseText,
+            compare: previous ? responseText : undefined,
+          })
+        "
+      >
+        {{ previous ? '对比上次' : '到文本对比' }}
+      </button>
+    </div>
     <div class="response-viewport vc-scrollbar vc-scrollbar--thin">
       <div v-if="isLoading" class="response-loading">
         <span class="pulse-ring"></span><strong>请求已发出</strong>
@@ -94,7 +129,8 @@ const responseText = computed(() => {
         <div v-if="response.truncated" class="truncate-banner">
           响应超过 512 KB，已停止读取并只展示安全范围内的内容。
         </div>
-        <div v-if="responseTab === 'preview'" class="response-body">
+        <JsonExplorer v-if="responseTab === 'preview' && tree" :text="responseText" />
+        <div v-else-if="responseTab === 'preview'" class="response-body">
           <img v-if="response.imageUrl" :src="response.imageUrl" :alt="response.contentType" />
           <pre v-else><code>{{ responseText }}</code></pre>
         </div>
@@ -119,11 +155,7 @@ const responseText = computed(() => {
       </template>
       <div v-else class="response-placeholder">
         <div class="response-orbit"><span>{ }</span><i></i><i></i></div>
-        <strong>等待一次真实响应</strong>
-        <p>配置左侧请求并点击“发送请求”，状态、耗时、大小和响应内容会显示在这里。</p>
-        <div class="placeholder-hints">
-          <span>JSON 格式化</span><span>图片预览</span><span>响应头</span>
-        </div>
+        <strong>等待响应</strong>
       </div>
     </div>
   </section>

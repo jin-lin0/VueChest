@@ -10,6 +10,7 @@ import { HTTP_METHODS } from '../request-body'
 defineOptions({ name: 'WorkspaceRequestPicker' })
 
 const props = defineProps<{
+  curl?: string
   apis: ApiItem[]
   catalogApis: ApiItem[]
   savedRequests: SavedRequest[]
@@ -76,7 +77,11 @@ const {
   notify: (type, message) => emit('notify', type, message),
 })
 
-openWorkspaceRequestPicker()
+openWorkspaceRequestPicker(props.curl === undefined ? 'catalog' : 'custom')
+if (props.curl !== undefined) {
+  selectWorkspaceCustomMode('curl')
+  workspaceCurlCommand.value = props.curl
+}
 watch(showWorkspaceRequestPicker, (visible) => {
   if (!visible) emit('close')
 })

@@ -1,4 +1,4 @@
-import { encodePipeline, type PipelineStep } from './pipeline'
+import type { PipelineStep } from './pipeline'
 import { defineAppCommandProvider, type AppCommandDefinition } from '@/lib/app-command'
 
 interface PipelinePreset {
@@ -34,7 +34,7 @@ export function useDevToolboxCommandProvider() {
     commands: () => {
       const presetCommands: AppCommandDefinition[] = loadPipelinePresets().map((preset) => ({
         id: `pipeline-preset-${preset.id}`,
-        label: `应用流水线预设：${preset.name}`,
+        label: `应用文本转换预设：${preset.name}`,
         description: `${preset.steps.length} 个处理步骤，打开后可直接输入内容`,
         icon: '⛓',
         keywords: ['流水线', '预设', preset.name, 'pipeline'],
@@ -42,9 +42,9 @@ export function useDevToolboxCommandProvider() {
         execute: ({ router }) => {
           router.push({
             path: '/dev-toolbox',
-            query: { tool: 'pipeline', p: encodePipeline(preset.steps) },
+            query: { tool: 'text-transform', preset: preset.id },
           })
-          return { message: `已应用流水线预设「${preset.name}」` }
+          return { message: `已应用文本转换预设「${preset.name}」` }
         },
       }))
 

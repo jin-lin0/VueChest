@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import type { ConversationSummary } from '../config'
 
-defineProps<{
+import { Ellipsis } from '@lucide/vue'
+import Modal from '@/components/common/Modal.vue'
+const props = defineProps<{
   showSidebar: boolean
   sessions: ConversationSummary[]
   currentId: string | null
+  initialQuery?: string
   loading?: boolean
   hasMore?: boolean
 }>()
@@ -21,7 +24,47 @@ const emit = defineEmits<{
   loadMore: []
 }>()
 
-const query = ref('')
+type Label = { pin?: boolean; archived?: boolean; folder?: string }
+const labels = defineModel<Record<string, Label>>('labels', { required: true })
+const managing = ref<ConversationSummary | null>(null)
+const folder = ref('')
+const archived = ref(false)
+function organize(session: ConversationSummary) {
+  managing.value = session
+  folder.value = labels.value[session.id]?.folder || ''
+}
+function change(patch: Label) {
+  const id = managing.value?.id
+  if (!id) return
+  labels.value = { ...labels.value, [id]: { ...labels.value[id], ...patch } }
+  managing.value = null
+}
+const groups = computed(() => {
+  const midnight = new Date().setHours(0, 0, 0, 0)
+  const buckets = new Map<string, ConversationSummary[]>([['置顶', []]])
+  for (const session of props.sessions) {
+    const item = labels.value[session.id] || {}
+    if (!!item.archived !== archived.value && !query.value) continue
+    const days = (midnight - session.updatedAt) / 86400000
+    const key = item.archived
+      ? '已归档'
+      : item.pin
+        ? '置顶'
+        : item.folder
+          ? '分组 · ' + item.folder
+          : days <= 0
+            ? '今天'
+            : days <= 1
+              ? '昨天'
+              : days <= 6
+                ? '近七天'
+                : '更早'
+    if (!buckets.has(key)) buckets.set(key, [])
+    buckets.get(key)!.push(session)
+  }
+  return [...buckets].filter(([, list]) => list.length)
+})
+const query = ref(props.initialQuery || '')
 const editingId = ref<string | null>(null)
 const editingTitle = ref('')
 let searchTimer: ReturnType<typeof setTimeout> | null = null
@@ -31,7 +74,16 @@ watch(query, (value) => {
   searchTimer = setTimeout(() => emit('search', value.trim()), 250)
 })
 
-function startRename(session: ConversationSummary) {
+function deleteSelected() {
+  if (!managing.value) return
+  emit('delete', managing.value.id)
+  managing.value = null
+}
+
+function startRename() {
+  const session = managing.value
+  if (!session) return
+  managing.value = null
   editingId.value = session.id
   editingTitle.value = session.title
 }
@@ -81,49 +133,94 @@ onUnmounted(() => {
         v-model="query"
         class="session-search"
         type="search"
-        placeholder="搜索会话"
+        placeholder="搜索标题或正文"
         aria-label="搜索会话"
       />
-      <div
-        v-for="session in sessions"
-        :key="session.id"
-        class="session-item"
-        :class="{ active: session.id === currentId }"
-        role="button"
-        tabindex="0"
-        @click="emit('select', session.id)"
-        @keydown.enter="emit('select', session.id)"
-        @keydown.space.prevent="emit('select', session.id)"
-      >
-        <input
-          v-if="editingId === session.id"
-          v-model="editingTitle"
-          class="rename-input"
-          maxlength="60"
-          aria-label="修改会话标题"
-          @click.stop
-          @keydown.enter.stop.prevent="saveRename"
-          @keydown.esc.stop="editingId = null"
-          @blur="saveRename"
-        />
-        <div v-else class="session-title">{{ session.title }}</div>
-        <div v-if="editingId !== session.id" class="session-actions">
-          <button class="session-action" title="重命名" @click.stop="startRename(session)">
-            ✎
-          </button>
-          <button
-            class="session-action danger"
-            title="删除对话"
-            @click.stop="emit('delete', session.id)"
-          >
-            ×
-          </button>
-        </div>
+      <div class="session-filter">
+        <button
+          :class="{ on: !archived }"
+          @click="
+            () => {
+              archived = false
+              query = ''
+            }
+          "
+        >
+          会话</button
+        ><button
+          :class="{ on: archived }"
+          @click="
+            () => {
+              archived = true
+              query = ''
+            }
+          "
+        >
+          已归档
+        </button>
       </div>
+      <template v-for="[name, list] in groups" :key="name">
+        <h4>{{ name }}</h4>
+        <div
+          v-for="session in list"
+          :key="session.id"
+          class="session-item"
+          :class="{ active: session.id === currentId }"
+          role="button"
+          tabindex="0"
+          @click="emit('select', session.id)"
+          @keydown.enter.self="emit('select', session.id)"
+          @keydown.space.self.prevent="emit('select', session.id)"
+        >
+          <input
+            v-if="editingId === session.id"
+            v-model="editingTitle"
+            class="rename-input"
+            maxlength="60"
+            aria-label="修改会话标题"
+            @click.stop
+            @keydown.enter.stop.prevent="saveRename"
+            @keydown.esc.stop="editingId = null"
+            @blur="saveRename"
+          />
+          <div v-else class="session-title">{{ session.title }}</div>
+          <div v-if="editingId !== session.id" class="session-actions">
+            <button
+              class="session-action"
+              title="会话操作"
+              :aria-label="'管理 ' + session.title"
+              @click.stop="organize(session)"
+            >
+              <Ellipsis :size="16" />
+            </button>
+          </div>
+        </div>
+      </template>
+      <Modal :open="!!managing" title="会话操作" :width="360" @close="managing = null">
+        <div v-if="managing" class="session-options">
+          <div>
+            <input
+              placeholder="分组名称"
+              v-model="folder"
+              aria-label="分组名称"
+              maxlength="26"
+              @keydown.enter="change({ folder: folder.trim() })"
+            /><button @click="change({ folder: folder.trim() })">保存分组</button>
+          </div>
+          <button @click="startRename">重命名</button>
+          <button @click="change({ pin: !labels[managing.id]?.pin, archived: false })">
+            {{ labels[managing.id]?.pin ? '取消置顶' : '置顶' }}
+          </button>
+          <button @click="change({ archived: !labels[managing.id]?.archived })">
+            {{ labels[managing.id]?.archived ? '移出归档' : '归档' }}
+          </button>
+          <button class="danger" @click="deleteSelected">删除会话</button>
+        </div></Modal
+      >
       <button v-if="hasMore" class="load-more" :disabled="loading" @click="emit('loadMore')">
         {{ loading ? '加载中…' : '加载更多' }}
       </button>
-      <EmptyState v-if="!loading && sessions.length === 0" title="没有匹配的会话" />
+      <EmptyState v-if="!loading && groups.length === 0" title="没有匹配的会话" />
     </div>
   </div>
 </template>
@@ -266,5 +363,53 @@ onUnmounted(() => {
   background: var(--bg-hover);
   color: var(--text-secondary);
   cursor: pointer;
+}
+
+.session-list h4 {
+  font-size: var(--font-size-small);
+  color: var(--text-muted);
+  font-weight: 500;
+  margin: 16px 10px 6px;
+}
+.session-filter,
+.session-options > div {
+  display: flex;
+  gap: 6px;
+}
+.session-filter button,
+.session-options button,
+.session-options input {
+  border: 1px solid transparent;
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+}
+.session-filter .on,
+.session-options button:hover {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+.session-options {
+  display: grid;
+  gap: 6px;
+}
+.session-options button {
+  text-align: left;
+}
+.session-options input {
+  border-color: var(--border-light);
+  flex: 2;
+}
+.session-options .danger {
+  color: var(--danger-text);
+}
+.session-item .session-actions {
+  opacity: 1;
+  display: flex;
 }
 </style>

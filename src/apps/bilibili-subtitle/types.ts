@@ -6,6 +6,9 @@ export interface PageInfo {
 }
 
 export interface VideoInfo {
+  author?: string
+  cover?: string
+  duration?: number
   bvid: string
   title: string
   pages: PageInfo[]
@@ -41,7 +44,7 @@ export interface AllResult {
 }
 
 export type ExtractResult = SingleResult | AllResult
-export type AnalysisType = 'overview' | 'translate' | 'custom'
+export type AnalysisType = 'overview' | 'translate' | 'mindmap' | 'custom'
 
 export interface AnalysisResponse {
   content: string

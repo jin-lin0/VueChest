@@ -1,12 +1,16 @@
 <script setup lang="ts">
+import { useToolInput } from '../composables/useToolTab'
+
 import { ref, computed } from 'vue'
 import { diffLines, diffWords } from 'diff'
 import CopyButton from '@/components/common/CopyButton.vue'
 
 defineOptions({ name: 'DiffTool' })
 
-const original = ref('')
-const compare = ref('')
+const seed = useToolInput()
+
+const original = ref(seed.text)
+const compare = ref(seed.compare || '')
 const charLevel = ref(false)
 
 type DiffType = 'added' | 'removed' | 'unchanged'
@@ -117,7 +121,6 @@ function swap() {
         </template>
       </div>
     </section>
-
   </div>
 </template>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFileDrop } from '../composables/useFileDrop'
 import { ref } from 'vue'
 import QRCode from 'qrcode'
 import { debounce } from '@/utils/common'
@@ -8,13 +9,55 @@ import { useRealtime } from '../composables/useRealtime'
 
 defineOptions({ name: 'QrTool' })
 
-const input = ref('https://www.example.com')
+const input = ref('')
+const reading = ref(false)
+const { inputRef, onFile, openPicker, onDrop, dragging, onDragOver, onDragLeave } = useFileDrop({
+  accept: 'image/*',
+  onLoad: readImage,
+  onError: (msg) => addToast('warning', msg),
+})
+async function readImage(file: File) {
+  if (reading.value) return
+  reading.value = true
+  try {
+    const { default: decode } = await import('jsqr')
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const ctx = canvas.getContext('2d', { alpha: false })
+    if (!ctx) {
+      bitmap.close()
+      throw Error()
+    }
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    bitmap.close()
+    const result = decode(
+      ctx.getImageData(0, 0, canvas.width, canvas.height).data,
+      canvas.width,
+      canvas.height,
+    )
+    if (!result) throw Error()
+    input.value = result.data
+    generate()
+    addToast('success', '已识别二维码')
+  } catch {
+    addToast('warning', '未识别到二维码')
+  } finally {
+    reading.value = false
+  }
+}
+let ticket = 0
 const dataUrl = ref('')
 const error = ref('')
 
 const { addToast } = useToast()
 
 function generate() {
+  const id = ++ticket
   error.value = ''
   const text = input.value
   if (!text) {
@@ -23,9 +66,10 @@ function generate() {
   }
   QRCode.toDataURL(text)
     .then((url) => {
-      dataUrl.value = url
+      if (id === ticket) dataUrl.value = url
     })
     .catch(() => {
+      if (id !== ticket) return
       dataUrl.value = ''
       error.value = '二维码生成失败，内容可能过长或包含无法编码的字符'
       addToast('error', error.value)
@@ -40,8 +84,20 @@ generate()
 
 <template>
   <div class="qr-app">
-    <section class="card">
-      <div class="card-title">文本 / URL</div>
+    <section
+      class="card"
+      :class="{ dragging }"
+      @dragover.prevent="onDragOver"
+      @dragleave.prevent="onDragLeave"
+      @drop.prevent="onDrop"
+    >
+      <div class="card-title">
+        文本 / URL
+        <button class="btn" :disabled="reading" @click="openPicker">
+          {{ reading ? '识别中…' : '识别图片' }}
+        </button>
+        <input hidden ref="inputRef" type="file" accept="image/*" @change="onFile" />
+      </div>
       <textarea
         v-model="input"
         class="plain"
@@ -50,14 +106,14 @@ generate()
         spellcheck="false"
       ></textarea>
       <p v-if="error" class="err">{{ error }}</p>
-      <p v-else class="hint">本地生成，无网络请求。</p>
+      <CopyButton :icon="false" :text="input" label="复制文本" :toast="addToast" />
     </section>
 
     <section class="card qr-card">
       <div class="card-title">二维码预览</div>
       <div class="img-wrap">
         <img v-if="dataUrl" :src="dataUrl" alt="QR Code" class="qr-img" />
-        <p v-else class="hint">输入内容后自动生成</p>
+        <p v-else class="hint">暂无二维码</p>
       </div>
       <div class="row actions">
         <CopyButton
@@ -75,6 +131,21 @@ generate()
 </template>
 
 <style scoped>
+.card.dragging {
+  outline: 2px dashed var(--accent);
+}
+.card-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.card-title button {
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-control);
+}
+
 .qr-app {
   max-width: 1320px;
   margin: 0 auto;

@@ -18,10 +18,9 @@ import { assertionTypeOptions, requestAuthOptions, apiKeyLocationOptions } from 
 const props = defineProps<{
   selectedApi: ApiItem
   curlCommand: string
-  isLoading: boolean
   validationMessage: string | null
 }>()
-const emit = defineEmits<{ send: []; cancel: []; removeAssertion: [id: string] }>()
+const emit = defineEmits<{ removeAssertion: [id: string] }>()
 const canHaveBody = computed(() => canSendBody(props.selectedApi.method))
 const paramValues = defineModel<Record<string, string>>('paramValues', { required: true })
 const requestHeaders = defineModel<RequestHeader[]>('requestHeaders', { required: true })
@@ -81,7 +80,6 @@ function removeExtractionRule(id: string) {
         <span class="step-number">01</span>
         <div>
           <h2>构建请求</h2>
-          <p>配置运行时参数、Header 与 Body</p>
         </div>
       </div>
       <CopyButton :text="curlCommand" label="复制 cURL" :icon="false" variant="mini" />
@@ -147,7 +145,6 @@ function removeExtractionRule(id: string) {
         /></label>
         <div v-if="!selectedApi.params.length" class="config-empty">
           <span>✓</span><strong>这个接口没有动态参数</strong>
-          <p>请求地址已经可以直接运行。需要自定义 Header 时切换到 Headers。</p>
         </div>
       </div>
 
@@ -260,16 +257,6 @@ function removeExtractionRule(id: string) {
           step="1000"
         />
       </label>
-    </div>
-    <div class="request-actions">
-      <button v-if="!isLoading" class="send-button" type="button" @click="emit('send')">
-        <span>▶</span> 发送请求</button
-      ><button v-else class="cancel-request-button" type="button" @click="emit('cancel')">
-        <span>■</span> 取消请求</button
-      ><span
-        ><i :class="{ running: isLoading }"></i
-        >{{ isLoading ? '正在等待目标服务响应…' : `超时限制 ${requestTimeoutMs / 1000}s` }}</span
-      >
     </div>
   </section>
 </template>

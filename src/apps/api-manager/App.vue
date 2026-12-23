@@ -22,7 +22,8 @@ import CopyButton from '@/components/common/CopyButton.vue'
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Toast from '@/components/common/Toast.vue'
-import Modal from '@/components/common/Modal.vue'
+import { takeTransfer, sendToApp } from '@/lib/app-transfer'
+import { historySnapshot } from './history'
 import WorkspaceRequestPicker from './components/WorkspaceRequestPicker.vue'
 import RequestEditor from './components/RequestEditor.vue'
 import ResponsePanel from './components/ResponsePanel.vue'
@@ -127,7 +128,38 @@ const isLoading = ref(false)
 const activeController = ref<AbortController | null>(null)
 const assertions = ref<AssertionRule[]>([])
 const assertionResults = ref<AssertionResult[]>([])
-const showWorkspaceManager = ref(false)
+const view = ref<'explore' | 'collections' | 'history'>('explore')
+const showWorkspaceManager = computed({
+  get: () => view.value === 'collections',
+  set: (show: boolean) => (view.value = show ? 'collections' : 'explore'),
+})
+const initialCurl = ref<string>()
+function openCurl(text = '') {
+  initialCurl.value = text.trim() && !/^\s*curl\s/i.test(text) ? 'curl ' + text : text
+  view.value = 'collections'
+  showWorkspaceRequestPicker.value = true
+}
+const historyQuery = ref('')
+const visibleHistory = computed(() =>
+  requestHistory.value.filter((item) =>
+    (item.apiName + ' ' + item.method + ' ' + (item.status ?? 'ERR'))
+      .toLowerCase()
+      .includes(historyQuery.value.trim().toLowerCase()),
+  ),
+)
+const responseBodies = ref<Record<string, string>>({})
+const compared = ref<string[]>([])
+function compareHistory() {
+  const [a, b] = compared.value
+  if (a && b)
+    void sendToApp(router, {
+      tool: 'diff',
+      text: responseBodies.value[a],
+      compare: responseBodies.value[b],
+    })
+}
+const previousBody = ref('')
+const lastResponses = new Map<ApiItem['id'], string>()
 const newEnvironmentName = ref('')
 const newCollectionName = ref('')
 const saveRequestName = ref('')
@@ -222,7 +254,9 @@ onMounted(async () => {
   defaultApis.value = (await import('./defaults')).defaultApis
   isCatalogLoading.value = false
   routeCommandsReady = true
-  await applyRouteCommand()
+  const incoming = takeTransfer('curl')
+  if (incoming) openCurl(incoming.text)
+  else await applyRouteCommand()
 })
 
 watch(activeCollectionId, (value, previous) => {
@@ -266,7 +300,12 @@ const apis = computed<ApiItem[]>(() => [...systemApis.value, ...userApis.value])
 const catalogApis = computed(() => apis.value.filter((api) => api.catalogVisible !== false))
 const selectedApi = computed(() => apis.value.find((api) => api.id === selectedId.value) ?? null)
 const featuredApis = computed(() => catalogApis.value.filter((api) => api.featured).slice(0, 6))
-const pinnedCount = computed(() => catalogApis.value.filter((api) => api.pinned).length)
+const recentApis = computed(() =>
+  recentIds.value
+    .map((id) => catalogApis.value.find((api) => api.id === id))
+    .filter((api): api is ApiItem => !!api)
+    .slice(0, 4),
+)
 
 const categoryCounts = computed(() => {
   const counts = new Map<string, number>()
@@ -493,23 +532,97 @@ function resetRequest(api: ApiItem) {
   validationMessage.value = null
 }
 
-function selectApi(api: ApiItem) {
+function restoreRequest(saved: SavedRequest) {
+  paramValues.value = { ...saved.paramValues }
+  requestHeaders.value = saved.headers.map((item) => ({ ...item }))
+  requestBody.value = saved.body
+  requestBodyMode.value = saved.bodyMode || 'raw'
+  requestFormFields.value = (saved.formFields || []).map((field) => ({ ...field }))
+  assertions.value = saved.assertions.map((item) => ({ ...item }))
+  loadAuthConfig(saved.auth)
+  extractionRules.value = (saved.extractions || []).map((item) => ({ ...item }))
+  retryCount.value = saved.retryCount || 0
+  requestTimeoutMs.value = saved.timeoutMs || REQUEST_TIMEOUT_MS
+}
+interface DraftTab {
+  key: string
+  apiId: ApiItem['id']
+  name: string
+  draft?: SavedRequest
+  savedId?: string | null
+  body?: ApiResponse | null
+  results?: AssertionResult[]
+  previous?: string
+  error?: string | null
+  tab?: RequestTab
+}
+const opened = ref<DraftTab[]>([])
+const activeKey = ref('')
+function stash() {
+  const tab = opened.value.find((t) => t.key === activeKey.value)
+  if (tab && selectedApi.value) {
+    tab.draft = snapshotRequest()
+    tab.savedId = editingSavedRequestId.value
+    tab.body = response.value
+    tab.results = assertionResults.value
+    tab.error = error.value
+    tab.previous = previousBody.value
+    tab.tab = requestTab.value
+  }
+  abortRequest()
+  response.value = null
+  activeKey.value = ''
+  selectedId.value = null
+}
+function activate(api: ApiItem, key: string, name = api.name) {
+  view.value = 'explore'
   showAddForm.value = false
+  if (activeKey.value === key) return false
+  stash()
+  activeKey.value = key
+  selectedId.value = api.id
   editingSavedRequestId.value = null
   saveRequestName.value = ''
-  selectedId.value = api.id
+  previousBody.value = ''
   recentIds.value = [api.id, ...recentIds.value.filter((id) => id !== api.id)].slice(0, 12)
   resetRequest(api)
+  const tab = opened.value.find((t) => t.key === key)
+  if (!tab) {
+    opened.value.push({ apiId: api.id, key, name })
+    return true
+  }
+  if (tab.draft) {
+    restoreRequest(tab.draft)
+    const saved = savedRequests.value.find((item) => item.id === tab.savedId)
+    editingSavedRequestId.value = saved?.id ?? null
+    if (saved) activeCollectionId.value = saved.collectionId
+    saveRequestName.value = tab.draft.name
+    response.value = tab.body ?? null
+    tab.body = null
+    assertionResults.value = tab.results || []
+    error.value = tab.error ?? null
+    requestTab.value = tab.tab || requestTab.value
+    previousBody.value = tab.previous ?? ''
+  }
+  return false
 }
-
+function selectApi(api: ApiItem) {
+  activate(api, 'api:' + api.id)
+}
+function resumeTab(tab: DraftTab) {
+  const api = apis.value.find((item) => item.id === tab.apiId)
+  if (api) activate(api, tab.key)
+  else discard(tab)
+}
+function discard(tab: DraftTab) {
+  if (tab.key === activeKey.value) stash()
+  if (tab.body?.imageUrl) URL.revokeObjectURL(tab.body.imageUrl)
+  opened.value = opened.value.filter((item) => item.key !== tab.key)
+}
 function closeApi() {
-  abortRequest()
-  if (response.value?.imageUrl) URL.revokeObjectURL(response.value.imageUrl)
-  selectedId.value = null
-  response.value = null
-  error.value = null
+  stash()
+  view.value = 'explore'
 }
-
 function missingRequiredParams(api: ApiItem): string[] {
   return api.params
     .filter(
@@ -518,9 +631,16 @@ function missingRequiredParams(api: ApiItem): string[] {
     .map((param) => param.name)
 }
 
-function addHistory(item: Omit<RequestHistoryItem, 'id' | 'createdAt'>) {
+function addHistory(item: Omit<RequestHistoryItem, 'id' | 'createdAt'>, text?: string) {
+  const id = crypto.randomUUID()
+  if (text !== undefined) responseBodies.value[id] = text
+  const removed = requestHistory.value[24]
+  if (removed) {
+    delete responseBodies.value[removed.id]
+    compared.value = compared.value.filter((k) => k !== removed.id)
+  }
   requestHistory.value = [
-    { ...item, id: crypto.randomUUID(), createdAt: new Date().toISOString() },
+    { ...item, id, createdAt: new Date().toISOString() },
     ...requestHistory.value,
   ].slice(0, 25)
 }
@@ -529,6 +649,10 @@ async function executeApi() {
   const api = selectedApi.value
   if (!api || isLoading.value) return
 
+  const history = {
+    ...historySnapshot(snapshotRequest()!),
+    environmentId: activeEnvironmentId.value,
+  }
   const missing = missingRequiredParams(api)
   if (missing.length) {
     validationMessage.value = `请先填写必填参数：${missing.join('、')}`
@@ -609,6 +733,15 @@ async function executeApi() {
       headers: responseHeaders,
       ...parsed,
     }
+    const printed = parsed.imageUrl
+      ? undefined
+      : typeof parsed.data === 'string'
+        ? parsed.data
+        : JSON.stringify(parsed.data, null, 2)
+    if (printed !== undefined) {
+      previousBody.value = lastResponses.get(api.id) ?? ''
+      lastResponses.set(api.id, printed)
+    }
     const assertionBody =
       typeof parsed.data === 'string' ? parsed.data : JSON.stringify(parsed.data ?? '')
     assertionResults.value = evaluateAssertions(assertions.value, {
@@ -619,14 +752,18 @@ async function executeApi() {
     const extracted = extractResponseVariables(parsed.data, extractionRules.value)
     for (const item of extracted) upsertEnvironmentVariable(item.variable, item.value, true)
     if (extracted.length) notify('success', `已提取 ${extracted.length} 个环境变量`)
-    addHistory({
-      apiId: api.id,
-      apiName: api.name,
-      method: api.method,
-      status: result.status,
-      time,
-      ok: result.ok,
-    })
+    addHistory(
+      {
+        ...history,
+        apiId: api.id,
+        apiName: api.name,
+        method: api.method,
+        status: result.status,
+        time,
+        ok: result.ok,
+      },
+      printed,
+    )
   } catch (reason) {
     if (activeController.value !== controller) return
     const time = Math.round(performance.now() - startedAt)
@@ -641,6 +778,7 @@ async function executeApi() {
             : '请求失败，请检查网络或 API 地址'
     error.value = message
     addHistory({
+      ...history,
       apiId: api.id,
       apiName: api.name,
       method: api.method,
@@ -762,7 +900,7 @@ async function deleteApi(api: ApiItem) {
   if (!ok) return
   userApis.value = userApis.value.filter((item) => item.id !== api.id)
   recentIds.value = recentIds.value.filter((id) => id !== api.id)
-  if (selectedId.value === api.id) closeApi()
+  for (const t of opened.value.filter((t) => t.apiId === api.id)) discard(t)
   notify('success', 'API 已删除')
 }
 
@@ -910,7 +1048,7 @@ function openCollectionContextMenu(event: MouseEvent, collectionId: string) {
   }
 }
 
-function persistCurrentRequest(asCopy: boolean): SavedRequest | undefined {
+function snapshotRequest(asCopy = false): SavedRequest | undefined {
   if (!selectedApi.value) return undefined
   const existing = asCopy ? undefined : editingSavedRequest.value
   const name = saveRequestName.value.trim() || existing?.name || selectedApi.value.name
@@ -931,6 +1069,13 @@ function persistCurrentRequest(asCopy: boolean): SavedRequest | undefined {
     timeoutMs: requestTimeoutMs.value,
     createdAt: existing?.createdAt || new Date().toISOString(),
   }
+  return saved
+}
+function persistCurrentRequest(asCopy: boolean) {
+  const saved = snapshotRequest(asCopy)
+  if (!saved) return
+  const existing = !asCopy && editingSavedRequest.value
+  const name = saved.name
   savedRequests.value = upsertCollectionRequest(savedRequests.value, saved)
   editingSavedRequestId.value = saved.id
   activeCollectionId.value = saved.collectionId
@@ -966,6 +1111,7 @@ function appendWorkspaceRequests(requests: SavedRequest[]) {
 }
 
 function openWorkspaceRequestPicker() {
+  initialCurl.value = undefined
   showWorkspaceRequestPicker.value = true
 }
 
@@ -987,19 +1133,10 @@ function openSavedRequest(saved: SavedRequest) {
     return
   }
   activeCollectionId.value = saved.collectionId
-  selectApi(api)
+  if (!activate(api, 'saved:' + saved.id, saved.name)) return
   editingSavedRequestId.value = saved.id
   saveRequestName.value = saved.name
-  paramValues.value = { ...saved.paramValues }
-  requestHeaders.value = saved.headers.map((item) => ({ ...item }))
-  requestBody.value = saved.body
-  requestBodyMode.value = saved.bodyMode || 'raw'
-  requestFormFields.value = (saved.formFields || []).map((field) => ({ ...field }))
-  assertions.value = saved.assertions.map((item) => ({ ...item }))
-  loadAuthConfig(saved.auth)
-  extractionRules.value = (saved.extractions || []).map((item) => ({ ...item }))
-  retryCount.value = saved.retryCount || 0
-  requestTimeoutMs.value = saved.timeoutMs || REQUEST_TIMEOUT_MS
+  restoreRequest(saved)
   showWorkspaceManager.value = false
 }
 
@@ -1285,12 +1422,31 @@ function exportCollectionReport() {
 async function clearHistory() {
   if (!requestHistory.value.length) return
   const ok = await confirm('确定清空全部请求历史吗？')
-  if (ok) requestHistory.value = []
+  if (ok) {
+    requestHistory.value = []
+    compared.value = []
+    responseBodies.value = {}
+    lastResponses.clear()
+    previousBody.value = ''
+    opened.value.forEach((t) => (t.previous = ''))
+  }
 }
 
 function openHistoryItem(item: RequestHistoryItem) {
   const api = apis.value.find((candidate) => candidate.id === item.apiId)
-  if (api) selectApi(api)
+  if (!api) {
+    notify('warning', '原始接口已删除')
+    return
+  }
+  if (
+    !activate(api, 'history:' + item.id, item.apiName + ' · ' + formatHistoryTime(item.createdAt))
+  )
+    return
+  if (item.snapshot) restoreRequest(item.snapshot)
+  if (item.environmentId && environments.value.some((e) => e.id === item.environmentId))
+    activeEnvironmentId.value = item.environmentId
+  if (item.omitted) notify('info', '凭证、文件或非 JSON 正文需要重新填写')
+  else if (!item.snapshot) notify('info', '此记录没有请求快照')
 }
 
 function formatHistoryTime(value: string): string {
@@ -1308,6 +1464,7 @@ function formatHistoryTime(value: string): string {
 }
 
 onBeforeUnmount(() => {
+  for (const item of opened.value) if (item.body?.imageUrl) URL.revokeObjectURL(item.body.imageUrl)
   abortRequest()
   if (response.value?.imageUrl) URL.revokeObjectURL(response.value.imageUrl)
 })
@@ -1327,7 +1484,6 @@ onBeforeUnmount(() => {
         </button>
         <div class="topbar-title">
           <strong>API 工作台</strong>
-          <span>接口调试与流程编排</span>
         </div>
       </div>
 
@@ -1341,19 +1497,7 @@ onBeforeUnmount(() => {
             width="116px"
           />
         </div>
-        <button
-          class="workspace-entry"
-          type="button"
-          title="打开工作区"
-          @click="showWorkspaceManager = true"
-        >
-          <span class="workspace-entry-icon"><Workflow :size="17" /></span>
-          <span>
-            <strong>工作区</strong>
-            <small>{{ collections.length }} 个集合 · {{ savedRequests.length }} 个请求</small>
-          </span>
-          <ArrowRight :size="15" />
-        </button>
+
         <button
           class="toolbar-action import-action"
           type="button"
@@ -1377,7 +1521,25 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <main class="api-shell">
+    <nav class="lab-nav" aria-label="工作台视图">
+      <button :aria-pressed="view === 'explore'" @click="view = 'explore'">接口探索</button>
+      <button :aria-pressed="view === 'collections'" @click="view = 'collections'">
+        我的工作区
+      </button>
+      <button :aria-pressed="view === 'history'" @click="view = 'history'">请求历史</button>
+      <button class="curl-fast" @click="openCurl()">导入 cURL</button>
+    </nav>
+    <div v-if="opened.length && view === 'explore'" class="lab-opened">
+      <div v-for="t in opened" :key="t.key" :class="{ selected: activeKey === t.key }">
+        <button @click="resumeTab(t)">{{ t.name }}</button
+        ><button :aria-label="'关闭 ' + t.name" @click="discard(t)"><X :size="13" /></button>
+      </div>
+    </div>
+    <main
+      v-if="view === 'explore'"
+      class="api-shell"
+      :class="{ 'has-detail': selectedApi || showAddForm }"
+    >
       <aside class="catalog-panel" aria-label="API 目录">
         <div class="catalog-heading">
           <div>
@@ -1495,24 +1657,13 @@ onBeforeUnmount(() => {
 
       <section class="workspace-panel">
         <div v-if="!selectedApi && !showAddForm" class="overview-screen">
-          <section class="stats-strip" aria-label="API 目录统计">
-            <div>
-              <span>接口总数</span><strong>{{ catalogApis.length }}</strong
-              ><small>系统 + 自定义</small>
-            </div>
-            <div>
-              <span>覆盖分类</span><strong>{{ categories.length }}</strong
-              ><small>按使用场景整理</small>
-            </div>
-            <div>
-              <span>我的置顶</span><strong>{{ pinnedCount }}</strong
-              ><small>常用接口快捷访问</small>
-            </div>
-            <div>
-              <span>请求记录</span><strong>{{ requestHistory.length }}</strong
-              ><small>本机保存最近 25 条</small>
-            </div>
-          </section>
+          <div class="recent-apis" v-if="recentApis.length">
+            <h2>最近使用</h2>
+            <button v-for="api in recentApis" :key="api.id" @click="selectApi(api)">
+              <b>{{ api.method }}</b
+              >{{ api.name }}
+            </button>
+          </div>
 
           <section class="overview-section featured-section">
             <div class="section-heading">
@@ -1543,42 +1694,6 @@ onBeforeUnmount(() => {
                   ><b>打开 →</b></span
                 >
               </button>
-            </div>
-          </section>
-
-          <section class="overview-section history-section">
-            <div class="section-heading inline-heading">
-              <div>
-                <h2>最近请求</h2>
-              </div>
-              <button v-if="requestHistory.length" type="button" @click="clearHistory">
-                清空记录
-              </button>
-            </div>
-            <div v-if="requestHistory.length" class="history-list">
-              <button
-                v-for="item in requestHistory.slice(0, 6)"
-                :key="item.id"
-                type="button"
-                @click="openHistoryItem(item)"
-              >
-                <span class="history-status" :class="item.ok ? 'success' : 'danger'"
-                  ><i></i>{{ item.status ?? 'ERR' }}</span
-                >
-                <span
-                  ><strong>{{ item.apiName }}</strong
-                  ><small>{{ item.method }} · {{ formatHistoryTime(item.createdAt) }}</small></span
-                >
-                <b>{{ item.time }} ms</b
-                ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
-              </button>
-            </div>
-            <div v-else class="history-empty">
-              <span>↗</span>
-              <div>
-                <strong>还没有请求记录</strong>
-                <p>运行一次 API 后，状态与耗时会保存在这里。</p>
-              </div>
             </div>
           </section>
 
@@ -1749,7 +1864,7 @@ onBeforeUnmount(() => {
         <div v-else-if="selectedApi" class="request-screen">
           <header class="endpoint-header">
             <div class="endpoint-heading">
-              <button type="button" class="back-to-overview" @click="closeApi">← API 概览</button>
+              <button type="button" class="back-to-overview" @click="closeApi">← 接口目录</button>
               <div class="endpoint-title-line">
                 <span class="method-chip large" :class="selectedApi.method.toLowerCase()">{{
                   selectedApi.method
@@ -1814,14 +1929,19 @@ onBeforeUnmount(() => {
               selectedApi.method
             }}</span
             ><code>{{ currentUrl }}</code
-            ><CopyButton :text="currentUrl" label="复制 URL" :icon="false" variant="ghost" />
+            ><CopyButton :text="currentUrl" label="复制 URL" :icon="false" variant="ghost" /><button
+              v-if="!isLoading"
+              class="quick-send"
+              @click="executeApi"
+            >
+              发送请求</button
+            ><button v-else class="quick-send" @click="abortRequest">取消请求</button>
           </div>
 
           <div class="runner-grid">
             <RequestEditor
               :selected-api="selectedApi"
               :curl-command="curlCommand"
-              :is-loading="isLoading"
               :validation-message="validationMessage"
               v-model:paramValues="paramValues"
               v-model:requestHeaders="requestHeaders"
@@ -1835,8 +1955,6 @@ onBeforeUnmount(() => {
               v-model:extractionRules="extractionRules"
               v-model:retryCount="retryCount"
               v-model:requestTimeoutMs="requestTimeoutMs"
-              @send="executeApi"
-              @cancel="abortRequest"
               @remove-assertion="
                 assertionResults = assertionResults.filter((item) => item.id !== $event)
               "
@@ -1845,6 +1963,7 @@ onBeforeUnmount(() => {
             <ResponsePanel
               v-model:tab="responseTab"
               :response="response"
+              :previous="previousBody"
               :is-loading="isLoading"
               :error="error"
               :assertion-results="assertionResults"
@@ -1873,84 +1992,121 @@ onBeforeUnmount(() => {
                 ><span>{{ item.time }} ms</span><time>{{ formatHistoryTime(item.createdAt) }}</time>
               </button>
             </div>
-            <p v-else class="compact-history-empty">
-              运行结果会自动记录在本机，且不会保存 Header 或 Body 中的敏感内容。
-            </p>
+            <p v-else class="compact-history-empty">暂无请求记录</p>
           </section>
         </div>
       </section>
     </main>
 
-    <Modal
-      v-model:open="showWorkspaceManager"
-      class="collection-workspace-modal"
-      width="min(1440px, calc(100vw - 32px))"
-      :show-close="false"
-      :style="{
-        '--vc-modal-body-pad': '0',
-        '--vc-modal-header-pad': '0',
-        '--vc-modal-max-h': 'calc(100vh - 32px)',
-      }"
-    >
-      <template #header>
-        <div class="flow-workspace-topbar">
-          <div class="flow-brand">
-            <span><Workflow :size="18" /></span>
-            <strong>API LAB</strong>
+    <div v-else-if="view === 'history'" class="history-page workspace-panel">
+      <section class="overview-section history-section">
+        <div class="section-heading inline-heading">
+          <div>
+            <h2>请求历史</h2>
           </div>
-          <div v-if="activeCollection" class="flow-collection-title">
-            <input v-model="activeCollection.name" aria-label="集合名称" />
-            <span>{{ activeCollectionRequests.length }} 个请求</span>
-            <button
-              v-if="collections.length > 1"
-              type="button"
-              aria-label="删除当前集合"
-              title="删除当前集合"
-              @click="confirmRemoveCollection(activeCollectionId)"
-            >
-              <Trash2 :size="16" />
-            </button>
-          </div>
-          <div class="flow-topbar-actions">
-            <CustomSelect
-              v-model="activeEnvironmentId"
-              :options="environmentOptions"
-              size="sm"
-              width="150px"
+          <input
+            type="search"
+            v-model="historyQuery"
+            placeholder="搜索接口、方法或状态码"
+            aria-label="搜索历史"
+          />
+          <button :disabled="compared.length !== 2" @click="compareHistory">
+            对比响应 ({{ compared.length }}/2)
+          </button>
+          <button v-if="requestHistory.length" type="button" @click="clearHistory">清空记录</button>
+        </div>
+        <div v-if="requestHistory.length" class="history-list">
+          <div class="record" v-for="item in visibleHistory" :key="item.id">
+            <input
+              type="checkbox"
+              v-model="compared"
+              :value="item.id"
+              :aria-label="'对比 ' + item.apiName"
+              :title="item.id in responseBodies ? '选择响应' : '本次会话无响应正文'"
+              :disabled="
+                !(item.id in responseBodies) ||
+                (compared.length === 2 && !compared.includes(item.id))
+              "
             />
-            <button class="flow-secondary-action" type="button" @click="saveWorkspace">
-              <Save :size="15" /> 保存
+            <button type="button" @click="openHistoryItem(item)">
+              <span class="history-status" :class="item.ok ? 'success' : 'danger'"
+                ><i></i>{{ item.status ?? 'ERR' }}</span
+              >
+              <span
+                ><strong>{{ item.apiName }}</strong
+                ><small>{{ item.method }} · {{ formatHistoryTime(item.createdAt) }}</small></span
+              >
+              <b>{{ item.time }} ms</b
+              ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
             </button>
-            <button
-              v-if="!collectionRunning"
-              class="flow-run-action"
-              type="button"
-              :disabled="collectionRunning || !activeCollectionRequests.length"
-              @click="runActiveCollection"
-            >
-              <Play :size="15" fill="currentColor" />
-              运行流程
-            </button>
-            <button
-              v-if="collectionRunning"
-              type="button"
-              class="flow-run-action"
-              @click="stopCollection"
-            >
-              停止运行
-            </button>
-            <button
-              class="flow-close-action"
-              type="button"
-              aria-label="关闭集合工作区"
-              @click="showWorkspaceManager = false"
-            >
-              <X :size="19" />
-            </button>
+          </div>
+          <small v-if="!visibleHistory.length">未找到记录</small>
+        </div>
+        <div v-else class="history-empty">
+          <span>↗</span>
+          <div>
+            <strong>还没有请求记录</strong>
           </div>
         </div>
-      </template>
-
+      </section>
+    </div>
+    <section v-else class="collection-workspace-modal inline-workspace">
+      <div class="flow-workspace-topbar">
+        <div class="flow-brand">
+          <span><Workflow :size="18" /></span>
+          <strong>API LAB</strong>
+        </div>
+        <div v-if="activeCollection" class="flow-collection-title">
+          <input v-model="activeCollection.name" aria-label="集合名称" />
+          <span>{{ activeCollectionRequests.length }} 个请求</span>
+          <button
+            v-if="collections.length > 1"
+            type="button"
+            aria-label="删除当前集合"
+            title="删除当前集合"
+            @click="confirmRemoveCollection(activeCollectionId)"
+          >
+            <Trash2 :size="16" />
+          </button>
+        </div>
+        <div class="flow-topbar-actions">
+          <CustomSelect
+            v-model="activeEnvironmentId"
+            :options="environmentOptions"
+            size="sm"
+            width="150px"
+          />
+          <button class="flow-secondary-action" type="button" @click="saveWorkspace">
+            <Save :size="15" /> 保存
+          </button>
+          <button
+            v-if="!collectionRunning"
+            class="flow-run-action"
+            type="button"
+            :disabled="collectionRunning || !activeCollectionRequests.length"
+            @click="runActiveCollection"
+          >
+            <Play :size="15" fill="currentColor" />
+            运行流程
+          </button>
+          <button
+            v-if="collectionRunning"
+            type="button"
+            class="flow-run-action"
+            @click="stopCollection"
+          >
+            停止运行
+          </button>
+          <button
+            class="flow-close-action"
+            type="button"
+            aria-label="关闭集合工作区"
+            @click="showWorkspaceManager = false"
+          >
+            <X :size="19" />
+          </button>
+        </div>
+      </div>
       <div class="flow-workspace-shell">
         <CollectionSidebar
           v-model:show-new="showNewCollectionInput"
@@ -2519,6 +2675,7 @@ onBeforeUnmount(() => {
 
         <WorkspaceRequestPicker
           v-if="showWorkspaceRequestPicker"
+          :curl="initialCurl"
           :apis="apis"
           :catalog-apis="catalogApis"
           :saved-requests="savedRequests"
@@ -2531,7 +2688,7 @@ onBeforeUnmount(() => {
           @notify="notify"
         />
       </div>
-    </Modal>
+    </section>
 
     <Toast ref="toastRef" />
   </div>

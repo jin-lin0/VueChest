@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { useSharedInput } from '../composables/useToolTab'
 import { useRealtime } from '../composables/useRealtime'
 import { debounce } from '@/utils/common'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -7,7 +8,8 @@ import { useToast } from '@/composables/useToast'
 
 defineOptions({ name: 'ColorTool' })
 
-const input = ref('#3498db')
+const input = useSharedInput()
+if (!input.value) input.value = '#3498db'
 const error = ref('')
 const r = ref(52)
 const g = ref(152)

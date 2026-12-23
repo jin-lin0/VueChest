@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { useSharedInput, useToolInput, OPEN_TOOL } from '../composables/useToolTab'
+import SendResult from './SendResult.vue'
+import JsonExplorer from '@/components/business/JsonExplorer.vue'
+import { ref, inject } from 'vue'
 import { debounce } from '@/utils/common'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { useToast } from '@/composables/useToast'
@@ -9,8 +12,13 @@ import { useRealtime } from '../composables/useRealtime'
 defineOptions({ name: 'JsonTool' })
 
 type Mode = 'pretty' | 'minify' | 'escape'
-const mode = ref<Mode>('pretty')
-const input = ref('')
+const seed = useToolInput()
+const tree = ref(seed.action === 'json-tree')
+const open = inject(OPEN_TOOL, null)
+const mode = ref<Mode>(
+  seed.action === 'json-escape' ? 'escape' : seed.action === 'json-compact' ? 'minify' : 'pretty',
+)
+const input = useSharedInput()
 const output = ref('')
 const error = ref('')
 
@@ -38,11 +46,10 @@ const run = debounce(() => {
     output.value = ''
     const msg = '非法 JSON：' + (e instanceof Error ? e.message : String(e))
     error.value = msg
-    addToast('error', msg)
   }
 }, 150)
 
-useRealtime(run, { watch: [input, mode] })
+useRealtime(run, { immediate: !!input.value, watch: [input, mode] })
 
 function clearAll() {
   input.value = ''
@@ -65,7 +72,11 @@ function onEditorSave() {
         <button :class="{ active: mode === 'escape' }" @click="mode = 'escape'">转义</button>
       </div>
       <div class="tb-group push-right">
-        <CopyButton :text="output" success-text="已复制结果" :toast="addToast" />
+        <SendResult :text="output" /><CopyButton
+          :text="output"
+          success-text="已复制结果"
+          :toast="addToast"
+        />
         <button class="btn ghost" @click="clearAll">清空</button>
       </div>
     </div>
@@ -74,7 +85,6 @@ function onEditorSave() {
       <section class="card">
         <div class="card-head">
           <span class="card-title">输入</span>
-          <span class="hint">输入即处理（Ctrl/Cmd+S 格式化）</span>
         </div>
         <div class="editor-wrap">
           <CodeEditor
@@ -88,9 +98,18 @@ function onEditorSave() {
 
       <section class="card output">
         <div class="card-head">
-          <span class="card-title">结果（只读）</span>
+          <span class="card-title">结果</span>
+          <button class="btn ghost" :class="{ active: tree }" @click="tree = !tree">
+            {{ tree ? '文本' : '树形' }}
+          </button>
         </div>
-        <div class="editor-wrap">
+        <JsonExplorer
+          v-if="tree"
+          :text="output"
+          extractable
+          @extract="(text) => open?.('json', { text })"
+        />
+        <div v-else class="editor-wrap">
           <CodeEditor
             v-model="output"
             language="javascript"

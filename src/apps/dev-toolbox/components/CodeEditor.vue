@@ -13,6 +13,7 @@ hljs.registerLanguage('plaintext', plaintext)
 const props = withDefaults(
   defineProps<{
     modelValue: string
+    inputId?: string
     language?: 'json' | 'javascript' | 'plaintext'
     readonly?: boolean
     placeholder?: string
@@ -31,12 +32,9 @@ const preRef = ref<HTMLPreElement | null>(null)
 const highlighted = computed(() => {
   const src = props.modelValue
   if (!src) return ''
-  const lang =
-    props.language === 'javascript'
-      ? 'javascript'
-      : props.language === 'plaintext'
-        ? 'plaintext'
-        : 'json'
+  if (props.language === 'plaintext' || src.length > 200000)
+    return escapeHtml(src) + (src.endsWith('\n') ? '\n' : '')
+  const lang = props.language === 'javascript' ? 'javascript' : 'json'
   try {
     return hljs.highlight(src, { language: lang }).value + (src.endsWith('\n') ? '\n' : '')
   } catch {
@@ -101,6 +99,7 @@ function onKeydown(e: KeyboardEvent) {
       aria-hidden="true"
     ><code class="hljs" v-html="highlighted"></code></pre>
     <textarea
+      :id="inputId"
       ref="taRef"
       class="ce-ta"
       :value="modelValue"

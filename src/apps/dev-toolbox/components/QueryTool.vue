@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSharedInput } from '../composables/useToolTab'
 import { ref } from 'vue'
 import { useRealtime } from '../composables/useRealtime'
 import { debounce } from '@/utils/common'
@@ -7,7 +8,7 @@ import { useToast } from '@/composables/useToast'
 
 defineOptions({ name: 'QueryTool' })
 
-const input = ref('https://example.com/search?q=vue&page=2&q=ts#results')
+const input = useSharedInput()
 const error = ref('')
 const params = ref<{ key: string; value: string }[]>([])
 const isUrl = ref(false)
@@ -27,10 +28,7 @@ function parse() {
   isUrl.value = false
   rebuilt.value = ''
   const raw = input.value.trim()
-  if (!raw) {
-    error.value = '请输入 URL 或查询串'
-    return
-  }
+  if (!raw) return
 
   let queryString = ''
   if (looksLikeUrl(raw)) {
@@ -61,9 +59,7 @@ function parse() {
 }
 
 const run = debounce(() => parse(), 120)
-useRealtime(run, { watch: input })
-
-parse()
+useRealtime(run, { watch: input, immediate: true })
 </script>
 
 <template>

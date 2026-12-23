@@ -2,9 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick, type App } from 'vue'
 import ChatApp from '../App.vue'
+import { downloadFile } from '@/utils/common'
 import { fetchConversation, fetchConversationPage } from '../config'
 import { useChatStream } from '../composables/useChatStream'
 
+vi.mock('@/utils/common', async (original) => ({
+  ...(await original<typeof import('@/utils/common')>()),
+  downloadFile: vi.fn(),
+}))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/lib/db', () => ({
   dbSet: vi.fn().mockResolvedValue(undefined),
@@ -122,6 +127,51 @@ afterEach(() => {
 })
 
 describe('chat UI concurrent actions', () => {
+  it('opens the export panel above the messages and dismisses it with Escape', async () => {
+    await mount()
+    const trigger = '[aria-label="更多操作"]'
+    await click(trigger)
+    expect(root.querySelector(trigger)?.getAttribute('aria-expanded')).toBe('true')
+    const menu = root.querySelector('.chat-header .chat-menu')
+    expect(menu?.textContent).toContain('导出 Markdown')
+    expect(menu?.textContent).toContain('导出 JSON')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flush()
+    expect(root.querySelector('.chat-menu')).toBeNull()
+    expect(root.querySelector(trigger)?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('exports the open conversation even when the sidebar search omits it', async () => {
+    await mount()
+    pages.mockResolvedValueOnce({ items: [session('B')], page: 1, total: 1, hasMore: false })
+    const input = root.querySelector<HTMLInputElement>('[data-search]')!
+    input.value = 'Session B'
+    input.dispatchEvent(new Event('input'))
+    await flush()
+    expect(root.querySelector('[data-session="A"]')).toBeNull()
+    await click('[aria-label="更多操作"]')
+    await click('.chat-menu button')
+    expect(downloadFile).toHaveBeenCalledWith(
+      'ai-Session A.md',
+      expect.stringContaining('Initial history'),
+      expect.stringContaining('markdown'),
+    )
+    expect(root.querySelector('.chat-menu')).toBeNull()
+  })
+
+  it('keeps drafts separate across conversations', async () => {
+    await mount()
+    const input = root.querySelector('textarea')!
+    input.value = '第一条草稿'
+    input.dispatchEvent(new Event('input'))
+    await click('[data-session="B"]')
+    expect(input.value).toBe('')
+    input.value = '另一条草稿'
+    input.dispatchEvent(new Event('input'))
+    await click('[data-session="A"]')
+    expect(input.value).toBe('第一条草稿')
+  })
+
   it('keeps the most recently selected history even when an old request resolves last', async () => {
     await mount()
     const slow = deferred<Awaited<ReturnType<typeof fetchConversation>>>()

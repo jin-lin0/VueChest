@@ -80,17 +80,16 @@ describe('本地存储兼容整张列表与原始键名', () => {
     Object.assign(window, { __VueChest__: { storage } })
     setActivePinia(createPinia())
     const store = useNotesStore()
-    store.createNewNote()
+    store.create()
     const content = 'x'.repeat(200_100)
-    store.editingNote!.content = content
-    store.saveNote()
+    store.change({ content })
     await nextTick()
     await Promise.all(requests)
-    expect(store.isEditing).toBe(false)
+    expect(store.selected?.content).toBe(content)
     expect(mocks.setStorage).toHaveBeenCalledWith('sandbox:1:notes', [
       expect.objectContaining({ content }),
     ])
-    expect(replies).toEqual([{ kind: 'capability-response', id: 'save', value: true }])
+    expect(replies).toEqual(Array(2).fill({ kind: 'capability-response', id: 'save', value: true }))
   })
 
   it('本地键名不裁剪空白、不套用云端字段长度，避免与沙箱缓存不一致', async () => {

@@ -1,64 +1,23 @@
 <script setup lang="ts">
+import { ref, computed, reactive, nextTick, watch, onMounted, onBeforeUnmount, provide } from 'vue'
 import {
-  ref,
-  computed,
-  reactive,
-  watch,
-  onMounted,
-  onBeforeUnmount,
-  provide,
-  defineAsyncComponent,
-} from 'vue'
-import type { Component } from 'vue'
+  mainEntries,
+  GROUPS,
+  resolveEntry,
+  restorePins,
+  searchEntries,
+  type Entry,
+} from './catalog'
 import { useRouter, useRoute } from 'vue-router'
 import Drawer from '@/components/common/Drawer.vue'
 // 外壳自身的侧栏列表保持同步：它和 dev-toolbox 一起进场，拆出去只会多一次请求
+import { ArrowLeft, PanelLeft, Columns2, Rows2, Maximize2, Upload, X, Menu } from '@lucide/vue'
+import ToolPane from './components/ToolPane.vue'
+import { OPEN_TOOL, defaultTool, destinations, type ToolSeed } from './composables/useToolTab'
+import { takeTransfer } from '@/lib/app-transfer'
+import { useToast } from '@/composables/useToast'
 import ToolList from './components/ToolList.vue'
-import { REALTIME_KEY, REGISTER_KEY } from './composables/useRealtime'
-
-// 工具组件一律异步加载：外壳（侧栏 / 抽屉）先出来，选中的工具才拉自己的 chunk，
-// 避免 41 个工具（含 diff、qrcode、yaml 等第三方依赖）压进同一个 dev-toolbox 包。
-const TextTransformTool = defineAsyncComponent(() => import('./components/TextTransformTool.vue'))
-const PipelineTool = defineAsyncComponent(() => import('./components/PipelineTool.vue'))
-const Base64Tool = defineAsyncComponent(() => import('./components/Base64Tool.vue'))
-const TimestampTool = defineAsyncComponent(() => import('./components/TimestampTool.vue'))
-const UrlTool = defineAsyncComponent(() => import('./components/UrlTool.vue'))
-const HtmlEntityTool = defineAsyncComponent(() => import('./components/HtmlEntityTool.vue'))
-const UnicodeTool = defineAsyncComponent(() => import('./components/UnicodeTool.vue'))
-const JwtTool = defineAsyncComponent(() => import('./components/JwtTool.vue'))
-const TimezoneTool = defineAsyncComponent(() => import('./components/TimezoneTool.vue'))
-const CronTool = defineAsyncComponent(() => import('./components/CronTool.vue'))
-const DurationTool = defineAsyncComponent(() => import('./components/DurationTool.vue'))
-const JsonTool = defineAsyncComponent(() => import('./components/JsonTool.vue'))
-const JsonCsvTool = defineAsyncComponent(() => import('./components/JsonCsvTool.vue'))
-const YamlTool = defineAsyncComponent(() => import('./components/YamlTool.vue'))
-const XmlTool = defineAsyncComponent(() => import('./components/XmlTool.vue'))
-const MarkdownTool = defineAsyncComponent(() => import('./components/MarkdownTool.vue'))
-const RadixTool = defineAsyncComponent(() => import('./components/RadixTool.vue'))
-const NamingTool = defineAsyncComponent(() => import('./components/NamingTool.vue'))
-const HashTool = defineAsyncComponent(() => import('./components/HashTool.vue'))
-const GeneratorTool = defineAsyncComponent(() => import('./components/GeneratorTool.vue'))
-const TextStatsTool = defineAsyncComponent(() => import('./components/TextStatsTool.vue'))
-const LinesTool = defineAsyncComponent(() => import('./components/LinesTool.vue'))
-const CaseTool = defineAsyncComponent(() => import('./components/CaseTool.vue'))
-const DiffTool = defineAsyncComponent(() => import('./components/DiffTool.vue'))
-const ColorTool = defineAsyncComponent(() => import('./components/ColorTool.vue'))
-const QueryTool = defineAsyncComponent(() => import('./components/QueryTool.vue'))
-const UaTool = defineAsyncComponent(() => import('./components/UaTool.vue'))
-const QrTool = defineAsyncComponent(() => import('./components/QrTool.vue'))
-const RegexTool = defineAsyncComponent(() => import('./components/RegexTool.vue'))
-// 第二批新增工具
-const TomlTool = defineAsyncComponent(() => import('./components/TomlTool.vue'))
-const IniTool = defineAsyncComponent(() => import('./components/IniTool.vue'))
-const QueryJsonTool = defineAsyncComponent(() => import('./components/QueryJsonTool.vue'))
-const FormDataTool = defineAsyncComponent(() => import('./components/FormDataTool.vue'))
-const CurlTool = defineAsyncComponent(() => import('./components/CurlTool.vue'))
-const JsonSchemaTool = defineAsyncComponent(() => import('./components/JsonSchemaTool.vue'))
-const PunycodeTool = defineAsyncComponent(() => import('./components/PunycodeTool.vue'))
-const HexDumpTool = defineAsyncComponent(() => import('./components/HexDumpTool.vue'))
-const GzipTool = defineAsyncComponent(() => import('./components/GzipTool.vue'))
-const ImageBase64Tool = defineAsyncComponent(() => import('./components/ImageBase64Tool.vue'))
-const PaletteTool = defineAsyncComponent(() => import('./components/PaletteTool.vue'))
+import { REALTIME_KEY } from './composables/useRealtime'
 
 defineOptions({ name: 'DevToolboxView' })
 
@@ -68,486 +27,198 @@ const route = useRoute()
 /* ---------- 全局「实时转换」开关 ---------- */
 const REALTIME_STORE_KEY = 'dev-toolbox:realtime'
 const realtimeEnabled = ref(localStorage.getItem(REALTIME_STORE_KEY) !== '0')
-const activeConverter = ref<(() => void) | null>(null)
-
-// 下发开关给各工具；并提供一个注册入口，让外壳「立即转换」按钮能调用当前工具的转换函数
 provide(REALTIME_KEY, realtimeEnabled)
-provide(REGISTER_KEY, (fn: (() => void) | null) => {
-  activeConverter.value = fn
-})
 
 watch(realtimeEnabled, (v) => localStorage.setItem(REALTIME_STORE_KEY, v ? '1' : '0'))
-
-interface ToolDef {
-  id: string
-  name: string
-  icon: string
-  desc: string
-  component: Component
-  group: string
-}
-
-/* 新增工具只需在此登记一项即可出现在左侧导航（按 group 自动分组） */
-const tools: ToolDef[] = [
-  {
-    id: 'pipeline',
-    name: '工具流水线',
-    icon: '⛓️',
-    group: '工作流',
-    desc: '串联编码、格式化、压缩、哈希和文本处理，支持预设、批量与深链',
-    component: PipelineTool,
-  },
-  {
-    id: 'text-transform',
-    name: '文本转换',
-    icon: '🔧',
-    group: '文本处理',
-    desc: '粘贴文本 / JSON，写 JS 转换代码，规则存本地',
-    component: TextTransformTool,
-  },
-  {
-    id: 'base64',
-    name: 'Base64 编解码',
-    icon: '🔤',
-    group: '编码解码',
-    desc: 'UTF-8 安全的 Base64 编码 / 解码，支持 URL-safe',
-    component: Base64Tool,
-  },
-  {
-    id: 'timestamp',
-    name: '时间戳转换',
-    icon: '🕒',
-    group: '时间日期',
-    desc: '时间戳与日期互转，支持秒 / 毫秒与本地 / UTC',
-    component: TimestampTool,
-  },
-  {
-    id: 'url',
-    name: 'URL 编解码',
-    icon: '🔗',
-    group: '编码解码',
-    desc: '编码 / 解码 URL 参数，区分全编码与组件编码',
-    component: UrlTool,
-  },
-  {
-    id: 'html-entity',
-    name: 'HTML 实体',
-    icon: '🧩',
-    group: '编码解码',
-    desc: 'HTML 实体编解码（防 XSS 预览）',
-    component: HtmlEntityTool,
-  },
-  {
-    id: 'unicode',
-    name: 'Unicode 查看',
-    icon: '🔣',
-    group: '编码解码',
-    desc: '字符→码点 / UTF-8 字节，支持输入码点查字符',
-    component: UnicodeTool,
-  },
-  {
-    id: 'jwt',
-    name: 'JWT 解析',
-    icon: '🪪',
-    group: '编码解码',
-    desc: '拆分三段 base64url 解码，格式化 header / payload 并提示过期',
-    component: JwtTool,
-  },
-  {
-    id: 'timezone',
-    name: '时区转换',
-    icon: '🌐',
-    group: '时间日期',
-    desc: '同一时刻多时区对照，列出常用时区',
-    component: TimezoneTool,
-  },
-  {
-    id: 'cron',
-    name: 'Cron 解析',
-    icon: '⏰',
-    group: '时间日期',
-    desc: '解析表达式，计算最近 5 次执行时间',
-    component: CronTool,
-  },
-  {
-    id: 'duration',
-    name: '时长计算',
-    icon: '⏱️',
-    group: '时间日期',
-    desc: '两时间差算天 / 时 / 分 / 秒，支持倒计时',
-    component: DurationTool,
-  },
-  {
-    id: 'json',
-    name: 'JSON 工具',
-    icon: '🧾',
-    group: '格式化转换',
-    desc: 'JSON 格式化 / 压缩 / 转义（复用 CodeEditor）',
-    component: JsonTool,
-  },
-  {
-    id: 'json-csv',
-    name: 'JSON↔CSV',
-    icon: '📊',
-    group: '格式化转换',
-    desc: 'JSON 数组与 CSV 互转',
-    component: JsonCsvTool,
-  },
-  {
-    id: 'yaml',
-    name: 'YAML 转换',
-    icon: '📄',
-    group: '格式化转换',
-    desc: 'YAML ↔ JSON',
-    component: YamlTool,
-  },
-  {
-    id: 'xml',
-    name: 'XML 转换',
-    icon: '📰',
-    group: '格式化转换',
-    desc: 'XML ↔ JSON',
-    component: XmlTool,
-  },
-  {
-    id: 'markdown',
-    name: 'MD 转换',
-    icon: '📝',
-    group: '格式化转换',
-    desc: 'Markdown ↔ HTML',
-    component: MarkdownTool,
-  },
-  {
-    id: 'radix',
-    name: '进制转换',
-    icon: '🔢',
-    group: '格式化转换',
-    desc: '2 / 8 / 10 / 16 进制互转',
-    component: RadixTool,
-  },
-  {
-    id: 'naming',
-    name: '命名转换',
-    icon: '🆎',
-    group: '格式化转换',
-    desc: 'camel / snake / kebab / Pascal 互转',
-    component: NamingTool,
-  },
-  {
-    id: 'toml',
-    name: 'TOML 转换',
-    icon: '🗂️',
-    group: '格式化转换',
-    desc: 'TOML ↔ JSON',
-    component: TomlTool,
-  },
-  {
-    id: 'ini',
-    name: 'INI 转换',
-    icon: '⚙️',
-    group: '格式化转换',
-    desc: 'INI / .properties ↔ JSON',
-    component: IniTool,
-  },
-  {
-    id: 'query-json',
-    name: 'Query↔JSON',
-    icon: '🔎',
-    group: '格式化转换',
-    desc: 'URL 查询串与 JSON 互转',
-    component: QueryJsonTool,
-  },
-  {
-    id: 'form-data',
-    name: 'FormData↔JSON',
-    icon: '📨',
-    group: '格式化转换',
-    desc: 'multipart / x-www-form-urlencoded 与 JSON 互转',
-    component: FormDataTool,
-  },
-  {
-    id: 'hash',
-    name: '哈希/HMAC',
-    icon: '🔐',
-    group: '加密生成',
-    desc: 'MD5 / SHA1 / 256 / 512 与 HMAC，输入即算',
-    component: HashTool,
-  },
-  {
-    id: 'generator',
-    name: '生成器',
-    icon: '🎲',
-    group: '加密生成',
-    desc: 'UUID / 随机密码 / 随机数 / 抽奖',
-    component: GeneratorTool,
-  },
-  {
-    id: 'text-stats',
-    name: '文本统计',
-    icon: '🔤',
-    group: '文本处理',
-    desc: '字数 / 字符 / 行数 / 字节统计',
-    component: TextStatsTool,
-  },
-  {
-    id: 'lines',
-    name: '行处理',
-    icon: '📋',
-    group: '文本处理',
-    desc: '行去重 / 排序 / 过滤 / 去空行',
-    component: LinesTool,
-  },
-  {
-    id: 'case',
-    name: '大小写',
-    icon: '🔠',
-    group: '文本处理',
-    desc: '大小写 / 全半角转换',
-    component: CaseTool,
-  },
-  {
-    id: 'diff',
-    name: '文本对比',
-    icon: '➿',
-    group: '文本处理',
-    desc: '左右两栏差异对比（diff 库）',
-    component: DiffTool,
-  },
-  {
-    id: 'color',
-    name: '颜色转换',
-    icon: '🎨',
-    group: '前端网络',
-    desc: 'HEX / RGB / HSL 互转 + 预览',
-    component: ColorTool,
-  },
-  {
-    id: 'query',
-    name: 'Query 解析',
-    icon: '🔍',
-    group: '前端网络',
-    desc: 'URL 查询参数解析 / 拼接为表格',
-    component: QueryTool,
-  },
-  {
-    id: 'ua',
-    name: 'UA 解析',
-    icon: '🕵️',
-    group: '前端网络',
-    desc: '解析 User-Agent 的浏览器 / 系统 / 设备',
-    component: UaTool,
-  },
-  {
-    id: 'qrcode',
-    name: '二维码',
-    icon: '📱',
-    group: '前端网络',
-    desc: '文本 / URL 生成二维码图片',
-    component: QrTool,
-  },
-  {
-    id: 'regex',
-    name: '正则测试',
-    icon: '🧬',
-    group: '前端网络',
-    desc: '输入文本 + 正则，列出所有匹配项',
-    component: RegexTool,
-  },
-  {
-    id: 'curl',
-    name: 'Curl↔Fetch',
-    icon: '🌀',
-    group: '前端网络',
-    desc: 'Curl 命令与 Fetch / axios 互转',
-    component: CurlTool,
-  },
-  {
-    id: 'json-schema',
-    name: 'JSON Schema',
-    icon: '📐',
-    group: '前端网络',
-    desc: '用 JSON Schema 校验 JSON 数据',
-    component: JsonSchemaTool,
-  },
-  {
-    id: 'punycode',
-    name: 'Punycode/IDN',
-    icon: '🌍',
-    group: '编码解码',
-    desc: '国际化域名与 Punycode 互转',
-    component: PunycodeTool,
-  },
-  {
-    id: 'hexdump',
-    name: 'Hex 转储',
-    icon: '🧱',
-    group: '编码解码',
-    desc: '文本 / 字节的十六进制转储与还原',
-    component: HexDumpTool,
-  },
-  {
-    id: 'gzip',
-    name: 'Gzip 编解码',
-    icon: '🗜️',
-    group: '编码解码',
-    desc: 'Gzip 压缩为 Base64 / 解压还原',
-    component: GzipTool,
-  },
-  {
-    id: 'image-base64',
-    name: '图片→Base64',
-    icon: '🖼️',
-    group: '图片媒体',
-    desc: '本地图片转 DataURL / Base64',
-    component: ImageBase64Tool,
-  },
-  {
-    id: 'palette',
-    name: '主色调提取',
-    icon: '🎭',
-    group: '图片媒体',
-    desc: '从图片提取主要颜色调色板',
-    component: PaletteTool,
-  },
-]
-
-const GROUP_ORDER = [
-  '工作流',
-  '文本处理',
-  '编码解码',
-  '时间日期',
-  '格式化转换',
-  '加密生成',
-  '前端网络',
-  '图片媒体',
-]
 
 const ACTIVE_KEY = 'dev-toolbox:active'
 const PIN_KEY = 'dev-toolbox:pinned'
 const COLLAPSE_KEY = 'dev-toolbox:collapsed'
 
-const activeId = ref('text-transform')
-const pinnedIds = ref<string[]>([])
-const collapsedGroups = reactive<Set<string>>(new Set())
+const collapsed = ref(false)
+const layout = ref<'split' | 'stack' | 'focus'>('split')
+
+const current = ref(0)
+let seq = 0
+const tabs = ref<{ key: number; id: string; title: string; seed: ToolSeed }[]>([])
+const activeTab = computed(() => tabs.value.find((t) => t.key === current.value))
+const activeId = computed(() => activeTab.value?.id || defaultTool)
+const fileInput = ref<HTMLInputElement>()
+const { addToast } = useToast()
+const canImport = computed(() => destinations.some((d) => d.value === byId(activeId.value).tool.id))
+const byId = (id: string) => resolveEntry(id)!
+async function importFiles(files: FileList | null) {
+  if (!files?.length) return
+  const id = activeId.value
+  if (!canImport.value || files.length > 10 || Array.from(files).some((f) => f.size > 512 * 1024)) {
+    if (fileInput.value) fileInput.value.value = ''
+    addToast('warning', '请选择不超过 10 个 512 KB 以内的文本文件')
+    return
+  }
+  try {
+    for (const file of Array.from(files))
+      selectTool(id, { seed: { text: await file.text() }, name: file.name })
+  } catch {
+    addToast('error', '文件读取失败')
+  } finally {
+    if (fileInput.value) fileInput.value.value = ''
+  }
+}
+function closeTab(key: number) {
+  const i = tabs.value.findIndex((t) => t.key === key)
+  if (i < 0) return
+  tabs.value.splice(i, 1)
+  if (key === current.value) {
+    const t = tabs.value[Math.max(0, i - 1)]
+    if (t) selectTool(t.id, { key: t.key })
+    else selectTool(defaultTool)
+  }
+}
+provide(OPEN_TOOL, (id, seed) => selectTool(id, { seed }))
+
+function storedList(key: string): string[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(data) ? data.filter((id) => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+const pinnedIds = ref(restorePins(storedList(PIN_KEY)))
+const collapsedGroups = reactive(new Set(storedList(COLLAPSE_KEY)))
 const search = ref('')
-// 移动端：侧边栏以抽屉形式滑出，drawerOpen 控制显隐
 const drawerOpen = ref(false)
-
-const toolExists = (id: string | null | undefined) => !!id && tools.some((t) => t.id === id)
-
-function loadCollapsed() {
-  try {
-    const raw = localStorage.getItem(COLLAPSE_KEY)
-    if (raw) JSON.parse(raw).forEach((g: string) => collapsedGroups.add(g))
-  } catch {
-    /* ignore */
-  }
-}
-
-onMounted(() => {
-  const saved = localStorage.getItem(ACTIVE_KEY)
-  if (saved && toolExists(saved)) activeId.value = saved
-
-  try {
-    const raw = localStorage.getItem(PIN_KEY)
-    if (raw) {
-      const arr = JSON.parse(raw)
-      if (Array.isArray(arr)) pinnedIds.value = arr.filter(toolExists)
-    }
-  } catch {
-    pinnedIds.value = []
-  }
-  loadCollapsed()
-  document.addEventListener('click', closeMenu)
-  document.addEventListener('keydown', onKey)
-
-  // 深链：?tool=xxx 优先于本地缓存
-  const qTool = typeof route.query.tool === 'string' ? route.query.tool : undefined
-  if (toolExists(qTool)) selectTool(qTool!, { syncRoute: false })
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('click', closeMenu)
-  document.removeEventListener('keydown', onKey)
-})
-
-function selectTool(id: string, opts: { syncRoute?: boolean } = {}) {
-  if (!toolExists(id)) return
-  activeId.value = id
-  localStorage.setItem(ACTIVE_KEY, id)
-  if (opts.syncRoute !== false) {
-    const next = { ...route.query, tool: id }
-    router.replace({ query: next }).catch(() => {})
-  }
-}
-
-// 外部改变 ?tool= 时同步切换
-watch(
-  () => route.query.tool,
-  (v) => {
-    const id = typeof v === 'string' ? v : undefined
-    if (toolExists(id) && id !== activeId.value) selectTool(id!, { syncRoute: false })
-  },
-)
-
-const pinnedSet = computed(() => new Set(pinnedIds.value))
-
-const orderedTools = computed<ToolDef[]>(() => {
-  const pinned = pinnedIds.value
-    .map((id) => tools.find((t) => t.id === id))
-    .filter((t): t is ToolDef => Boolean(t))
-  const rest = tools.filter((t) => !pinnedSet.value.has(t.id))
-  return [...pinned, ...rest]
-})
-
-const q = computed(() => search.value.trim().toLowerCase())
-const filteredTools = computed(() => {
-  if (!q.value) return tools
-  return tools.filter(
-    (t) =>
-      t.name.toLowerCase().includes(q.value) ||
-      t.desc.toLowerCase().includes(q.value) ||
-      t.id.includes(q.value),
-  )
-})
-
+const sidebar = ref<InstanceType<typeof ToolList>>()
+const mobileList = ref<InstanceType<typeof ToolList>>()
+const q = computed(() => search.value.trim())
+const filteredTools = computed(() => searchEntries(q.value))
 const sidebarSections = computed(() => {
   const sections: {
     key: string
     title: string
-    items: ToolDef[]
+    items: Entry[]
     collapsible?: boolean
     collapsed?: boolean
   }[] = []
-
-  if (q.value) {
-    sections.push({
-      key: '__search',
-      title: `🔍 搜索 "${search.value}"`,
-      items: filteredTools.value,
-    })
-    return sections
-  }
-
-  const ordered = orderedTools.value
-
-  // 置顶
-  const pinned = ordered.filter((t) => pinnedSet.value.has(t.id))
-  if (pinned.length) sections.push({ key: '__pinned', title: '📌 置顶', items: pinned })
-
-  // 分组（支持折叠）
-  for (const g of GROUP_ORDER) {
-    const items = ordered.filter((t) => !pinnedSet.value.has(t.id) && t.group === g)
+  if (q.value) return [{ key: 'search', title: '搜索结果', items: filteredTools.value }]
+  const pins = pinnedIds.value
+  if (pins.length) sections.push({ key: 'pins', title: '置顶', items: pins.map(byId) })
+  for (const group of GROUPS) {
+    const items = mainEntries.filter((e) => e.tool.group === group && !pins.includes(e.id))
     if (!items.length) continue
-    const collapsed = collapsedGroups.has(g)
-    sections.push({ key: g, title: g, items: collapsed ? [] : items, collapsible: true, collapsed })
+    const closed = collapsedGroups.has(group)
+    sections.push({
+      key: group,
+      title: group,
+      items: closed ? [] : items,
+      collapsible: true,
+      collapsed: closed,
+    })
   }
   return sections
 })
-
-const activeTool = computed(() => tools.find((t) => t.id === activeId.value) ?? tools[0])
-
-/* ---------- 分组折叠 ---------- */
+function togglePin(id: string) {
+  if (isPinned(id)) pinnedIds.value = pinnedIds.value.filter((pin) => pin !== id)
+  else pinnedIds.value.unshift(id)
+  closeMenu()
+}
+function movePin(id: string, target: string) {
+  const from = pinnedIds.value.indexOf(id),
+    to = pinnedIds.value.indexOf(target)
+  if (from < 0 || to < 0 || from === to) return
+  pinnedIds.value.splice(from, 1)
+  pinnedIds.value.splice(to, 0, id)
+}
+watch(pinnedIds, (ids) => localStorage.setItem(PIN_KEY, JSON.stringify(ids)), {
+  deep: true,
+  immediate: true,
+})
+function routeTool() {
+  const id =
+    resolveEntry(route.query.tool)?.id ||
+    resolveEntry(localStorage.getItem(ACTIVE_KEY))?.id ||
+    defaultTool
+  const pipeline =
+    id === 'text-transform' && typeof route.query.p === 'string' ? route.query.p : undefined
+  const preset =
+    id === 'text-transform' && typeof route.query.preset === 'string'
+      ? route.query.preset
+      : undefined
+  if (
+    activeTab.value?.id === id &&
+    activeTab.value.seed.pipeline === pipeline &&
+    activeTab.value.seed.preset === preset
+  )
+    return
+  const transfer = id === 'json' || id === 'diff' ? takeTransfer(id) : undefined
+  selectTool(id, { syncRoute: false, seed: transfer, pipeline, preset })
+}
+watch(() => [route.query.tool, route.query.p, route.query.preset], routeTool)
+onMounted(() => {
+  routeTool()
+  document.addEventListener('click', closeMenu)
+  document.addEventListener('keydown', onKey, true)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', closeMenu)
+  document.removeEventListener('keydown', onKey, true)
+})
+function selectTool(
+  id: string,
+  opts: {
+    syncRoute?: boolean
+    seed?: ToolSeed
+    key?: number
+    name?: string
+    pipeline?: string
+    preset?: string
+  } = {},
+) {
+  const entry = resolveEntry(id)
+  if (!entry) return
+  id = entry.id
+  let tab = opts.seed
+    ? undefined
+    : tabs.value.find((t) =>
+        opts.key
+          ? t.key === opts.key
+          : !t.seed.transient &&
+            t.id === id &&
+            t.seed.pipeline === opts.pipeline &&
+            t.seed.preset === opts.preset,
+      )
+  if (!tab) {
+    const base = opts.name || entry.name
+    const titles = new Set(tabs.value.map((t) => t.title))
+    let title = base
+    for (let i = 2; titles.has(title); i++) title = base + ' · ' + i
+    tab = {
+      key: ++seq,
+      id,
+      title,
+      seed: {
+        text: '',
+        ...opts.seed,
+        action: id,
+        pipeline: opts.pipeline,
+        preset: opts.preset,
+        transient: !!opts.seed,
+      },
+    }
+    tabs.value.push(tab)
+  }
+  current.value = tab.key
+  nextTick(() =>
+    document
+      .querySelector('.tool-tabs .selected')
+      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }),
+  )
+  localStorage.setItem(ACTIVE_KEY, id)
+  if (opts.syncRoute !== false)
+    router.replace({
+      query: { ...route.query, tool: id, p: tab.seed.pipeline, preset: tab.seed.preset },
+    })
+}
 function toggleCollapse(key: string) {
   if (collapsedGroups.has(key)) collapsedGroups.delete(key)
   else collapsedGroups.add(key)
@@ -581,80 +252,121 @@ function closeDrawer() {
 
 function onToolClick(id: string) {
   selectTool(id)
+  search.value = ''
   closeDrawer()
 }
 
 function onKey(e: KeyboardEvent) {
+  if (e.isComposing || e.defaultPrevented || e.repeat) return
   if (e.key === 'Escape') {
     closeMenu()
     closeDrawer()
   }
+  if (
+    (e.metaKey || e.ctrlKey) &&
+    e.key.toLowerCase() === 'k' &&
+    !document.querySelector('[aria-modal=true]')
+  ) {
+    e.preventDefault()
+    e.stopPropagation()
+    const mobile = window.innerWidth <= 720
+    if (mobile) drawerOpen.value = true
+    else {
+      collapsed.value = false
+      if (layout.value === 'focus') layout.value = 'split'
+    }
+    nextTick(() => (mobile ? mobileList : sidebar).value?.focusSearch())
+  }
 }
-
 function isPinned(id: string) {
-  return pinnedSet.value.has(id)
+  return pinnedIds.value.includes(id)
 }
-
-function pinTool() {
-  if (!menu.toolId || isPinned(menu.toolId)) return
-  pinnedIds.value = [menu.toolId, ...pinnedIds.value.filter((x) => x !== menu.toolId)]
-  localStorage.setItem(PIN_KEY, JSON.stringify(pinnedIds.value))
-  closeMenu()
+function setMenuPin() {
+  if (menu.toolId) togglePin(menu.toolId)
 }
-
-function unpinTool() {
-  if (!menu.toolId || !isPinned(menu.toolId)) return
-  pinnedIds.value = pinnedIds.value.filter((x) => x !== menu.toolId)
-  localStorage.setItem(PIN_KEY, JSON.stringify(pinnedIds.value))
-  closeMenu()
-}
-
 function resetPins() {
   pinnedIds.value = []
-  localStorage.removeItem(PIN_KEY)
   closeMenu()
 }
 </script>
-
 <template>
-  <div class="tb-app">
+  <div class="tb-app" :class="['layout-' + layout, { compact: collapsed || layout === 'focus' }]">
     <header class="tb-header">
-      <button class="tb-menu-btn" aria-label="打开工具列表" @click="drawerOpen = true">☰</button>
-      <button class="back-btn" @click="router.push('/')">
-        ← <span class="back-label">返回</span>
+      <button class="tb-menu-btn" aria-label="打开工具列表" @click="drawerOpen = true">
+        <Menu :size="17" />
       </button>
-      <div class="tb-title">
-        <h1>🧰 开发工具箱</h1>
-        <p class="tb-sub">{{ activeTool.desc }}</p>
-      </div>
-
+      <button class="back-btn" aria-label="返回工作台" @click="router.push('/')">
+        <ArrowLeft :size="17" />
+      </button>
+      <div class="tb-title"><h1>开发工具箱</h1></div>
+      <button
+        class="view-btn desk"
+        aria-label="切换侧栏"
+        :aria-pressed="collapsed"
+        @click="collapsed = !collapsed"
+      >
+        <PanelLeft :size="16" />
+      </button>
       <div class="tb-realtime">
-        <label
-          class="rt-switch"
-          :title="realtimeEnabled ? '输入即实时转换' : '关闭后需点「立即转换」'"
-        >
-          <input type="checkbox" v-model="realtimeEnabled" />
-          <span class="rt-track"><span class="rt-thumb"></span></span>
-          <span class="rt-text">实时转换</span>
-        </label>
+        <input
+          type="file"
+          hidden
+          ref="fileInput"
+          multiple
+          @change="importFiles(fileInput?.files ?? null)"
+        />
         <button
-          v-if="!realtimeEnabled && activeConverter"
-          class="rt-run"
-          @click="activeConverter?.()"
+          v-if="canImport"
+          class="view-btn"
+          aria-label="导入文本文件"
+          title="导入文本文件"
+          @click="fileInput?.click()"
         >
-          ⚡ 立即转换
+          <Upload :size="16" />
         </button>
+        <div class="layouts desk">
+          <button
+            class="view-btn"
+            title="左右分栏"
+            aria-label="左右分栏"
+            :aria-pressed="layout === 'split'"
+            @click="layout = 'split'"
+          >
+            <Columns2 :size="16" />
+          </button>
+          <button
+            class="view-btn"
+            title="上下分栏"
+            aria-label="上下分栏"
+            :aria-pressed="layout === 'stack'"
+            @click="layout = 'stack'"
+          >
+            <Rows2 :size="16" />
+          </button>
+          <button
+            class="view-btn"
+            title="专注"
+            aria-label="专注"
+            :aria-pressed="layout === 'focus'"
+            @click="layout = layout === 'focus' ? 'split' : 'focus'"
+          >
+            <Maximize2 :size="16" />
+          </button>
+        </div>
       </div>
     </header>
 
     <div class="tb-body">
       <nav class="tb-sidebar vc-scrollbar vc-scrollbar--thin" @scroll="closeMenu">
         <ToolList
+          ref="sidebar"
           v-model:search="search"
           :sections="sidebarSections"
           :active-id="activeId"
           :pinned-ids="pinnedIds"
           :empty="!!(q && !filteredTools.length)"
+          @pin="togglePin"
+          @move="movePin"
           @select="onToolClick"
           @ctxmenu="openMenu"
           @toggle="toggleCollapse"
@@ -662,18 +374,48 @@ function resetPins() {
       </nav>
 
       <main class="tb-content">
-        <component :is="activeTool.component" />
+        <div class="tool-tabs">
+          <div v-for="t in tabs" :key="t.key" :class="{ selected: t.key === current }">
+            <button :aria-pressed="t.key === current" @click="selectTool(t.id, { key: t.key })">
+              {{ t.title }}
+            </button>
+            <button :aria-label="'关闭 ' + t.title" @click="closeTab(t.key)">
+              <X :size="13" />
+            </button>
+          </div>
+        </div>
+        <ToolPane
+          v-for="t in tabs"
+          :key="t.key"
+          v-show="t.key === current"
+          :entry="byId(t.id)"
+          :seed="t.seed"
+          @pin="togglePin"
+          :pinned-ids="pinnedIds"
+          @dragover="canImport && $event.preventDefault()"
+          @drop="
+            (event: DragEvent) => {
+              if (canImport && event.dataTransfer?.files.length) {
+                event.preventDefault()
+                importFiles(event.dataTransfer.files)
+              }
+            }
+          "
+        />
       </main>
     </div>
 
     <!-- 移动端抽屉：与桌面侧栏共用 ToolList -->
     <Drawer :open="drawerOpen" @close="closeDrawer">
       <ToolList
+        ref="mobileList"
         v-model:search="search"
         :sections="sidebarSections"
         :active-id="activeId"
         :pinned-ids="pinnedIds"
         :empty="!!(q && !filteredTools.length)"
+        @pin="togglePin"
+        @move="movePin"
         @select="onToolClick"
         @ctxmenu="openMenu"
         @toggle="toggleCollapse"
@@ -690,19 +432,19 @@ function resetPins() {
       <button
         class="tb-ctx-item"
         :disabled="menu.toolId ? isPinned(menu.toolId) : true"
-        @click="pinTool"
+        @click="setMenuPin"
       >
-        📌 置顶
+        置顶
       </button>
       <button
         class="tb-ctx-item"
         :disabled="menu.toolId ? !isPinned(menu.toolId) : true"
-        @click="unpinTool"
+        @click="setMenuPin"
       >
-        ↩️ 取消置顶
+        取消置顶
       </button>
       <div class="tb-ctx-sep"></div>
-      <button class="tb-ctx-item" @click="resetPins">🔄 重置置顶</button>
+      <button class="tb-ctx-item" @click="resetPins">重置置顶</button>
     </div>
   </div>
 </template>
@@ -773,75 +515,6 @@ function resetPins() {
   align-items: center;
   gap: 0.75rem;
 }
-.rt-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  cursor: pointer;
-  user-select: none;
-  color: var(--text-secondary);
-  font-size: var(--font-size-body);
-}
-.rt-switch input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-.rt-track {
-  position: relative;
-  width: 38px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-light);
-  transition:
-    background var(--transition-fast),
-    border-color var(--transition-fast);
-  flex: none;
-}
-.rt-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  transition:
-    transform var(--transition-fast),
-    background var(--transition-fast);
-}
-.rt-switch input:checked + .rt-track {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.rt-switch input:checked + .rt-track .rt-thumb {
-  transform: translateX(18px);
-  background: var(--accent-contrast);
-}
-.rt-switch input:focus-visible + .rt-track {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.rt-text {
-  font-weight: 500;
-}
-.rt-run {
-  background: var(--gradient-primary);
-  color: var(--accent-contrast);
-  border: none;
-  padding: 0.4rem 0.85rem;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.rt-run:hover {
-  filter: brightness(1.05);
-}
-
 .tb-body {
   flex: 1;
   display: flex;
@@ -949,6 +622,127 @@ function resetPins() {
   /* 极窄屏：实时开关只留开关本身，省空间 */
   .rt-text {
     display: none;
+  }
+}
+
+.tb-header {
+  background: var(--bg-card);
+  padding: 12px 18px;
+  gap: 10px;
+}
+.tb-title h1 {
+  font-size: var(--font-size-heading);
+}
+.tb-sidebar {
+  background: var(--bg-card);
+  width: 236px;
+  padding: 14px 10px;
+}
+.tb-sidebar :deep(.tb-row) {
+  flex-shrink: 0;
+}
+.compact .tb-sidebar {
+  display: none;
+}
+.tb-content .tool-tabs {
+  background: var(--bg-card);
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  overflow-x: auto;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--border-light);
+  padding: 4px 10px 0;
+}
+.tool-tabs > div,
+.layouts,
+.tb-header .back-btn,
+.view-btn {
+  display: flex;
+  align-items: center;
+}
+.tool-tabs > div {
+  border-bottom: 2px solid transparent;
+  padding: 3px;
+  border-radius: 7px 7px 0 0;
+}
+.tool-tabs .selected {
+  color: var(--accent-text);
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+.tool-tabs button,
+.view-btn {
+  border: 0;
+  cursor: pointer;
+  background: transparent;
+  padding: 7px;
+  color: inherit;
+  font-size: var(--font-size-body);
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 7px;
+}
+.view-btn[aria-pressed='true'],
+.view-btn:hover,
+.tool-tabs button:hover {
+  color: var(--accent-text);
+  background: var(--accent-bg);
+}
+.layouts {
+  border: 1px solid var(--border-light);
+  border-radius: 9px;
+  padding: 2px;
+}
+.tool-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.tool-pane :deep(.toolbar) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tool-pane :deep(.tb-group) {
+  flex-wrap: wrap;
+}
+.tool-pane :deep(.seg button.active) {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+.tool-pane :deep(.card) {
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+}
+.tool-pane :deep(.toolbar .btn.primary) {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.layout-stack .tool-pane :deep(.grid),
+.layout-focus .tool-pane :deep(.grid) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(240px, 1fr));
+  overflow: auto;
+}
+@media (max-width: 720px) {
+  .desk {
+    display: none;
+  }
+  .tb-header {
+    padding: 10px;
+  }
+  .tb-title h1 {
+    font-size: var(--font-size-title);
+  }
+  .tb-header .view-btn {
+    padding: 4px;
+  }
+  .tool-pane :deep(.grid) {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

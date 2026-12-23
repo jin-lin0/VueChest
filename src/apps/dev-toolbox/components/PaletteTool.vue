@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount } from 'vue'
+import { CHANGE_VIEW, useSharedInput } from '../composables/useToolTab'
+import { inject, ref, computed, onBeforeUnmount } from 'vue'
 import { rgbToHex } from '@/utils/devtoolbox'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { useToast } from '@/composables/useToast'
@@ -8,6 +9,13 @@ import { useFileDrop } from '../composables/useFileDrop'
 defineOptions({ name: 'PaletteTool' })
 
 const { addToast } = useToast()
+
+const input = useSharedInput()
+const select = inject(CHANGE_VIEW, null)
+function convert(hex: string) {
+  input.value = hex
+  select?.('color')
+}
 
 interface ColorEntry {
   hex: string
@@ -165,11 +173,18 @@ function extract(img: HTMLImageElement) {
       </section>
 
       <section class="card">
-        <div class="card-title">主色调（点击复制 hex）</div>
+        <div class="card-title">主色调</div>
         <ul class="palette">
           <li v-for="c in displayColors" :key="c.hex" class="swatch-row">
             <span class="swatch" :style="{ background: c.hex }"></span>
-            <span class="mono hex">{{ c.hex }}</span>
+            <button
+              class="mono hex"
+              :aria-label="'转换 ' + c.hex"
+              title="颜色转换"
+              @click="convert(c.hex)"
+            >
+              {{ c.hex }}
+            </button>
             <span class="mono rgb">rgb({{ c.rgb[0] }}, {{ c.rgb[1] }}, {{ c.rgb[2] }})</span>
             <span class="mono cnt">×{{ c.count }}</span>
             <CopyButton
@@ -322,6 +337,12 @@ function extract(img: HTMLImageElement) {
   flex: none;
 }
 .hex {
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   font-size: var(--font-size-body);
   color: var(--text-primary);
   font-weight: 600;

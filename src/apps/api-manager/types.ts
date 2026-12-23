@@ -21,6 +21,9 @@ export interface ApiResponse {
 }
 
 export interface RequestHistoryItem {
+  snapshot?: SavedRequest
+  environmentId?: string
+  omitted?: boolean
   id: string
   apiId: string | number
   apiName: string

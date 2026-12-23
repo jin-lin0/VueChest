@@ -62,7 +62,8 @@ function clearCache() {
     <template #header>
       <h2><Settings :size="20" aria-hidden="true" />字幕工作台设置</h2>
     </template>
-    <SettingsPanel>
+    <SettingsPanel
+      ><slot />
       <section>
         <h3>提取流程</h3>
         <SettingRow v-model="draft.autoExtractAfterParse" label="自动生成字幕" />

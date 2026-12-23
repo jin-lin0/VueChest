@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
+import { timeLabel, linkedSummary } from './transcript'
+import { sendToApp } from '@/lib/app-transfer'
 import { useRouter } from 'vue-router'
 import {
   ArrowLeft,
@@ -26,8 +28,12 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import MarkdownView from '@/components/common/MarkdownViewLazy'
 import Tooltip from '@/components/common/Tooltip.vue'
 import { useBilibiliAnalysis } from './composables/useBilibiliAnalysis'
-import BilibiliCredentialPanel from './components/BilibiliCredentialPanel.vue'
-import BilibiliSettingsDrawer from './components/BilibiliSettingsDrawer.vue'
+const BilibiliCredentialPanel = defineAsyncComponent(
+  () => import('./components/BilibiliCredentialPanel.vue'),
+)
+const BilibiliSettingsDrawer = defineAsyncComponent(
+  () => import('./components/BilibiliSettingsDrawer.vue'),
+)
 import {
   loadBilibiliSubtitleSettings,
   saveBilibiliSubtitleSettings,
@@ -36,6 +42,10 @@ import {
 import type { ExtractResult, VideoInfo } from './types'
 
 // 仅分析结果生成后才会挂载追问面板。
+const TranscriptReader = defineAsyncComponent(() => import('./components/TranscriptReader.vue'))
+const SaveToNotebook = defineAsyncComponent(
+  () => import('@/components/business/SaveToNotebook.vue'),
+)
 const AnalysisFollowUp = defineAsyncComponent(() => import('./components/AnalysisFollowUp.vue'))
 
 const STORAGE_KEY_BILI_SESSDATA = 'bili_sessdata'
@@ -65,6 +75,41 @@ const setupExpanded = ref(true)
 const settingsOpen = ref(false)
 const settings = reactive(loadBilibiliSubtitleSettings())
 const pendingAutoAnalysis = ref(false)
+const focus = ref(false)
+const width = ref(51)
+const archiveKey = 'bili:recent'
+interface ArchiveEntry {
+  info: VideoInfo
+  result: ExtractResult
+}
+const archive = ref(getStorage<ArchiveEntry[]>(archiveKey, []) || [])
+let epoch = 0
+function restore(entry: ArchiveEntry) {
+  url.value = 'https://www.bilibili.com/video/' + entry.info.bvid
+  videoInfo.value = entry.info
+  result.value = entry.result
+  selMode.value = entry.result.all
+    ? 'all'
+    : (entry.info.pages.find((p) => p.page === (entry.result as { page?: number }).page)?.cid ??
+      entry.info.pages[0].cid)
+  setupExpanded.value = false
+  resetAnalysis()
+}
+function remember(info: VideoInfo, value: ExtractResult) {
+  const list = [{ info, result: value }, ...archive.value.filter((v) => v.info.bvid !== info.bvid)]
+  let size = 0
+  archive.value = list.slice(0, 10).filter((entry) => {
+    const len = JSON.stringify(entry).length
+    if (size + len > 2500000) return false
+    size += len
+    return true
+  })
+  setStorage(archiveKey, archive.value)
+}
+function clearArchive() {
+  archive.value = []
+  removeStorage(archiveKey)
+}
 
 const showTimestamps = ref(settings.showTimestampsByDefault)
 const copied = ref(false)
@@ -112,15 +157,23 @@ const workflowStep = computed(() => {
 })
 
 // 修改链接后清空已解析状态，避免拿到旧视频的分P列表
-watch(url, () => {
-  pendingAutoAnalysis.value = false
-  setupExpanded.value = true
-  videoInfo.value = null
-  result.value = null
-  infoError.value = ''
-  subError.value = ''
-  resetAnalysis()
-})
+watch(
+  url,
+  () => {
+    epoch++
+    parsing.value = false
+    extracting.value = false
+    focus.value = false
+    pendingAutoAnalysis.value = false
+    setupExpanded.value = true
+    videoInfo.value = null
+    result.value = null
+    infoError.value = ''
+    subError.value = ''
+    resetAnalysis()
+  },
+  { flush: 'sync' },
+)
 
 watch([analysisProvider, analysisModel], tryPendingAutoAnalysis)
 
@@ -155,6 +208,8 @@ async function parseVideo() {
     infoError.value = '请先粘贴 B站视频链接'
     return
   }
+  if (parsing.value || extracting.value) return
+  const stamp = ++epoch
   parsing.value = true
   infoError.value = ''
   videoInfo.value = null
@@ -165,6 +220,7 @@ async function parseVideo() {
       url: input,
       sessdata: sessdata.value.trim() || undefined,
     })
+    if (stamp !== epoch) return
     videoInfo.value = res.data
     const firstPage = res.data.pages[0]
     selMode.value =
@@ -175,15 +231,18 @@ async function parseVideo() {
       void extractSubtitle()
     }
   } catch (e) {
+    if (stamp !== epoch) return
     infoError.value = e instanceof Error ? e.message : '视频解析失败，请稍后重试'
   } finally {
-    parsing.value = false
+    if (stamp === epoch || extracting.value) parsing.value = false
   }
 }
 
 // 第二步：按选择（单P 或 全部P）提取字幕
 async function extractSubtitle() {
   if (!videoInfo.value) return
+  if (extracting.value) return
+  const stamp = epoch
   extracting.value = true
   subError.value = ''
   result.value = null
@@ -194,7 +253,9 @@ async function extractSubtitle() {
       all: selMode.value === 'all' ? true : undefined,
       sessdata: sessdata.value.trim() || undefined,
     })
+    if (stamp !== epoch) return
     result.value = res.data
+    remember(videoInfo.value, res.data)
     resetAnalysis()
     setupExpanded.value = !settings.collapseSetupAfterExtract
     if (settings.autoAnalyzeOverview) {
@@ -203,9 +264,10 @@ async function extractSubtitle() {
       tryPendingAutoAnalysis()
     }
   } catch (e) {
+    if (stamp !== epoch) return
     subError.value = e instanceof Error ? e.message : '字幕获取失败，请稍后重试'
   } finally {
-    extracting.value = false
+    if (stamp === epoch) extracting.value = false
   }
 }
 
@@ -306,7 +368,6 @@ function clearAnalysisCache() {
         <span class="app-mark"><Captions :size="22" /></span>
         <div>
           <h1>B站字幕工作台</h1>
-          <p>提取字幕、生成内容分析，并在当前页面继续追问。</p>
         </div>
       </div>
       <div class="header-controls">
@@ -320,7 +381,7 @@ function clearAnalysisCache() {
           <Settings2 :size="17" />
         </button>
         <ol class="workflow-status" aria-label="处理进度">
-          <li :class="{ active: workflowStep >= 1 }"><b>1</b><span>视频与凭证</span></li>
+          <li :class="{ active: workflowStep >= 1 }"><b>1</b><span>视频来源</span></li>
           <li :class="{ active: workflowStep >= 2 }"><b>2</b><span>字幕内容</span></li>
           <li :class="{ active: workflowStep >= 3 }"><b>3</b><span>AI 分析</span></li>
         </ol>
@@ -330,12 +391,18 @@ function clearAnalysisCache() {
     <section class="setup-area">
       <div v-if="result" class="setup-summary">
         <div>
-          <span><Link2 :size="16" /></span>
+          <img
+            v-if="videoInfo?.cover"
+            class="poster"
+            :src="videoInfo.cover"
+            referrerpolicy="no-referrer"
+            alt=""
+          /><span v-else><Link2 :size="16" /></span>
           <p>
             <strong>{{ result.title }}</strong>
             <small>
               {{ result.all ? `${result.pages.length} 个分P` : `P${result.page || 1}` }}
-              · {{ sessdata.trim() ? '使用个人凭证' : '使用公开或服务端凭证' }}
+              {{ videoInfo?.author }} {{ videoInfo?.duration ? timeLabel(videoInfo.duration) : '' }}
             </small>
           </p>
         </div>
@@ -352,8 +419,7 @@ function clearAnalysisCache() {
             <div class="panel-heading">
               <span><Link2 :size="18" /></span>
               <div>
-                <h2>视频来源</h2>
-                <p>粘贴 B站视频链接；单P视频会自动继续提取字幕。</p>
+                <h2>提取视频字幕</h2>
               </div>
             </div>
 
@@ -362,7 +428,7 @@ function clearAnalysisCache() {
               <input
                 v-model="url"
                 type="text"
-                placeholder="https://www.bilibili.com/video/BV1xx411c7mD"
+                placeholder="B 站视频链接或 BV 号"
                 @keyup.enter="parseVideo"
               />
             </label>
@@ -374,7 +440,9 @@ function clearAnalysisCache() {
                 {{ parsing ? '正在解析视频…' : '解析视频' }}
               </button>
               <span v-if="sessdata.trim()">本次请求使用个人凭证</span>
-              <span v-else>未填写时尝试服务端凭证或公开字幕</span>
+              <button type="button" class="setting-link" @click="settingsOpen = true">
+                登录凭证
+              </button>
             </div>
 
             <p v-if="infoError" class="error-message">{{ infoError }}</p>
@@ -402,16 +470,15 @@ function clearAnalysisCache() {
               <button type="button" @click="extractSubtitle">重试</button>
             </p>
           </article>
-
-          <BilibiliCredentialPanel
-            v-model="sessdata"
-            :saved="credentialSaved"
-            :has-stored-credential="Boolean(savedSessdata)"
-            @save="saveSessdata"
-            @clear="clearSessdata"
-          />
         </section>
 
+        <section v-if="!videoInfo && archive.length" class="archive">
+          <header><strong>最近解析</strong><button @click="clearArchive">清空记录</button></header>
+          <button v-for="entry in archive" :key="entry.info.bvid" @click="restore(entry)">
+            <span>{{ entry.info.title }}</span
+            ><small>{{ entry.info.author || entry.info.bvid }}</small>
+          </button>
+        </section>
         <section v-if="videoInfo && videoInfo.pages.length > 1" class="page-selection-card">
           <div class="panel-heading compact">
             <span><FileText :size="18" /></span>
@@ -467,7 +534,12 @@ function clearAnalysisCache() {
       </template>
     </section>
 
-    <section v-if="result" class="content-workspace">
+    <section
+      v-if="result"
+      class="content-workspace"
+      :class="{ focused: focus }"
+      :style="{ '--reader-width': width + '%' }"
+    >
       <article class="transcript-panel">
         <header class="content-header">
           <div>
@@ -481,6 +553,15 @@ function clearAnalysisCache() {
               <small>{{ result.all ? totalChars : charCount }} 字</small>
             </div>
           </div>
+          <input
+            type="range"
+            v-model.number="width"
+            min="35"
+            max="63"
+            class="panel-size"
+            aria-label="字幕区宽度"
+            v-if="!focus"
+          />
           <label class="timestamp-toggle">
             <Clock3 :size="14" />
             <input v-model="showTimestamps" type="checkbox" />
@@ -489,6 +570,12 @@ function clearAnalysisCache() {
         </header>
 
         <div class="content-actions">
+          <button @click="focus = !focus">{{ focus ? '显示分析' : '专注阅读' }}</button
+          ><SaveToNotebook
+            :title="result.title"
+            :text="result.all ? buildAllText() : pickText(result)"
+            >存为笔记</SaveToNotebook
+          >
           <button type="button" @click="result.all ? copyAll() : copyText()">
             <Copy :size="14" /> {{ copied ? '已复制' : result.all ? '复制全部' : '复制字幕' }}
           </button>
@@ -503,21 +590,9 @@ function clearAnalysisCache() {
           </button>
         </div>
 
-        <textarea v-if="!result.all" class="transcript-output" readonly :value="pickText(result)" />
-
-        <div v-else class="multi-transcript-list">
-          <section v-for="page in result.pages" :key="page.cid" class="page-transcript">
-            <header>
-              <strong>P{{ page.page }} · {{ page.part }}</strong>
-              <small v-if="page.error" class="page-error">{{ page.error }}</small>
-              <small v-else>{{ page.count }} 句 · {{ page.lanDoc }}</small>
-            </header>
-            <textarea v-if="!page.error" readonly :value="pickText(page)" />
-          </section>
-        </div>
+        <TranscriptReader :result="result" :timed="showTimestamps" />
       </article>
-
-      <aside class="analysis-panel">
+      <aside class="analysis-panel" v-show="!focus">
         <header class="analysis-heading">
           <span><Sparkles :size="16" /></span>
           <h2>分析与追问</h2>
@@ -537,6 +612,13 @@ function clearAnalysisCache() {
               <span v-if="analysisResultCounts.translate">{{
                 analysisResultCounts.translate
               }}</span>
+            </button>
+            <button
+              :class="{ active: analysisType === 'mindmap' }"
+              @click="analysisType = 'mindmap'"
+            >
+              思维导图
+              <span v-if="analysisResultCounts.mindmap">{{ analysisResultCounts.mindmap }}</span>
             </button>
             <button :class="{ active: analysisType === 'custom' }" @click="analysisType = 'custom'">
               自定义
@@ -655,13 +737,11 @@ function clearAnalysisCache() {
           <div v-if="analyzing && !analysisResults.length" class="analysis-empty streaming-empty">
             <LoaderCircle class="spin" :size="22" />
             <strong>{{ analysisStatus || '正在准备分析…' }}</strong>
-            <p>内容生成后会立即显示，无需等待完整结果。</p>
           </div>
 
           <div v-if="!analysisResults.length && !analyzing" class="analysis-empty">
             <Sparkles :size="22" />
             <strong>字幕已准备好</strong>
-            <p>选择分析方式和模型，结果会显示在这里。</p>
           </div>
 
           <article v-for="item in analysisResults" :key="item.id" class="analysis-result">
@@ -675,10 +755,15 @@ function clearAnalysisCache() {
               </div>
               <span v-if="item.cached">缓存结果</span>
             </header>
-            <div class="analysis-content">
+            <div
+              class="analysis-content"
+              :class="{ 'mind-map': analysisType === 'mindmap' && !item.streaming }"
+            >
               <MarkdownView
                 v-if="item.content"
-                :content="item.content"
+                :content="
+                  item.streaming ? item.content : linkedSummary(item.content, result, item.id)
+                "
                 :streaming="item.streaming"
               />
               <p v-else-if="item.streaming" class="stream-preparing">
@@ -687,6 +772,20 @@ function clearAnalysisCache() {
               <i v-if="item.streaming && item.content" class="stream-cursor" aria-hidden="true"></i>
             </div>
             <p v-if="item.error" class="error-message" role="status">{{ item.error }}</p>
+            <div v-if="item.content && !item.streaming && !item.error" class="content-actions">
+              <SaveToNotebook
+                :title="item.title"
+                :text="linkedSummary(item.content, result, item.id)"
+                >保存笔记</SaveToNotebook
+              >
+              <button
+                @click="
+                  sendToApp(router, { tool: 'chat', text: item.title + '\n\n' + item.content })
+                "
+              >
+                继续对话
+              </button>
+            </div>
             <AnalysisFollowUp
               v-if="item.content && !item.streaming && !item.error"
               :thread="analysisThreadFor(item.id)"
@@ -698,11 +797,20 @@ function clearAnalysisCache() {
     </section>
 
     <BilibiliSettingsDrawer
+      v-if="settingsOpen"
       v-model:open="settingsOpen"
       :settings="settings"
       @save="applySettings"
       @clear-cache="clearAnalysisCache"
-    />
+    >
+      <BilibiliCredentialPanel
+        v-model="sessdata"
+        :saved="credentialSaved"
+        :has-stored-credential="Boolean(savedSessdata)"
+        @save="saveSessdata"
+        @clear="clearSessdata"
+      />
+    </BilibiliSettingsDrawer>
   </div>
 </template>
 
@@ -1362,7 +1470,7 @@ textarea:focus-visible {
 
 .analysis-heading {
   display: grid;
-  grid-template-columns: 30px auto minmax(210px, 1fr) auto;
+  grid-template-columns: 30px 1fr auto;
   align-items: center;
   gap: 8px;
 }
@@ -1430,8 +1538,10 @@ textarea:focus-visible {
 }
 
 .analysis-types {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 3px;
   padding: 2px;
   border-radius: 8px;
@@ -1453,6 +1563,46 @@ textarea:focus-visible {
   font-weight: 700;
 }
 
+.mind-map :deep(ul) {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.mind-map :deep(li) {
+  position: relative;
+  padding: 6px 0 0;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.mind-map :deep(.markdown-body > ul > li) {
+  font-weight: 700;
+  color: var(--accent-text);
+}
+.mind-map :deep(li > ul) {
+  margin-left: 7px;
+  padding-left: 18px;
+  border-left: 2px solid var(--border-light);
+}
+.mind-map :deep(li li) {
+  margin: 9px 0;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-bg);
+}
+.mind-map :deep(li li li) {
+  background: var(--bg-card);
+  color: var(--text-body);
+  font-weight: 400;
+}
+.mind-map :deep(li li::before) {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 17px;
+  width: 18px;
+  height: 2px;
+  background: var(--border-light);
+}
 .analysis-types button span {
   display: grid;
   min-width: 17px;
@@ -1779,12 +1929,93 @@ textarea:focus-visible {
     grid-template-columns: 30px minmax(0, 1fr) auto;
   }
 
-  .analysis-heading .analysis-types {
-    grid-column: 1 / -1;
-  }
-
   .analysis-toolbar {
     grid-template-columns: 1fr;
+  }
+}
+
+.bili-workbench .setup-grid {
+  grid-template-columns: 1fr;
+}
+.bili-workbench:not(.has-result) .setup-area {
+  max-width: 790px;
+  width: 100%;
+  margin: clamp(20px, 8vh, 90px) auto 0;
+}
+.bili-workbench:not(.has-result) .source-card {
+  padding: clamp(17px, 3vw, 36px);
+}
+.bili-workbench .source-actions .setting-link,
+.archive button {
+  background: none;
+  border: none;
+  color: var(--accent-text);
+  cursor: pointer;
+  font-size: var(--font-size-body);
+}
+.bili-workbench .source-actions .setting-link {
+  margin-left: auto;
+}
+.archive {
+  padding: 17px 4px;
+}
+.archive header,
+.archive > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  width: 100%;
+}
+.archive > button {
+  border-bottom: 1px solid var(--border-light);
+  color: var(--text-body);
+  text-align: left;
+}
+.archive > button:hover {
+  background: var(--accent-bg);
+}
+.archive small {
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+.poster {
+  width: 70px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.panel-size {
+  width: 72px;
+  accent-color: var(--accent);
+}
+.content-workspace.focused {
+  grid-template-columns: 1fr;
+}
+@media (min-width: 1100px) {
+  .content-workspace:not(.focused) {
+    grid-template-columns: minmax(0, var(--reader-width)) minmax(0, 1fr);
+  }
+}
+@media (max-width: 1099px) {
+  .panel-size {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .bili-workbench .app-header .workflow-status {
+    display: none;
+  }
+  .app-header {
+    grid-template-columns: 40px minmax(0, 1fr) 36px;
+    gap: 10px;
+  }
+  .header-controls {
+    grid-column: auto;
+  }
+  .bili-workbench:not(.has-result) .setup-area {
+    margin-top: 20px;
   }
 }
 </style>

@@ -16,8 +16,10 @@ import type {
   ExtractResult,
 } from '../types'
 
-const ANALYSIS_CACHE_VERSION = 'v3'
-const ANALYSIS_TYPES: AnalysisType[] = ['overview', 'translate', 'custom']
+const ANALYSIS_CACHE_VERSION = 'v4'
+const ANALYSIS_TYPES: AnalysisType[] = ['overview', 'translate', 'mindmap', 'custom']
+const MAP_PROMPT =
+  '生成简洁的思维导图。只输出标准 Markdown 多层无序列表，第一层是视频中心主题，第二层按主题分支，第三层是要点。每层缩进四个空格，不使用代码围栏或表格。要点末尾保留原字幕中的 [秒数s] 时间戳。'
 
 function createTypeRecord<T>(factory: () => T): Record<AnalysisType, T> {
   return Object.fromEntries(ANALYSIS_TYPES.map((type) => [type, factory()])) as Record<
@@ -206,7 +208,7 @@ export function useBilibiliAnalysis(
         text: source.text,
         provider: options.provider,
         model: options.model,
-        type: options.type,
+        type: options.type === 'mindmap' ? 'custom' : options.type,
         prompt: options.prompt,
       },
       {
@@ -243,7 +245,7 @@ export function useBilibiliAnalysis(
     const input = {
       provider: analysisProvider.value,
       model: analysisModel.value,
-      prompt: type === 'custom' ? customPrompt.value.trim() : '',
+      prompt: type === 'mindmap' ? MAP_PROMPT : type === 'custom' ? customPrompt.value.trim() : '',
       sources: sources.map(({ id, text }) => ({ id, text })),
     }
     const previousInput = previousInputs[type]
@@ -292,7 +294,7 @@ export function useBilibiliAnalysis(
     }
     const options = {
       type,
-      prompt: type === 'custom' ? customPrompt.value.trim() : '',
+      prompt: input.prompt,
       provider: analysisProvider.value,
       model: analysisModel.value,
       useCache: useCache.value,
