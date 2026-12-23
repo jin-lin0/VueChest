@@ -24,6 +24,8 @@ import {
   X,
 } from '@lucide/vue'
 import { useMusicStore } from '@/stores/music'
+import { useMusicMediaSession } from '@/apps/music/useMusicMediaSession'
+import { useNextSongSource } from '@/apps/music/useNextSongSource'
 import { setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import Drawer from '@/components/common/Drawer.vue'
@@ -32,6 +34,8 @@ import EmptyState from '@/components/common/EmptyState.vue'
 defineOptions({ name: 'MusicPlayer' })
 
 const music = useMusicStore()
+useMusicMediaSession(music)
+const takeNextSource = useNextSongSource(music)
 const router = useRouter()
 
 function sendToRhythm() {
@@ -95,12 +99,26 @@ const sleepPresets = [15, 30, 45, 60, 90]
 let sleepTimer: ReturnType<typeof setInterval> | null = null
 
 let savedTime = 0
+let loadedId = -1
+let playAttempt = 0
+let usingPreparedSource = false
+let retryWhenVisible = false
+
 function persist() {
   if (music.activeSong) music.saveProgress()
 }
-function fail(e: Event) {
-  if (e.currentTarget === audioRef.value && music.songUrl)
-    music.failPlayback('暂不可播放，点击重试')
+watch(audioRef, (audio, _, onCleanup) => {
+  if (!audio) return
+  onCleanup(() => {
+    audio.pause()
+    audio.removeAttribute('src')
+    audio.load()
+  })
+})
+
+function currentAudio(event: Event) {
+  const audio = audioRef.value
+  return event.currentTarget === audio && loadedId === music.playbackId ? audio : null
 }
 function seekTo(seconds: number) {
   const audio = audioRef.value
@@ -109,58 +127,113 @@ function seekTo(seconds: number) {
   music.currentTime = audio.currentTime
 }
 function onAudioLoaded(event: Event) {
-  const el = audioRef.value
-  if (!el || event.currentTarget !== el) return
+  const el = currentAudio(event)
+  if (!el || !el.readyState) return
   music.duration = Number.isFinite(el.duration) ? el.duration : 0
   if (music.currentTime) seekTo(music.currentTime)
   savedTime = music.currentTime
 }
 function onTimeUpdate(event: Event) {
-  const el = audioRef.value
-  if (!el || event.currentTarget !== el || !el.readyState) return
+  const el = currentAudio(event)
+  if (!el || !el.readyState) return
   music.currentTime = el.currentTime
   if (Math.abs(savedTime - el.currentTime) >= 5) {
     persist()
     savedTime = el.currentTime
   }
+  if (el.ended) advanceIfEnded()
 }
-function onPlaying(e: Event) {
-  if (e.currentTarget === audioRef.value) music.isLoadingUrl = false
+function onPlaying(event: Event) {
+  const audio = currentAudio(event)
+  if (!audio || audio.paused) return
+  usingPreparedSource = retryWhenVisible = false
+  music.isLoadingUrl = false
 }
-function onWaiting(e: Event) {
-  if (e.currentTarget === audioRef.value && music.isPlaying) music.isLoadingUrl = true
+function onWaiting(event: Event) {
+  if (currentAudio(event) && music.isPlaying) music.isLoadingUrl = true
 }
-function onPause(e: Event) {
-  const audio = audioRef.value
-  if (e.currentTarget === audio && audio?.paused && !audio.ended) music.isPlaying = false
+function onPause(event: Event) {
+  const audio = currentAudio(event)
+  if (!audio?.paused || audio.error || retryWhenVisible) return
+  if (audio.ended) advanceIfEnded()
+  else music.isPlaying = false
 }
 function togglePlayPause() {
   if (audioRef.value) music.togglePlay()
 }
+
+// 结束时可能依次收到 timeupdate、pause 和 ended，恢复页面时也可能补发。
+// playNext 会同步更新 playbackId，旧曲目的后续事件不能再推进队列。
+function advanceIfEnded() {
+  if (!audioRef.value?.ended || loadedId !== music.playbackId || !music.isPlaying) return
+  tickSleepTimer()
+  if (music.isPlaying) music.playNext(true)
+}
+function resumePlayback() {
+  if (document.hidden) return
+  tickSleepTimer()
+  const audio = audioRef.value
+  if (!audio || !music.isPlaying || loadedId !== music.playbackId) return
+  if (audio.ended) advanceIfEnded()
+  else if (retryWhenVisible) startPlayback(audio)
+}
+function fail(event: Event) {
+  const audio = currentAudio(event)
+  if (audio?.error && music.songUrl && !music.playbackError) handlePlaybackFailure(audio)
+}
+function handlePlaybackFailure(audio: HTMLAudioElement) {
+  // 预取的签名可能提前失效。只在起播前通过正常接口重试一次。
+  if (usingPreparedSource && music.isPlaying) {
+    usingPreparedSource = false
+    audio.src = music.songUrl
+    startPlayback(audio)
+  } else {
+    music.failPlayback('暂不可播放，点击重试')
+  }
+}
+function startPlayback(audio: HTMLAudioElement) {
+  const attempt = ++playAttempt
+  retryWhenVisible = false
+  audio.play().catch((error) => {
+    if (
+      attempt !== playAttempt ||
+      audio !== audioRef.value ||
+      loadedId !== music.playbackId ||
+      !music.isPlaying
+    )
+      return
+    if (error?.name === 'NotAllowedError') {
+      if (document.hidden) retryWhenVisible = true
+      else music.failPlayback('点击继续播放')
+    } else if (error?.name !== 'AbortError') {
+      handlePlaybackFailure(audio)
+    }
+  })
+}
 watch(
-  [audioRef, () => music.isPlaying],
-  ([audio, playing], [previous]) => {
-    if (previous && previous !== audio) previous.pause()
+  [audioRef, () => music.playbackId, () => music.isPlaying],
+  ([audio, id, playing], [previous]) => {
+    retryWhenVisible = false
     if (!audio) return
     audio.volume = music.volume
+    if (audio !== previous || id !== loadedId) {
+      loadedId = id
+      const prepared = takeNextSource()
+      usingPreparedSource = !!prepared
+      // 复用用户启动的音频元素。即使 URL 未变，重试和重播也要重新选取资源。
+      if (!music.songUrl) {
+        audio.removeAttribute('src')
+        audio.load()
+        return
+      }
+      audio.src = prepared || music.songUrl
+    }
     if (!playing) {
       audio.pause()
       persist()
       return
     }
-    const id = music.playbackId
-    audio.play().catch((error) => {
-      if (
-        audio !== audioRef.value ||
-        music.playbackId !== id ||
-        !music.isPlaying ||
-        error?.name === 'AbortError'
-      )
-        return
-      music.failPlayback(
-        error?.name === 'NotAllowedError' ? '点击继续播放' : '暂不可播放，点击重试',
-      )
-    })
+    startPlayback(audio)
   },
   { flush: 'post' },
 )
@@ -306,14 +379,17 @@ const onKeydown = (e: KeyboardEvent) => {
 
 onMounted(() => {
   window.addEventListener('pagehide', persist)
+  window.addEventListener('pageshow', resumePlayback)
+  document.addEventListener('visibilitychange', resumePlayback)
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('pointerdown', onDocumentPointerDown)
 })
 
 onUnmounted(() => {
   persist()
-  audioRef.value?.pause()
   window.removeEventListener('pagehide', persist)
+  window.removeEventListener('pageshow', resumePlayback)
+  document.removeEventListener('visibilitychange', resumePlayback)
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   if (sleepTimer) clearInterval(sleepTimer)
@@ -707,10 +783,9 @@ onUnmounted(() => {
     <!-- Audio element -->
     <audio
       ref="audioRef"
-      :key="music.playbackId"
-      :src="music.songUrl || undefined"
+      :loop="music.nextSong?.id === music.activeSong.id"
       @timeupdate="onTimeUpdate"
-      @ended="$event.currentTarget === audioRef && music.playNext(true)"
+      @ended="advanceIfEnded"
       @pause="onPause"
       @loadedmetadata="onAudioLoaded"
       @playing="onPlaying"

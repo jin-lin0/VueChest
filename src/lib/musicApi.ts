@@ -32,6 +32,7 @@ export const MUSIC_ENDPOINTS = {
   // 播放地址：后端 302 跳转到 CDN 直链，因此这里必须给绝对地址，
   // 否则 <audio src> 会去前端域而不是后端。
   songUrl: (id: string, br = 320000) => `${BACKEND}/api/netease/song/stream?id=${id}&br=${br}`,
+  songSource: (id: string) => `/api/netease/song/source?id=${encodeURIComponent(id)}`,
   // Web Audio 需要读取音频字节，由后端读取 CDN 后返回。
   songAudio: (id: string) => `/api/netease/song/audio?id=${encodeURIComponent(id)}`,
 }
@@ -192,6 +193,15 @@ export const musicApi = {
   // 返回可直接作为 <audio src> 的地址（后端 302 跳转到 CDN 直链）
   songUrlPath(id: string, br = 320000) {
     return MUSIC_ENDPOINTS.songUrl(id, br)
+  },
+  async songSource(id: string, signal: AbortSignal) {
+    const response = await fetch(BACKEND + MUSIC_ENDPOINTS.songSource(id), { signal })
+    if (!response.ok) throw new Error(`Music API error: ${response.status}`)
+    const { url } = await response.json()
+    const source = new URL(url)
+    if (source.protocol !== 'https:' || source.username || source.password)
+      throw new Error('无效的播放地址')
+    return source
   },
   async songAudio(id: string, signal: AbortSignal) {
     const response = await fetch(BACKEND + MUSIC_ENDPOINTS.songAudio(id), { signal })

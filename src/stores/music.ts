@@ -431,19 +431,32 @@ export const useMusicStore = defineStore('music', () => {
     currentTime.value = duration.value = 0
   }
 
-  function playNext(ended = false) {
+  // 预取和切歌共用同一次随机选择，队列或播放模式变化时重新计算。
+  const nextInQueue = computed(() => {
     const queue = playlist.value
-    if (!queue.length) return
-    let next = queue.findIndex((item) => item.id === nextId.value)
-    if (next < 0) {
-      if (playMode.value === 'random' && queue.length > 1)
-        next =
-          (currentIndex.value + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length
-      else if (ended && playMode.value === 'single' && currentIndex.value >= 0)
-        next = currentIndex.value
-      else next = (currentIndex.value + 1) % queue.length
+    if (!queue.length) return null
+    if (nextId.value) {
+      const requested = queue.find((item) => item.id === nextId.value)
+      if (requested) return requested
     }
-    void playSong(queue[next])
+    const index = currentIndex.value
+    if (playMode.value === 'random' && queue.length > 1) {
+      const count = index < 0 ? queue.length : queue.length - 1
+      return queue[(index + 1 + Math.floor(Math.random() * count)) % queue.length]
+    }
+    return queue[(index + 1) % queue.length]
+  })
+
+  // 单曲循环只影响自然播完，显式点播和手动切歌仍按队列走。
+  const nextSong = computed(() =>
+    playMode.value === 'single' && !nextId.value && currentSong.value
+      ? currentSong.value
+      : nextInQueue.value,
+  )
+
+  function playNext(ended = false) {
+    const next = ended ? nextSong.value : nextInQueue.value
+    if (next) void playSong(next)
   }
 
   function playPrev() {
@@ -1134,6 +1147,7 @@ export const useMusicStore = defineStore('music', () => {
     groupsLoaded,
     isSyncingFavorites,
     currentSong,
+    nextSong,
     currentLyricIndex,
     isFavorite,
     searchSongs,
