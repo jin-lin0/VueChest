@@ -1,22 +1,57 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useStockStore } from '@/stores/stock'
 import { correlation, normalizePerformance, type CompareSeries } from '../portfolio'
 import ResearchLineChart, { type ResearchSeries } from './ResearchLineChart.vue'
 import { useToast } from '@/composables/useToast'
-import { instrumentKey } from '../model'
+import CustomSelect from '@/components/common/CustomSelect.vue'
+import { getStorage, setStorage } from '@/lib/storage'
+import { STORAGE_KEYS } from '@/config/storage-keys'
+import { instrumentKey, resolveInstrument, isStockReference, type SearchResult } from '../model'
 
 defineOptions({ name: 'StockComparePanel' })
 
+const props = defineProps<{ addition: SearchResult | null }>()
+const emit = defineEmits<{ search: []; consumed: [] }>()
 const stock = useStockStore()
 const { addToast } = useToast()
-const selection = ref<string[]>([])
+const periods = [20, 60, 120, 250]
+const saved = getStorage<{ base: string; items: SearchResult[]; days: number }>(
+  STORAGE_KEYS.STOCK_COMPARE,
+)
+const restore = saved?.base === stock.formattedCode && Array.isArray(saved.items)
+const extras = ref<SearchResult[]>(restore ? saved.items.filter(isStockReference).slice(0, 4) : [])
+const selection = ref<string[]>(
+  restore ? extras.value.map(instrumentKey) : stock.formattedCode ? [stock.formattedCode] : [],
+)
+const days = ref(saved && periods.includes(saved.days) ? saved.days : 120)
+const intervals = periods.map((value) => ({ value, label: '近 ' + value + ' 个交易日' }))
 const series = ref<CompareSeries[]>([])
 const correlations = ref<Record<string, number | null>>({})
 const loading = ref(false)
 
+watch(
+  [days, selection],
+  () => {
+    const items = selection.value.map((symbol) => {
+      const item = candidates.value.find((c) => c.code === symbol)
+      const meta = resolveInstrument(symbol)
+      return { ...meta, name: item?.name || meta.name }
+    })
+    setStorage(STORAGE_KEYS.STOCK_COMPARE, { base: stock.formattedCode, items, days: days.value })
+    series.value = []
+    correlations.value = {}
+  },
+  { deep: true },
+)
 const candidates = computed(() => {
-  const items = [...stock.favorites, ...stock.recentStocks, ...stock.positions]
+  const items = [
+    ...extras.value,
+    ...(stock.selectedInstrument ? [stock.selectedInstrument] : []),
+    ...stock.favorites,
+    ...stock.recentStocks,
+    ...stock.positions,
+  ]
   return [
     ...new Map(
       items.map((item) => [instrumentKey(item), { code: instrumentKey(item), name: item.name }]),
@@ -50,6 +85,22 @@ function toggle(code: string) {
   selection.value.push(code)
 }
 
+watch(
+  () => props.addition,
+  (item) => {
+    if (!item) return
+    emit('consumed')
+    if (loading.value) {
+      addToast('info', '对比加载中，请稍后再添加')
+      return
+    }
+    const symbol = instrumentKey(item)
+    if (!candidates.value.some((c) => c.code === symbol)) extras.value.push(item)
+    if (!selection.value.includes(symbol)) toggle(symbol)
+  },
+  { immediate: true },
+)
+
 async function run() {
   if (selection.value.length < 2) {
     addToast('warning', '请至少选择 2 只股票')
@@ -72,8 +123,11 @@ async function run() {
       new Set(rows[0].data.map((item) => item.date)),
     )
     if (commonDates.size < 4) throw new Error('共同交易日不足，无法对比')
+    const interval = new Set([...commonDates].sort().slice(-days.value))
     rows.forEach((row) => {
-      row.data = row.data.filter((item) => commonDates.has(item.date))
+      row.data = row.data
+        .filter((item) => interval.has(item.date))
+        .sort((a, b) => a.date.localeCompare(b.date))
     })
     series.value = rows.map((row) => {
       const item = candidates.value.find((candidate) => candidate.code === row.code)
@@ -96,11 +150,19 @@ async function run() {
     <header class="panel-heading">
       <div>
         <h2>多股票对比</h2>
-        <p>对齐最多250根已收盘前复权日线，从共同起点归一化为100；相关性按同区间收益率计算。</p>
+
         <p v-if="series.length">
-          {{ series[0].points[0]?.date }} 至 {{ series[0].points.at(-1)?.date }}
+          {{ series[0].points[0]?.date }} 至 {{ series[0].points.at(-1)?.date }} ·
+          {{ series[0].points.length }} 个共同交易日
         </p>
       </div>
+      <CustomSelect
+        v-model="days"
+        :options="intervals"
+        :disabled="loading"
+        width="154px"
+        aria-label="对比区间"
+      />
       <button :disabled="loading || selection.length < 2" @click="run">
         {{ loading ? '加载中…' : '开始对比' }}
       </button>
@@ -111,11 +173,13 @@ async function run() {
         :key="item.code"
         :disabled="loading"
         :class="{ active: selection.includes(item.code) }"
+        :aria-pressed="selection.includes(item.code)"
         @click="toggle(item.code)"
       >
         <strong>{{ item.name }}</strong
         ><small>{{ item.code }}</small>
       </button>
+      <button :disabled="loading" @click="emit('search')">＋ 添加标的</button>
     </div>
     <ResearchLineChart v-if="chartSeries.length" :series="chartSeries" :height="330" />
     <div v-if="series.length" class="compare-metrics">
@@ -139,13 +203,21 @@ async function run() {
         </span>
       </article>
     </div>
-    <div v-else class="panel-empty">选择2–4只自选、持仓或最近研究的股票</div>
+    <div v-else class="panel-empty">
+      {{
+        loading
+          ? '对比中…'
+          : selection.length < 2
+            ? '至少选择 2 个标的'
+            : '已选 ' + selection.length + ' 个标的'
+      }}
+    </div>
   </section>
 </template>
 
 <style scoped>
 .stock-panel {
-  min-height: 560px;
+  min-width: 0;
   border: 1px solid var(--border-light);
   border-radius: 20px;
   padding: 20px;
@@ -153,6 +225,7 @@ async function run() {
   box-shadow: 0 10px 36px rgba(15, 23, 42, 0.055);
 }
 .panel-heading {
+  flex-wrap: wrap;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -235,7 +308,7 @@ async function run() {
 }
 .panel-empty {
   display: grid;
-  min-height: 300px;
+  min-height: 146px;
   place-items: center;
   color: var(--text-muted);
 }
@@ -254,6 +327,13 @@ async function run() {
   }
 }
 @media (max-width: 520px) {
+  .panel-heading {
+    align-items: center;
+    gap: 12px;
+  }
+  .panel-heading > div:first-child {
+    flex-basis: 100%;
+  }
   .stock-panel {
     padding: 15px;
   }

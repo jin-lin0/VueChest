@@ -34,7 +34,7 @@ const router = createRouter({
       path: '/stock',
       name: 'stock',
       component: () => import('../apps/stock/App.vue'),
-      meta: { title: '股票分析' },
+      meta: { title: '股票研究' },
     },
     {
       path: '/bilibili-subtitle',

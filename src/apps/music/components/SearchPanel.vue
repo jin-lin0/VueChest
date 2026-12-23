@@ -1,372 +1,219 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { useMusicStore } from '@/stores'
-import Skeleton from '@/components/common/Skeleton.vue'
-import { debounce } from '@/utils/common'
-import FavoriteMenu from './FavoriteMenu.vue'
-
-defineOptions({ name: 'SearchPanel' })
-
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { Search, X } from '@lucide/vue'
+import { useMusicStore } from '@/stores/music'
 const music = useMusicStore()
-
-const searchInput = ref('')
-const suggestVisible = ref(false)
-
-const onInput = debounce(() => {
-  const q = searchInput.value.trim()
-  if (q) {
-    music.fetchSearchSuggest(q)
-    suggestVisible.value = true
-  } else {
-    music.clearSuggestions()
-    suggestVisible.value = false
-  }
-}, 300)
-
-const doSearch = () => {
-  const q = searchInput.value.trim()
-  if (q) {
-    music.searchSongs(q)
-    suggestVisible.value = false
-  }
-}
-
-const hasSuggestions = computed(
-  () =>
-    music.searchSuggestions.songs.length > 0 ||
-    music.searchSuggestions.artists.length > 0 ||
-    music.searchSuggestions.albums.length > 0,
+const emit = defineEmits<{ search: []; clear: [] }>()
+const keyword = ref('')
+const root = ref<HTMLElement>()
+const open = ref(false)
+let timer: ReturnType<typeof setTimeout>
+const sections = computed(() =>
+  [
+    {
+      name: '歌曲',
+      items: music.searchSuggestions.songs,
+      select: (id: string, name: string) => submit(name),
+    },
+    { name: '歌手', items: music.searchSuggestions.artists, select: music.openArtist },
+    { name: '专辑', items: music.searchSuggestions.albums, select: music.openAlbum },
+  ].filter((x) => x.items.length),
 )
-
-const showSuggest = computed(
-  () => suggestVisible.value && searchInput.value.trim().length > 0 && hasSuggestions.value,
-)
-
-const onSuggestSong = (item: { id: string; name: string }) => {
-  searchInput.value = item.name
-  music.searchSongs(item.name)
-  suggestVisible.value = false
+function close() {
+  open.value = false
+  clearTimeout(timer)
+  music.clearSuggestions()
 }
-
-const onSuggestArtist = (item: { id: string; name: string }) => {
-  music.openArtist(item.id)
-  suggestVisible.value = false
+function clear() {
+  reset()
+  emit('clear')
 }
-
-const onSuggestAlbum = (item: { id: string; name: string }) => {
-  music.openAlbum(item.id)
-  suggestVisible.value = false
+function choose(section: (typeof sections.value)[number], item: { id: string; name: string }) {
+  close()
+  section.select(item.id, item.name)
 }
-
-const onHotClick = (h: { searchWord: string }) => {
-  searchInput.value = h.searchWord
-  music.searchSongs(h.searchWord)
+function reset() {
+  close()
+  keyword.value = ''
 }
-
-const onBlur = () => {
-  // 延迟收起联想，避免点击联想项前下拉先消失
-  setTimeout(() => (suggestVisible.value = false), 150)
+defineExpose({ reset })
+function suggest() {
+  clearTimeout(timer)
+  music.clearSuggestions()
+  open.value = true
+  if (keyword.value.trim()) timer = setTimeout(() => music.fetchSearchSuggest(keyword.value), 240)
 }
-
-const onHistoryClick = (item: string) => {
-  searchInput.value = item
-  music.searchSongs(item)
+function submit(value: string) {
+  if (!value.trim()) return
+  close()
+  keyword.value = value.trim()
+  emit('search')
+  music.searchSongs(value)
 }
-
+function outside(e: Event) {
+  if (!root.value?.contains(e.target as Node)) close()
+}
 onMounted(() => {
   music.fetchHotSearches()
+  document.addEventListener('pointerdown', outside)
+})
+onBeforeUnmount(() => {
+  close()
+  document.removeEventListener('pointerdown', outside)
 })
 </script>
-
 <template>
-  <div class="search-panel">
-    <!-- 搜索框 -->
-    <div class="search-bar">
+  <div
+    ref="root"
+    class="search"
+    @keydown.esc="close"
+    @focusout="$event.relatedTarget && !root?.contains($event.relatedTarget as Node) && close()"
+  >
+    <form @submit.prevent="submit(keyword)">
+      <button class="ms-icon" aria-label="搜索"><Search :size="18" /></button>
       <input
-        v-model="searchInput"
-        class="search-input"
-        type="text"
-        placeholder="搜索歌曲、歌手、专辑..."
-        @input="onInput"
-        @keydown.enter="doSearch"
-        @focus="suggestVisible = true"
-        @blur="onBlur"
+        v-model="keyword"
+        aria-label="搜索歌曲、歌手或专辑"
+        placeholder="搜索歌曲、歌手或专辑"
+        @focus="suggest"
+        @click="!open && suggest()"
+        @input="suggest"
       />
-
-      <!-- 联想下拉 -->
-      <div v-if="showSuggest" class="suggest-dropdown">
-        <template v-if="music.searchSuggestions.songs.length > 0">
-          <div class="suggest-group-title">单曲</div>
-          <div
-            v-for="item in music.searchSuggestions.songs"
-            :key="'s-' + item.id"
-            class="suggest-item"
-            @mousedown.prevent="onSuggestSong(item)"
+      <button v-if="keyword" type="button" class="ms-icon" aria-label="清空搜索" @click="clear">
+        <X :size="16" />
+      </button>
+    </form>
+    <div
+      v-if="
+        open &&
+        (keyword.trim() ? sections.length : music.searchHistory.length || music.hotSearches.length)
+      "
+      class="results vc-scrollbar"
+    >
+      <template v-if="keyword.trim()">
+        <div v-for="section in sections" :key="section.name">
+          <strong>{{ section.name }}</strong>
+          <button
+            v-for="item in section.items.slice(0, 5)"
+            :key="item.id"
+            class="result"
+            @click="choose(section, item)"
           >
-            <span class="suggest-name">{{ item.name }}</span>
-            <span v-if="item.extra" class="suggest-extra">{{ item.extra }}</span>
-          </div>
-        </template>
-
-        <template v-if="music.searchSuggestions.artists.length > 0">
-          <div class="suggest-group-title">歌手</div>
-          <div
-            v-for="item in music.searchSuggestions.artists"
-            :key="'a-' + item.id"
-            class="suggest-item"
-            @mousedown.prevent="onSuggestArtist(item)"
+            {{ item.name }} <small>{{ item.extra }}</small>
+          </button>
+        </div>
+      </template>
+      <template v-else>
+        <template v-if="music.searchHistory.length"
+          ><strong>搜索历史<button @click="music.clearSearchHistory">清空</button></strong>
+          <div class="chips">
+            <span v-for="q in music.searchHistory" :key="q"
+              ><button @click="submit(q)">{{ q }}</button
+              ><button aria-label="移除搜索记录" @click="music.removeSearchHistory(q)">
+                <X :size="12" /></button
+            ></span></div
+        ></template>
+        <template v-if="music.hotSearches.length"
+          ><strong>热门搜索</strong>
+          <button
+            v-for="(hot, index) in music.hotSearches.slice(0, 10)"
+            :key="hot.searchWord"
+            class="result"
+            @click="submit(hot.searchWord)"
           >
-            <img v-if="item.picUrl" :src="item.picUrl" class="suggest-avatar" alt="" />
-            <span class="suggest-name">{{ item.name }}</span>
-          </div>
-        </template>
-
-        <template v-if="music.searchSuggestions.albums.length > 0">
-          <div class="suggest-group-title">专辑</div>
-          <div
-            v-for="item in music.searchSuggestions.albums"
-            :key="'al-' + item.id"
-            class="suggest-item"
-            @mousedown.prevent="onSuggestAlbum(item)"
-          >
-            <span class="suggest-name">{{ item.name }}</span>
-            <span v-if="item.extra" class="suggest-extra">{{ item.extra }}</span>
-          </div>
-        </template>
-      </div>
-    </div>
-
-    <!-- 主体区 -->
-    <div v-if="music.isSearching" class="ms-loading ms-skel">
-      <Skeleton :width="160" :height="14" text />
-      <Skeleton :width="120" :height="14" text />
-    </div>
-
-    <template v-else-if="music.searchResults.length > 0">
-      <div class="result-head">共 {{ music.searchResults.length }} 首</div>
-      <div class="ms-song-list">
-        <div
-          v-for="(song, index) in music.searchResults"
-          :key="song.id"
-          class="ms-song-item"
-          :class="{ playing: music.activeSong?.id === song.id }"
-          @click="music.playSong(song, music.searchResults)"
+            <small>{{ index + 1 }}</small> {{ hot.searchWord }}
+          </button></template
         >
-          <span class="ms-song-index">{{ index + 1 }}</span>
-          <img
-            v-if="song.coverUrl"
-            :src="song.coverUrl + '?param=100y100'"
-            class="ms-song-cover"
-            alt=""
-          />
-          <div v-else class="ms-song-cover ms-cover-ph">♪</div>
-          <div class="ms-song-info">
-            <div class="ms-song-name">
-              {{ song.name }}
-              <span v-if="song.sq" class="ms-tag ms-tag-sq">SQ</span>
-              <span v-if="song.fee === 1" class="ms-tag ms-tag-vip">VIP</span>
-              <span v-if="song.mvId" class="ms-tag ms-tag-mv">MV</span>
-            </div>
-            <div class="ms-song-artist">
-              <span
-                v-if="song.artistId"
-                class="ms-link"
-                @click.stop="music.openArtist(song.artistId)"
-                >{{ song.artists }}</span
-              >
-              <span v-else>{{ song.artists }}</span>
-              <template v-if="song.albumId">
-                -
-                <span class="ms-link" @click.stop="music.openAlbum(song.albumId)">{{
-                  song.album
-                }}</span>
-              </template>
-              <template v-else> - {{ song.album }}</template>
-            </div>
-          </div>
-          <span v-if="song.duration" class="ms-song-duration">{{
-            music.formatDuration(song.duration)
-          }}</span>
-          <FavoriteMenu :song="song" />
-        </div>
-      </div>
-    </template>
-
-    <div v-else-if="music.searchQuery" class="ms-empty">未找到相关歌曲</div>
-
-    <template v-else>
-      <!-- 热搜榜 -->
-      <div class="ms-section">
-        <div class="ms-section-head">
-          <div class="ms-section-title"><span class="ms-accent-bar"></span>热门搜索</div>
-        </div>
-        <div class="ms-chips">
-          <div
-            v-for="h in music.hotSearches"
-            :key="h.searchWord"
-            class="ms-chip"
-            @click="onHotClick(h)"
-          >
-            <img v-if="h.iconUrl" :src="h.iconUrl" class="hot-icon" alt="" />
-            <span>{{ h.searchWord }}</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 搜索历史 -->
-      <div v-if="music.searchHistory.length > 0" class="ms-section">
-        <div class="ms-section-head">
-          <div class="ms-section-title"><span class="ms-accent-bar"></span>搜索历史</div>
-          <button class="ms-section-more" @click="music.clearSearchHistory()">清空</button>
-        </div>
-        <div class="ms-chips">
-          <div
-            v-for="item in music.searchHistory"
-            :key="item"
-            class="ms-chip history-chip"
-            @click="onHistoryClick(item)"
-          >
-            <span class="history-word">{{ item }}</span>
-            <span class="history-remove" @click.stop="music.removeSearchHistory(item)">×</span>
-          </div>
-        </div>
-      </div>
-    </template>
+      </template>
+    </div>
   </div>
 </template>
-
 <style scoped>
-.search-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-/* 搜索框 */
-.search-bar {
+.search {
+  flex: 1;
+  max-width: 540px;
+  min-width: 0;
   position: relative;
 }
-
-.search-input {
-  width: 100%;
-  border-radius: 28px;
-  padding: 12px 20px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  color: var(--text);
-  font-size: var(--font-size-body-lg);
+form {
+  display: flex;
+  align-items: center;
+  background: var(--bg-subtle);
+  padding: 3px 6px;
+  border-radius: 14px;
+}
+form:focus-within {
+  box-shadow: 0 0 0 2px var(--accent-light);
+}
+input {
+  min-width: 0;
+  flex: 1;
+  background: none;
+  border: none;
   outline: none;
-  transition:
-    border-color 0.2s,
-    box-shadow 0.2s;
+  color: inherit;
+  font-size: var(--font-size-body);
 }
-
-.search-input::placeholder {
-  color: var(--text-dim);
-}
-
-.search-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(108, 92, 231, 0.15);
-}
-
-/* 联想下拉 */
-.suggest-dropdown {
+.results {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
   right: 0;
-  z-index: 20;
-  background: var(--bg-popover, #181826);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
-  padding: 8px;
-  max-height: 360px;
-  overflow-y: auto;
+  max-height: 65dvh;
+  overflow: auto;
+  border: 1px solid var(--border-light);
+  border-radius: 16px;
+  padding: 12px;
+  background: var(--bg-elevated);
+  box-shadow: 0 12px 38px #0002;
 }
-
-.suggest-group-title {
-  font-size: var(--font-size-small);
-  color: var(--text-dim);
-  padding: 6px 12px 4px;
-  font-weight: 600;
-}
-
-.suggest-item {
+strong {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  color: var(--text);
-  transition: background 0.18s;
-}
-
-.suggest-item:hover {
-  background: var(--bg-card-hover);
-}
-
-.suggest-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.suggest-extra {
+  justify-content: space-between;
   font-size: var(--font-size-small);
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-
-.suggest-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  object-fit: cover;
-  flex-shrink: 0;
-  background: var(--bg-card);
-}
-
-/* 结果头部 */
-.result-head {
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-  margin-bottom: 10px;
-}
-
-/* 热搜图标 / 历史 */
-.hot-icon {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  flex-shrink: 0;
-}
-
-.history-chip {
-  display: inline-flex;
   align-items: center;
+  padding: 9px;
+}
+.results button {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 8px;
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+.result {
+  width: 100%;
+  text-align: left;
+}
+.results button:hover {
+  background: var(--bg-hover);
+  color: var(--accent-text);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
-
-.history-word {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.chips span {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-subtle);
+  border-radius: 10px;
 }
-
-.history-remove {
-  font-size: var(--font-size-body-lg);
-  line-height: 1;
-  color: var(--text-dim);
-  cursor: pointer;
-  transition: color 0.2s;
+small {
+  color: var(--text-muted);
+  margin: 0 4px;
 }
-
-.history-remove:hover {
-  color: var(--accent-light);
+@media (max-width: 640px) {
+  .results {
+    left: -40px;
+    right: -68px;
+  }
+  input {
+    font-size: var(--font-size-small);
+  }
 }
 </style>

@@ -57,6 +57,7 @@ export const useStockStore = defineStore('stock', () => {
   const isSearching = ref(false)
   const showSearchResults = ref(false)
   const marketOverview = ref<MarketIndex[]>([])
+  const marketFetchedAt = ref(0)
   const marketError = ref('')
   const isMarketLoading = ref(false)
   const researchSummary = ref<StockResearchSummary | null>(null)
@@ -170,6 +171,7 @@ export const useStockStore = defineStore('stock', () => {
     marketError.value = ''
     try {
       marketOverview.value = await readMarketOverview()
+      marketFetchedAt.value = Date.now()
     } catch {
       marketError.value = '大盘行情加载失败，请重试'
     } finally {
@@ -432,6 +434,7 @@ export const useStockStore = defineStore('stock', () => {
     isSearching,
     showSearchResults,
     marketOverview,
+    marketFetchedAt,
     marketError,
     isMarketLoading,
     researchSummary,

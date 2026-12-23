@@ -12,6 +12,7 @@ defineOptions({ name: 'StockJournalPanel' })
 const stock = useStockStore()
 const { addToast } = useToast()
 const noteDraft = ref('')
+const snapshot = computed(() => stock.snapshots[stock.formattedCode])
 const direction = ref<PriceAlert['direction']>('above')
 const directionOptions: SelectOption[] = [
   { value: 'above', label: '价格高于' },
@@ -32,8 +33,8 @@ watch(
 )
 
 function saveNote() {
-  if (!stock.stockCode) return
-  stock.setResearchNote(stock.formattedCode, noteDraft.value)
+  if (!stock.result) return
+  stock.setResearchNote(stock.formattedCode, noteDraft.value, stock.result)
   addToast('success', '研究笔记已保存')
 }
 
@@ -60,12 +61,17 @@ function createAlert() {
         <div><h2>研究笔记</h2></div>
         <button @click="saveNote">保存笔记</button>
       </header>
-      <textarea
-        v-model="noteDraft"
-        rows="16"
-        placeholder="记录投资逻辑、关键假设、证伪条件、计划观察的指标……"
-      ></textarea>
-      <p>建议写下“为什么关注”和“什么情况说明判断错了”，方便日后复盘。</p>
+      <div v-if="snapshot" class="snapshot">
+        <strong>保存时行情</strong><small>{{ snapshot.asOf || '行情时间未知' }}</small>
+        <b>{{ formatPrice(snapshot.close, stock.pricePrecision) }}</b>
+        <span>{{
+          snapshot.changePercent == null ? '—' : formatPrice(snapshot.changePercent) + '%'
+        }}</span>
+        <span>最高 {{ formatPrice(snapshot.high, stock.pricePrecision) }}</span>
+        <span>最低 {{ formatPrice(snapshot.low, stock.pricePrecision) }}</span>
+      </div>
+      <textarea v-model="noteDraft" rows="12" aria-label="研究笔记"></textarea>
+      <p v-if="snapshot">上次保存 {{ new Date(snapshot.savedAt).toLocaleString('zh-CN') }}</p>
     </article>
     <article class="workspace-card alert-card">
       <header class="card-header">
@@ -114,6 +120,26 @@ function createAlert() {
 </template>
 
 <style scoped>
+.snapshot {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+  background: var(--bg-subtle);
+  padding: 12px 14px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.snapshot small {
+  color: var(--text-muted);
+  margin-right: auto;
+}
+.snapshot b {
+  font-size: var(--font-size-heading);
+  color: var(--text-primary);
+}
 .journal-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(340px, 0.8fr);

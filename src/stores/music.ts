@@ -48,10 +48,18 @@ export const useMusicStore = defineStore('music', () => {
 
   const searchQuery = ref('')
   const searchResults = ref<Song[]>([])
+  const searchFailed = ref(false)
   const isSearching = ref(false)
 
   // Player state
   const playlist = ref<Song[]>(getStorage<Song[]>(STORAGE_KEYS.MUSIC_QUEUE, []) || [])
+  type Progress = { song: Song; seconds: number; duration: number }
+  const progress = ref(getStorage<Progress>(STORAGE_KEYS.MUSIC_PROGRESS))
+  const playbackId = ref(0)
+  const playbackError = ref('')
+  const showLyrics = ref(false)
+  // 手动指定的下一首优先于随机和单曲循环，播放后即消费。
+  const nextId = ref('')
   const currentIndex = ref(-1)
   const activeSong = ref<Song | null>(null)
   const isPlaying = ref(false)
@@ -255,6 +263,7 @@ export const useMusicStore = defineStore('music', () => {
     const q = keyword.trim()
     if (!q) return
     const isCurrent = beginSearch()
+    searchFailed.value = false
     isSearching.value = true
     searchQuery.value = q
     addSearchHistory(q)
@@ -268,6 +277,7 @@ export const useMusicStore = defineStore('music', () => {
       console.error('Search failed:', e)
       // 过期请求的失败与当前结果无关，不能把已经拿到的新结果清空
       if (!isCurrent()) return
+      searchFailed.value = true
       searchResults.value = []
     } finally {
       // 过期请求结束时还有更新的请求在飞，转圈要继续
@@ -281,112 +291,171 @@ export const useMusicStore = defineStore('music', () => {
     try {
       const data = await musicApi.playlistTracks(playlistId)
       if (!isCurrent()) return
-      const newPlaylist = (data || []).map(parseNeteaseSong)
+      const tracks = (data || []).map(parseNeteaseSong)
+      const newPlaylist = [...new Map(tracks.map((song) => [song.id, song])).values()]
       const playingSongId = activeSong.value?.id
+      if (!newPlaylist.length) {
+        addToast('warning', '歌单暂无可播放歌曲')
+        return false
+      }
+      nextId.value = ''
       playlist.value = newPlaylist
 
       if (playingSongId) {
         // 正在播放歌曲时，尝试在新列表中找到同一首歌
         const idx = newPlaylist.findIndex((s) => s.id === playingSongId)
         currentIndex.value = idx >= 0 ? idx : -1
-      } else if (newPlaylist.length > 0) {
-        currentIndex.value = 0
-      }
-    } catch (e) {
-      console.error('Load playlist failed:', e)
+      } else currentIndex.value = -1
+      return true
+    } catch {
+      if (isCurrent()) addToast('error', '歌单加载失败，请重试')
+      return false
     }
   }
 
-  const getLyrics = async (song: Song) => {
+  function saveProgress() {
+    const song = activeSong.value
+    if (!song || playbackError.value || !Number.isFinite(currentTime.value)) return
+    const seconds =
+      duration.value && currentTime.value >= duration.value - 1 ? 0 : Math.max(0, currentTime.value)
+    progress.value = { song, seconds, duration: duration.value }
+    setStorage(STORAGE_KEYS.MUSIC_PROGRESS, progress.value)
+  }
+
+  function moveSong(from: number, to: number) {
+    const list = playlist.value
+    if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return
+    const anchor = activeSong.value || currentSong.value
+    list.splice(to, 0, ...list.splice(from, 1))
+    currentIndex.value = anchor ? list.findIndex((item) => item.id === anchor.id) : -1
+    nextId.value = ''
+  }
+
+  function queueNext(song: Song) {
+    if (song.id === activeSong.value?.id) return
+    beginPlaylistTracks()
+    const others = playlist.value.filter((item) => item.id !== song.id)
+    const current = others.findIndex((item) => item.id === activeSong.value?.id)
+    others.splice(current + 1, 0, song)
+    playlist.value = others
+    currentIndex.value = current
+    nextId.value = song.id
+    addToast('success', '已设为下一首')
+  }
+
+  function appendSongs(songs: Song[]) {
+    beginPlaylistTracks()
+    const ids = new Set(playlist.value.map((item) => item.id))
+    let count = 0
+    for (const song of songs) {
+      if (ids.has(song.id)) continue
+      ids.add(song.id)
+      playlist.value.push(song)
+      count++
+    }
+    addToast('success', count ? '已加入 ' + count + ' 首' : '歌曲已在队列中')
+  }
+
+  async function getLyrics(song: Song, ticket: number) {
     try {
       const text = await musicApi.lyric(song.id)
-      lyrics.value = parseLyrics(text)
+      if (ticket === playbackId.value) lyrics.value = parseLyrics(text)
     } catch {
-      lyrics.value = []
+      if (ticket === playbackId.value) lyrics.value = []
     }
   }
 
-  const playSong = async (song: Song, list?: Song[]) => {
-    if (list) {
-      playlist.value = [...list]
-      currentIndex.value = list.findIndex((s) => s.id === song.id)
-    } else {
-      const existIdx = playlist.value.findIndex((s) => s.id === song.id)
-      if (existIdx >= 0) {
-        currentIndex.value = existIdx
-      } else {
-        playlist.value.push(song)
-        currentIndex.value = playlist.value.length - 1
-      }
-    }
+  function failPlayback(message: string) {
+    playbackError.value = message
+    isPlaying.value = false
+    isLoadingUrl.value = false
+  }
 
+  async function playSong(song: Song, list?: Song[], seconds = 0) {
+    beginPlaylistTracks()
+    nextId.value = ''
+    if (list) playlist.value = [...new Map(list.map((item) => [item.id, item])).values()]
+    if (!playlist.value.some((item) => item.id === song.id)) playlist.value.push(song)
+    currentIndex.value = playlist.value.findIndex((item) => item.id === song.id)
+    const ticket = ++playbackId.value
     isLoadingUrl.value = true
+    playbackError.value = ''
+    songUrl.value = ''
+    lyrics.value = []
+    simiSongs.value = []
+    currentTime.value = Number.isFinite(seconds) ? Math.max(0, seconds) : 0
+    duration.value = 0
     activeSong.value = song
     playerBarVisible.value = true
+    try {
+      songUrl.value = musicApi.songUrlPath(song.id)
+    } catch {
+      songUrl.value = ''
+    }
+    if (!songUrl.value) {
+      failPlayback('无法获取播放地址')
+      return false
+    }
+    isPlaying.value = true
     playHistory.value = [song, ...playHistory.value.filter((item) => item.id !== song.id)].slice(
       0,
       80,
     )
     setStorage(STORAGE_KEYS.MUSIC_PLAY_HISTORY, playHistory.value)
-
-    try {
-      const url = musicApi.songUrlPath(song.id)
-
-      if (url) {
-        songUrl.value = url
-        isPlaying.value = true
-        getLyrics(song)
-        fetchSimiSongs(song.id)
-        isLoadingUrl.value = false
-        return true
-      }
-    } catch (e) {
-      console.error('Get song url failed:', e)
-    }
-
-    isLoadingUrl.value = false
-    return false
+    void getLyrics(song, ticket)
+    void fetchSimiSongs(song.id)
+    return true
   }
 
-  const togglePlay = () => {
-    isPlaying.value = !isPlaying.value
+  function togglePlay() {
+    if (activeSong.value && playbackError.value) {
+      void playSong(activeSong.value, undefined, currentTime.value)
+    } else if (activeSong.value) isPlaying.value = !isPlaying.value
+    else if (progress.value) void playSong(progress.value.song, undefined, progress.value.seconds)
+    else if (playlist.value.length) void playSong(playlist.value[0])
   }
 
-  const closePlayer = () => {
+  function closePlayer() {
+    saveProgress()
+    ++playbackId.value
+    void fetchSimiSongs('')
     playerBarVisible.value = false
+    isLoadingUrl.value = false
     isPlaying.value = false
+    showLyrics.value = false
+    playbackError.value = ''
     activeSong.value = null
     songUrl.value = ''
     currentIndex.value = -1
     lyrics.value = []
-    currentTime.value = 0
-    duration.value = 0
+    currentTime.value = duration.value = 0
   }
 
-  const playNext = () => {
-    if (playlist.value.length === 0) return
-    let next: number
-    if (playMode.value === 'random') {
-      next = Math.floor(Math.random() * playlist.value.length)
-    } else if (playMode.value === 'single') {
-      next = currentIndex.value
-    } else {
-      next = (currentIndex.value + 1) % playlist.value.length
+  function playNext(ended = false) {
+    const queue = playlist.value
+    if (!queue.length) return
+    let next = queue.findIndex((item) => item.id === nextId.value)
+    if (next < 0) {
+      if (playMode.value === 'random' && queue.length > 1)
+        next =
+          (currentIndex.value + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length
+      else if (ended && playMode.value === 'single' && currentIndex.value >= 0)
+        next = currentIndex.value
+      else next = (currentIndex.value + 1) % queue.length
     }
-    const song = playlist.value[next]
-    if (song) playSong(song)
+    void playSong(queue[next])
   }
 
-  const playPrev = () => {
-    if (playlist.value.length === 0) return
-    let prev: number
-    if (playMode.value === 'random') {
-      prev = Math.floor(Math.random() * playlist.value.length)
-    } else {
-      prev = (currentIndex.value - 1 + playlist.value.length) % playlist.value.length
-    }
-    const song = playlist.value[prev]
-    if (song) playSong(song)
+  function playPrev() {
+    const n = playlist.value.length
+    if (n === 0) return
+    const index =
+      playMode.value === 'random'
+        ? Math.floor(Math.random() * n)
+        : currentIndex.value < 0
+          ? n - 1
+          : (currentIndex.value + n - 1) % n
+    void playSong(playlist.value[index])
   }
 
   const setVolume = (v: number) => {
@@ -619,6 +688,58 @@ export const useMusicStore = defineStore('music', () => {
     }
   }
 
+  // 批量操作在整个异步期间绑定同一账号；云端批量加入后重新取回真实分组。
+  async function changeSongs(songs: Song[], remove = false, groupId?: number) {
+    const epoch = favoritesEpoch
+    const current = () => epoch === favoritesEpoch
+    const distinct = [...new Map(songs.map((song) => [song.id, song])).values()]
+    if (!distinct.length) return false
+    try {
+      if (auth.isAuthenticated && !groupsLoaded.value) await ensureFavoriteGroupsLoaded()
+      if (!current()) return false
+      if (auth.isAuthenticated && groupsLoaded.value) {
+        const group =
+          groupId == null ? getDefaultGroup() : favoriteGroups.value.find((g) => g.id === groupId)
+        if (!group) throw Error()
+        if (remove) {
+          for (const song of distinct) {
+            if (!current()) return false
+            await removeFromGroup(song.id, group.id)
+          }
+        } else {
+          for (let i = 0; i < distinct.length; i += MIGRATE_BATCH_SIZE) {
+            if (!current()) return false
+            await api.post('/api/music-favorites/groups/' + group.id + '/songs/batch', {
+              songs: distinct.slice(i, i + MIGRATE_BATCH_SIZE),
+            })
+          }
+          if (!current() || !(await loadFavoriteGroups())) throw Error()
+        }
+        if (!current()) return false
+        const saved = favoriteGroups.value.find((g) => g.id === group.id)
+        if (!saved || distinct.some((s) => saved.songs.some((item) => item.id === s.id) === remove))
+          throw Error()
+      } else {
+        const key = localFavoritesKey()
+        if (!key || groupId) throw Error()
+        await writeFavoriteStorage(async () => {
+          if (!current()) return
+          const map = new Map(readFavorites(key).map((song) => [song.id, song]))
+          distinct.forEach((song) => (remove ? map.delete(song.id) : map.set(song.id, song)))
+          const items = [...map.values()]
+          await applyStoragePatch({ [key]: items })
+          if (current()) localFavorites.value = favorites.value = items
+        })
+      }
+      if (!current()) return false
+      addToast('success', remove ? '已从歌单移除' : '已收藏到歌单')
+      return true
+    } catch {
+      if (current()) addToast('error', '部分歌曲未能保存，请重试')
+      return false
+    }
+  }
+
   const isInGroup = (songId: string, groupId: number) => {
     const g = favoriteGroups.value.find((x) => x.id === groupId)
     return !!g?.songs.some((s) => s.id === songId)
@@ -635,39 +756,33 @@ export const useMusicStore = defineStore('music', () => {
     playMode.value = modes[(idx + 1) % modes.length]
   }
 
-  const removeSongFromPlaylist = (index: number) => {
-    const removedSong = playlist.value[index]
-    playlist.value.splice(index, 1)
-    if (index < currentIndex.value) {
-      currentIndex.value--
-    } else if (index === currentIndex.value) {
-      if (playlist.value.length === 0) {
-        currentIndex.value = -1
-        songUrl.value = ''
-        isPlaying.value = false
-        activeSong.value = null
-      } else {
-        currentIndex.value = Math.min(currentIndex.value, playlist.value.length - 1)
-      }
-    }
-    // 如果移除的是当前播放歌曲且不在播放列表中了
-    if (removedSong && activeSong.value?.id === removedSong.id) {
-      const stillInList = playlist.value.some((s) => s.id === removedSong.id)
-      if (!stillInList) {
-        activeSong.value = null
-      }
-    }
+  function removeFromQueue(ids: string[]) {
+    const removed = new Set(ids)
+    const current = activeSong.value
+    const before = playlist.value
+    const index = currentIndex.value
+    if (removed.has(nextId.value)) nextId.value = ''
+    playlist.value = before.filter((song) => !removed.has(song.id))
+    if (current && removed.has(current.id)) {
+      const next =
+        before.slice(index + 1).find((song) => !removed.has(song.id)) || playlist.value[0]
+      if (isPlaying.value && next) void playSong(next)
+      else closePlayer()
+    } else currentIndex.value = playlist.value.findIndex((song) => song.id === current?.id)
   }
-
-  const clearPlaylist = () => {
+  function removeSongFromPlaylist(index: number) {
+    const song = playlist.value[index]
+    if (song) removeFromQueue([song.id])
+  }
+  function clearPlaylist() {
+    beginPlaylistTracks()
+    closePlayer()
+    nextId.value = ''
     playlist.value = []
-    currentIndex.value = -1
-    activeSong.value = null
-    songUrl.value = ''
-    isPlaying.value = false
   }
 
   const shufflePlaylist = () => {
+    nextId.value = ''
     const currentId = activeSong.value?.id
     const shuffled = [...playlist.value]
     for (let index = shuffled.length - 1; index > 0; index -= 1) {
@@ -678,15 +793,23 @@ export const useMusicStore = defineStore('music', () => {
     currentIndex.value = currentId ? shuffled.findIndex((item) => item.id === currentId) : -1
   }
 
+  function removeHistory(ids: string[]) {
+    const removed = new Set(ids)
+    playHistory.value = playHistory.value.filter((item) => !removed.has(item.id))
+    setStorage(STORAGE_KEYS.MUSIC_PLAY_HISTORY, playHistory.value)
+    if (progress.value && removed.has(progress.value.song.id)) {
+      progress.value = null
+      setStorage(STORAGE_KEYS.MUSIC_PROGRESS, null)
+    }
+  }
   const clearPlayHistory = () => {
+    progress.value = null
+    setStorage(STORAGE_KEYS.MUSIC_PROGRESS, null)
     playHistory.value = []
     setStorage(STORAGE_KEYS.MUSIC_PLAY_HISTORY, [])
   }
 
-  const removePlayHistoryItem = (songId: string) => {
-    playHistory.value = playHistory.value.filter((item) => item.id !== songId)
-    setStorage(STORAGE_KEYS.MUSIC_PLAY_HISTORY, playHistory.value)
-  }
+  const removePlayHistoryItem = (songId: string) => removeHistory([songId])
 
   // ===== Discover 发现页 =====
   const fetchDiscover = async () => {
@@ -947,6 +1070,17 @@ export const useMusicStore = defineStore('music', () => {
   }
 
   return {
+    searchFailed,
+    progress,
+    playbackId,
+    playbackError,
+    showLyrics,
+    saveProgress,
+    queueNext,
+    moveSong,
+    appendSongs,
+    changeSongs,
+    failPlayback,
     searchQuery,
     searchResults,
     isSearching,
@@ -1036,10 +1170,12 @@ export const useMusicStore = defineStore('music', () => {
     isInGroup,
     cyclePlayMode,
     removeSongFromPlaylist,
+    removeFromQueue,
     clearPlaylist,
     shufflePlaylist,
     clearPlayHistory,
     removePlayHistoryItem,
+    removeHistory,
     formatDuration,
     removeSearchHistory,
     clearSearchHistory,

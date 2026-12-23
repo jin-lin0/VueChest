@@ -21,7 +21,7 @@ const loading = ref(true)
 const error = ref('')
 
 const router = useRouter()
-// 知识中心仅从「股票查询」进入，返回即回到股票页
+// 知识中心仅从「股票研究」进入，返回即回到股票页
 function goBack() {
   if (window.history.length > 1) router.back()
   else router.push('/stock')
@@ -204,7 +204,7 @@ const confidenceLabel = (c: number) => {
 <template>
   <div class="kb">
     <header class="kb-header">
-      <button class="kb-back" @click="goBack" title="返回股票查询">← 返回</button>
+      <button class="kb-back" @click="goBack" title="返回股票研究">← 返回</button>
       <div class="kb-title">
         <span class="kb-logo">🧠</span>
         <div>

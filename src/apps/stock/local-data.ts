@@ -6,6 +6,8 @@ import {
   isStockReference,
   resolveInstrument,
   type FavoriteStock,
+  type WatchlistItem,
+  type StockResult,
   type PriceAlert,
   type InstrumentInput,
 } from './model'
@@ -17,10 +19,17 @@ function readRecords<T extends FavoriteStock>(key: string): T[] {
 }
 
 export function useStockLocalData(onChange: () => void) {
-  const favorites = ref(readRecords<FavoriteStock>(STORAGE_KEYS.STOCK_FAVORITES))
+  const favorites = ref(readRecords<WatchlistItem>(STORAGE_KEYS.STOCK_FAVORITES))
   const recentStocks = ref(readRecords<FavoriteStock>(STORAGE_KEYS.STOCK_RECENT))
   const positions = ref(readRecords<StockPosition>(STORAGE_KEYS.STOCK_POSITIONS))
   const alerts = ref(readRecords<PriceAlert>(STORAGE_KEYS.STOCK_ALERTS))
+  type NoteSnapshot = Pick<
+    StockResult,
+    'symbol' | 'name' | 'asOf' | 'close' | 'changePercent' | 'high' | 'low'
+  > & { savedAt: number }
+  const snapshots = ref(
+    getStorage<Record<string, NoteSnapshot>>(STORAGE_KEYS.STOCK_SNAPSHOTS, {}) || {},
+  )
   const notes = ref(getStorage<Record<string, string>>(STORAGE_KEYS.STOCK_NOTES, {}) || {})
   const isFavorite = (input: InstrumentInput) =>
     favorites.value.some((item) => instrumentKey(item) === instrumentKey(input))
@@ -36,9 +45,17 @@ export function useStockLocalData(onChange: () => void) {
     setStorage(STORAGE_KEYS.STOCK_FAVORITES, favorites.value)
     onChange()
   }
-  function reorderFavorites(items: FavoriteStock[]) {
+  function reorderFavorites(items: WatchlistItem[]) {
     favorites.value = items
     setStorage(STORAGE_KEYS.STOCK_FAVORITES, items)
+  }
+  function assignGroup(input: InstrumentInput, group: string) {
+    const symbol = instrumentKey(input)
+    reorderFavorites(
+      favorites.value.map((item) =>
+        item.symbol === symbol ? { ...item, group: group.trim().slice(0, 20) } : item,
+      ),
+    )
   }
   function recordRecent(input: InstrumentInput, name: string) {
     const meta = resolveInstrument(input)
@@ -109,15 +126,26 @@ export function useStockLocalData(onChange: () => void) {
     )
     setStorage(STORAGE_KEYS.STOCK_ALERTS, alerts.value)
   }
-  function setResearchNote(input: InstrumentInput, text: string) {
-    notes.value = { ...notes.value, [instrumentKey(input)]: text }
+  function setResearchNote(input: InstrumentInput, text: string, quote?: StockResult) {
+    const key = instrumentKey(input)
+    const next = { ...snapshots.value }
+    if (quote && text.trim()) {
+      if (key !== instrumentKey(quote)) throw Error('行情与笔记标的不一致')
+      const { symbol, name, asOf, close, changePercent, high, low } = quote
+      next[key] = { symbol, name, asOf, close, changePercent, high, low, savedAt: Date.now() }
+    } else delete next[key]
+    snapshots.value = next
+    notes.value = { ...notes.value, [key]: text }
     setStorage(STORAGE_KEYS.STOCK_NOTES, notes.value)
+    setStorage(STORAGE_KEYS.STOCK_SNAPSHOTS, next)
   }
   function getResearchNote(input: InstrumentInput) {
     return notes.value[instrumentKey(input)] ?? ''
   }
   return {
     favorites,
+    assignGroup,
+    snapshots,
     recentStocks,
     positions,
     alerts,

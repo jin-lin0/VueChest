@@ -514,3 +514,35 @@ describe('completed comparison data', () => {
     expect(await store.fetchCompletedDailyData('sh600000')).toHaveLength(80)
   })
 })
+
+describe('自选分组与研究快照', () => {
+  it('按完整代码分组，调序和行情更新保留分组', async () => {
+    const store = useStockStore()
+    store.addFavorite('sh000001', '上证指数')
+    store.addFavorite('sz000001', '银行')
+    store.assignGroup('sh000001', ' 指数 ')
+    store.reorderFavorites([...store.favorites].reverse())
+    await store.refreshQuotes()
+    expect(store.favorites.map((item) => [item.symbol, item.group])).toEqual([
+      ['sz000001', undefined],
+      ['sh000001', '指数'],
+    ])
+  })
+  it('笔记保存时冻结报价，不会被行情刷新改写，清空笔记移除快照', async () => {
+    const store = useStockStore()
+    await store.loadStock('sh000001')
+    const result = store.result!
+    store.setResearchNote('sh000001', '指数观察', result)
+    result.close = 500
+    expect(store.snapshots.sh000001).toMatchObject({
+      symbol: 'sh000001',
+      close: 10,
+      high: 11,
+      low: 8,
+    })
+    expect(() => store.setResearchNote('sz000001', '新记录', result)).toThrow()
+    expect(store.snapshots.sz000001).toBeUndefined()
+    store.setResearchNote('sh000001', '', result)
+    expect(store.snapshots.sh000001).toBeUndefined()
+  })
+})

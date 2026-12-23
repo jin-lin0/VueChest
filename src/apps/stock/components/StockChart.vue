@@ -10,6 +10,10 @@ import {
 } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, ISeriesMarkersPluginApi, Time } from 'lightweight-charts'
 import type { KlineData } from '../model'
+import { Maximize, Minimize } from '@lucide/vue'
+import { getStorage, setStorage } from '@/lib/storage'
+import { STORAGE_KEYS } from '@/config/storage-keys'
+import { useOverlay } from '@/composables/useOverlay'
 import { STOCK_COLORS } from '../config'
 import { sma } from '../research'
 import { minimumBarSpacing, recentLogicalRange } from '../chart-range'
@@ -58,6 +62,34 @@ let ma10Series: ISeriesApi<'Line'> | null = null
 let ma20Series: ISeriesApi<'Line'> | null = null
 let markersPlugin: ISeriesMarkersPluginApi<Time> | null = null
 
+const expanded = ref(false)
+const wrapper = ref<HTMLElement | null>(null)
+useOverlay({
+  isOpen: () => expanded.value,
+  element: () => wrapper.value,
+  onClose: () => {
+    expanded.value = false
+  },
+})
+const indicators = [
+  { key: 'ma5', label: 'MA5', series: () => ma5Series },
+  { key: 'ma10', label: 'MA10', series: () => ma10Series },
+  { key: 'ma20', label: 'MA20', series: () => ma20Series },
+  { key: 'volume', label: '成交量', series: () => volumeSeries },
+]
+const hidden = ref(getStorage<string[]>(STORAGE_KEYS.STOCK_CHART, []) || [])
+function applyVisibility() {
+  for (const item of indicators)
+    item.series()?.applyOptions({ visible: !hidden.value.includes(item.key) })
+}
+function toggle(key: string) {
+  hidden.value = hidden.value.includes(key)
+    ? hidden.value.filter((v) => v !== key)
+    : [...hidden.value, key]
+  setStorage(STORAGE_KEYS.STOCK_CHART, hidden.value)
+  applyVisibility()
+}
+let observer: ResizeObserver | undefined
 const initChart = () => {
   if (!chartContainer.value) return
 
@@ -72,7 +104,7 @@ const initChart = () => {
       horzLines: { color: c.grid },
     },
     width: chartContainer.value.clientWidth,
-    height: 460,
+    height: chartContainer.value.clientHeight,
     localization: {
       locale: 'zh-CN',
       dateFormat: 'yyyy-MM-dd',
@@ -127,6 +159,7 @@ const initChart = () => {
     title: 'MA20',
   })
 
+  applyVisibility()
   chart.subscribeClick(handleClick)
   updateChart()
 }
@@ -231,13 +264,17 @@ const updateChart = () => {
 
 const handleResize = () => {
   if (chart && chartContainer.value) {
-    chart.applyOptions({ width: chartContainer.value.clientWidth })
+    chart.resize(chartContainer.value.clientWidth, chartContainer.value.clientHeight)
   }
 }
 
 onMounted(() => {
   nextTick(() => {
     initChart()
+    if (chartContainer.value && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(handleResize)
+      observer.observe(chartContainer.value)
+    }
     window.addEventListener('resize', handleResize)
     // 主题切换时重绘图表（app 主动 opt-in 消费平台主题）
     if (appTheme?.onChange) {
@@ -246,7 +283,9 @@ onMounted(() => {
   })
 })
 
+watch(expanded, handleResize, { flush: 'post' })
 onUnmounted(() => {
+  observer?.disconnect()
   window.removeEventListener('resize', handleResize)
   if (unsubscribeTheme) {
     unsubscribeTheme()
@@ -275,15 +314,35 @@ watch(
 </script>
 
 <template>
-  <div class="chart-wrapper">
-    <div class="chart-legend" aria-label="均线图例">
-      <span class="ma5"><i></i>MA5</span>
-      <span class="ma10"><i></i>MA10</span>
-      <span class="ma20"><i></i>MA20</span>
-      <span class="volume"><i></i>成交量</span>
-    </div>
-    <div ref="chartContainer" class="chart-container"></div>
-  </div>
+  <Teleport to="body" :disabled="!expanded">
+    <div
+      ref="wrapper"
+      class="chart-wrapper"
+      :class="{ expanded }"
+      :role="expanded ? 'dialog' : undefined"
+      aria-label="K 线图"
+      :aria-modal="expanded || undefined"
+    >
+      <div class="chart-legend" aria-label="图表指标">
+        <button
+          v-for="item in indicators"
+          :key="item.key"
+          :class="item.key"
+          :aria-pressed="!hidden.includes(item.key)"
+          @click="toggle(item.key)"
+        >
+          <i></i>{{ item.label }}
+        </button>
+        <button
+          class="expand"
+          :title="expanded ? '退出全屏' : '全屏查看'"
+          @click="expanded = !expanded"
+        >
+          <component :is="expanded ? Minimize : Maximize" :size="16" />
+        </button>
+      </div>
+      <div ref="chartContainer" class="chart-container"></div></div
+  ></Teleport>
 </template>
 
 <style scoped>
@@ -311,14 +370,47 @@ watch(
   font-weight: 700;
 }
 
-.chart-legend span {
+.chart-wrapper.expanded {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border-radius: 0;
+  z-index: 1500;
+  padding: 8px;
+  box-sizing: border-box;
+}
+.expanded .chart-container {
+  flex: 1;
+  min-height: 0;
+}
+.chart-legend .expand {
+  margin-left: auto;
+  color: var(--text-primary);
+}
+.chart-legend button:hover {
+  background: var(--bg-hover);
+}
+.chart-legend button[aria-pressed='false'] {
+  text-decoration: line-through;
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+.chart-legend button {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 6px 4px;
+  font: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
 .chart-legend i {
-  width: 18px;
+  width: 11px;
   height: 3px;
   border-radius: 999px;
   background: currentColor;
@@ -343,7 +435,9 @@ watch(
   }
   .chart-legend {
     flex-wrap: wrap;
-    gap: 8px 14px;
+    gap: 2px;
+    padding: 8px;
+    font-size: var(--font-size-meta);
   }
 }
 </style>

@@ -21,7 +21,7 @@ export const APP_MODULES: AppModule[] = [
   { id: 15, name: '开发工具箱', icon: '🧰', route: '/dev-toolbox', summary: '编码、时间戳与 JSON 转换', description: 'Base64 编解码、时间戳转换、文本/JSON 转换等常用开发小工具集合' },
   { id: 12, name: '面试题库', icon: '📚', route: '/interview', summary: '分类刷题与参考答案', description: '按分类和难度浏览面试题，查阅参考答案与收藏' },
   { id: 11, name: '3D赛车', icon: '🏎️', route: '/racing', summary: '双人分屏竞速', description: '3D赛车竞速：AI对手、漂移氮气、道具技能，支持本地双人分屏', defaultHidden: true },
-  { id: 9, name: '股票查询', icon: '📈', route: '/stock', summary: '查看 A 股历史行情', description: '查询A股历史行情，分析开盘收盘价' },
+  { id: 9, name: '股票研究', icon: '📈', route: '/stock', summary: '行情、自选与个股分析', description: '查看沪深行情，管理自选分组，对比走势并记录研究笔记' },
   { id: 10, name: '音乐播放', icon: '🎵', route: '/music', summary: '在线听歌与同步歌词', description: '搜索歌曲，在线播放，歌词同步显示' },
   { id: 8, name: 'AI 对话', icon: '🤖', route: '/ai-chat', summary: '与大模型对话', description: '基于大模型的智能对话助手' },
   { id: 1, name: 'API 工作台', icon: '🔗', route: '/api-manager', summary: '发现与调试 API', description: '发现实用 API，配置请求并在线调试响应' },

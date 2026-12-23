@@ -277,3 +277,23 @@ describe('ensureFavoriteGroupsLoaded：收藏页的重试入口', () => {
     expect(groupsGets()).toEqual([])
   })
 })
+
+it('多选只加入指定分组，分批写入后核对账号内的实际结果', async () => {
+  const store = useMusicStore()
+  const songs = Array.from({ length: 101 }, (_, i) => makeSong('id' + i))
+  const custom = { id: DEFAULT_GROUP_ID + 1, name: '练习', isDefault: false }
+  mocks.apiGet
+    .mockResolvedValueOnce({ data: [group([]), { ...custom, songs: [] }] })
+    .mockResolvedValueOnce({ data: [group([]), { ...custom, songs }] })
+  mocks.apiPost.mockResolvedValue({ data: {} })
+  expect(await store.changeSongs([...songs, songs[0]], false, custom.id)).toBe(true)
+  expect(mocks.apiPost.mock.calls.map(([url, body]) => [url, body.songs.length])).toEqual([
+    [`/api/music-favorites/groups/${custom.id}/songs/batch`, 100],
+    [`/api/music-favorites/groups/${custom.id}/songs/batch`, 1],
+  ])
+  expect(store.favorites).toEqual([])
+  expect(store.favoriteGroups[1].songs).toHaveLength(101)
+  mocks.apiDelete.mockResolvedValue({ data: {} })
+  expect(await store.changeSongs(songs.slice(0, 2), true, custom.id)).toBe(true)
+  expect(store.favoriteGroups[1].songs).toHaveLength(99)
+})

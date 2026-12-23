@@ -12,6 +12,7 @@ export type InstrumentInput = string | Instrument
 export interface FavoriteStock extends Instrument {
   name: string
 }
+export type WatchlistItem = FavoriteStock & { group?: string }
 export type SearchResult = FavoriteStock
 
 /** Domain identities always include the exchange prefix and consistent metadata. */

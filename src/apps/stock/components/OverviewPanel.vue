@@ -33,7 +33,7 @@ const coverage = computed(() => {
   const first = stock.klineChartData[0]?.date
   const last = stock.klineChartData.at(-1)?.date
   return first && last
-    ? `${first} 至 ${last} · ${stock.klineChartData.length} 根 · ${stock.selectedInstrument?.type === 'index' ? '指数日线' : '前复权'}`
+    ? `${first} 至 ${last} · ${stock.klineChartData.length} 根 · ${stock.selectedInstrument?.type === 'index' ? '指数' : '前复权'}`
     : ''
 })
 
@@ -132,7 +132,7 @@ watch(
             <p>基于已收盘日线技术指标与腾讯估值；数据充分程度不代表预测胜率</p>
             <p v-if="stock.completedResearchData.length">
               日线截至 {{ stock.completedResearchData.at(-1)?.date }} ·
-              {{ stock.selectedInstrument?.type === 'index' ? '指数日线' : '前复权' }}
+              {{ stock.selectedInstrument?.type === 'index' ? '指数' : '前复权' }}
             </p>
           </div>
           <span class="decision-badge" :class="decision.tone">{{ decision.label }}</span>
@@ -330,6 +330,7 @@ watch(
   background: var(--bg-page);
 }
 .period-switch button {
+  white-space: nowrap;
   border: 0;
   border-radius: 6px;
   padding: 5px 9px;
@@ -613,9 +614,14 @@ watch(
   .workspace-card {
     padding: 15px;
   }
-  .chart-controls {
-    align-items: flex-end;
+  .chart-card .card-header {
     flex-direction: column;
+    gap: 12px;
+  }
+  .chart-controls {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
   }
   .signal-list {
     grid-template-columns: 1fr;

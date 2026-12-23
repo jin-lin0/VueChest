@@ -1,332 +1,313 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useMusicStore, type Song, type Playlist } from '@/stores'
+import { computed, watch, ref } from 'vue'
+import {
+  Play,
+  Pause,
+  Disc3,
+  Shuffle,
+  ChevronRight,
+  Headphones,
+  UserRound,
+  Music2,
+} from '@lucide/vue'
+import { useMusicStore } from '@/stores/music'
+import { useToast } from '@/composables/useToast'
 import Skeleton from '@/components/common/Skeleton.vue'
-import FavoriteMenu from './FavoriteMenu.vue'
-
-defineOptions({ name: 'DiscoverPanel' })
-
+import SongList from './SongList.vue'
+const props = defineProps<{ mode: 'discover' | 'rank' | 'artists' | 'playlists' }>()
+const emit = defineEmits<{ navigate: [page: 'artists' | 'playlists'] }>()
 const music = useMusicStore()
-
-// 发现页子视图：home（首页）/ artists（推荐歌手）/ rank（排行榜）
-const subView = ref<'home' | 'artists' | 'rank'>('home')
-
-const openPlaylist = async (pl: Playlist) => {
-  await music.loadPlaylistTracks(pl.id)
-  music.showPlaylist = true
+const { addToast } = useToast()
+const home = computed(() => props.mode === 'discover')
+const resume = computed(() => music.activeSong || music.progress?.song || music.playHistory[0])
+const position = computed(() =>
+  music.activeSong ? music.currentTime : music.progress?.seconds || 0,
+)
+const artwork = computed(() => resume.value || music.newSongs[0] || music.personalizedPlaylists[0])
+const playlists = computed(() =>
+  home.value
+    ? music.personalizedPlaylists.slice(0, 6)
+    : props.mode === 'rank'
+      ? music.topBoards
+      : music.catPlaylists,
+)
+const busy = computed(() =>
+  home.value
+    ? music.isLoadingDiscover
+    : props.mode === 'rank'
+      ? music.isLoadingBoards
+      : music.isLoadingCat,
+)
+const pending = ref('')
+async function open(id: string) {
+  pending.value = id
+  if (await music.loadPlaylistTracks(id)) music.showPlaylist = true
+  if (pending.value === id) pending.value = ''
 }
-
-const playSong = (song: Song) => {
-  music.playSong(song, music.newSongs)
+function load() {
+  if (home.value) music.fetchDiscover()
+  if ((home.value || props.mode === 'artists') && !music.topArtists.length)
+    music.fetchArtistList(music.activeArtistArea)
+  if (props.mode === 'rank') music.fetchTopBoards()
+  if (props.mode === 'playlists') {
+    music.fetchPlaylistCats()
+    music.fetchCatPlaylists(music.activeCat)
+  }
 }
-
-const onArtistClick = (e: Event, song: Song) => {
-  e.stopPropagation()
-  if (song.artistId) music.openArtist(song.artistId)
+watch(() => props.mode, load, { immediate: true })
+async function random() {
+  if (!(await music.playRandom())) addToast('warning', '暂无可播放歌曲')
 }
-
-onMounted(() => {
-  music.fetchDiscover()
-  music.fetchPlaylistCats().then(() => music.fetchCatPlaylists(music.activeCat || '全部'))
-  // 浅入口数据预取：默认华语歌手（activeArtistArea=7），进「推荐歌手」时华语 tab 即点亮
-  music.fetchArtistList(7)
-  music.fetchTopBoards()
-})
+function play() {
+  if (music.activeSong || music.progress) music.togglePlay()
+  else if (resume.value) music.playSong(resume.value)
+  else random()
+}
 </script>
-
 <template>
-  <div class="discover-panel">
-    <!-- ===== 浅入口：图标行（仅首页显示） ===== -->
-    <div v-if="subView === 'home'" class="ms-entry-row">
-      <button class="ms-entry" @click="subView = 'artists'">
-        <span class="ms-entry-icon">🎤</span>
-        <span class="ms-entry-label">推荐歌手</span>
-      </button>
-      <button class="ms-entry" @click="subView = 'rank'">
-        <span class="ms-entry-icon">🏆</span>
-        <span class="ms-entry-label">排行榜</span>
+  <section v-if="home" class="hero">
+    <div class="lead">
+      <div class="eyebrow">
+        <Headphones :size="16" />{{
+          resume ? (music.isPlaying ? '正在播放' : '继续播放') : '发现音乐'
+        }}
+      </div>
+      <h1>{{ resume?.name || '随心听' }}</h1>
+      <div v-if="resume" class="byline">
+        {{ resume.artists }}
+        <span v-if="position"> · {{ music.formatDuration(position * 1000) }}</span>
+      </div>
+      <div class="actions">
+        <button class="ms-pill primary" @click="play">
+          <component :is="music.isPlaying ? Pause : Play" :size="15" fill="currentColor" />{{
+            music.playbackError
+              ? '重试'
+              : music.isPlaying
+                ? '暂停'
+                : resume
+                  ? '继续播放'
+                  : '随机播放'
+          }}
+        </button>
+        <button v-if="resume" class="ms-pill" @click="random"><Shuffle :size="15" />随心听</button>
+      </div>
+    </div>
+    <div class="art">
+      <div class="record"></div>
+      <div class="sleeve">
+        <Disc3 :size="48" /><img
+          v-if="artwork?.coverUrl"
+          :src="artwork.coverUrl + '?param=380y380'"
+          alt=""
+          @error="($event.target as HTMLImageElement).hidden = true"
+        />
+      </div>
+    </div>
+  </section>
+  <template v-if="mode !== 'artists'">
+    <div class="ms-head">
+      <h2>{{ home ? '推荐歌单' : mode === 'rank' ? '排行榜' : '分类歌单' }}</h2>
+      <button v-if="home" class="ms-pill" @click="emit('navigate', 'playlists')">
+        全部分类<ChevronRight :size="14" />
       </button>
     </div>
-
-    <!-- ===== 推荐歌手子视图 ===== -->
-    <template v-else-if="subView === 'artists'">
-      <div class="ms-sub-head">
-        <button class="ms-back" @click="subView = 'home'">&larr;</button>
-        <h2>推荐歌手</h2>
-      </div>
-
-      <div class="ms-chips">
-        <button
+    <div v-if="mode === 'playlists'" class="ms-head">
+      <button
+        v-for="cat in music.playlistCats"
+        :key="cat"
+        class="ms-pill"
+        :class="{ active: music.activeCat === cat }"
+        @click="music.fetchCatPlaylists(cat)"
+      >
+        {{ cat }}
+      </button>
+    </div>
+    <div v-if="busy" class="ms-card-grid">
+      <Skeleton v-for="i in 6" :key="i" width="100%" :height="126" />
+    </div>
+    <div v-else-if="playlists.length" class="ms-card-grid">
+      <button
+        v-for="pl in playlists"
+        :key="pl.id"
+        class="ms-card"
+        :disabled="pending === pl.id"
+        @click="open(pl.id)"
+      >
+        <div class="ms-card-cover">
+          <Music2 :size="36" /><img
+            v-if="pl.coverUrl"
+            :src="pl.coverUrl + '?param=360y360'"
+            alt=""
+            loading="lazy"
+            @error="($event.target as HTMLImageElement).hidden = true"
+          />
+          <span v-if="pl.trackCount" class="count">{{ pl.trackCount }} 首</span>
+        </div>
+        <div class="ms-card-name">{{ pending === pl.id ? '加载中…' : pl.name }}</div>
+      </button>
+    </div>
+    <div v-else class="ms-empty">
+      暂未获取到歌单 <button class="ms-pill" @click="load">重试</button>
+    </div>
+  </template>
+  <SongList v-if="home && music.newSongs.length" preview title="热门歌曲" :songs="music.newSongs" />
+  <template v-if="mode === 'artists' || home">
+    <div class="ms-head">
+      <h2>{{ home ? '推荐歌手' : '歌手' }}</h2>
+      <button v-if="home" class="ms-pill" @click="emit('navigate', 'artists')">
+        更多歌手<ChevronRight :size="14" />
+      </button>
+      <template v-else
+        ><button
           v-for="c in music.artistCats"
-          :key="c.area"
-          class="ms-chip"
+          :key="c.key"
+          class="ms-pill"
           :class="{ active: music.activeArtistArea === c.area }"
           @click="music.fetchArtistList(c.area)"
         >
           {{ c.key }}
-        </button>
-      </div>
-
-      <div
-        v-if="music.isLoadingArtists && music.topArtists.length === 0"
-        class="ms-loading ms-skel"
+        </button></template
       >
-        <Skeleton :width="160" :height="14" text />
-        <Skeleton :width="120" :height="14" text />
-      </div>
-      <div v-else-if="music.topArtists.length === 0" class="ms-empty">暂无歌手</div>
-      <div v-else class="ms-card-grid">
-        <div
-          v-for="a in music.topArtists"
-          :key="a.id"
-          class="ms-card"
-          @click="music.openArtist(a.id)"
-        >
-          <div class="ms-card-cover round">
-            <img v-if="a.picUrl" :src="a.picUrl + '?param=300y300'" alt="" loading="lazy" />
-            <div v-else class="ms-cover-ph">🎤</div>
-          </div>
-          <div class="ms-card-name">{{ a.name }}</div>
+    </div>
+    <div v-if="music.isLoadingArtists" class="ms-empty">加载中…</div>
+    <div v-else-if="music.topArtists.length" class="ms-card-grid">
+      <button
+        v-for="a in music.topArtists.slice(0, home ? 6 : undefined)"
+        :key="a.id"
+        class="ms-card singer"
+        @click="music.openArtist(a.id)"
+      >
+        <div class="ms-card-cover">
+          <UserRound :size="28" /><img
+            v-if="a.picUrl"
+            :src="a.picUrl + '?param=300y300'"
+            alt=""
+            loading="lazy"
+            @error="($event.target as HTMLImageElement).hidden = true"
+          />
         </div>
-      </div>
-    </template>
-
-    <!-- ===== 排行榜子视图 ===== -->
-    <template v-else-if="subView === 'rank'">
-      <div class="ms-sub-head">
-        <button class="ms-back" @click="subView = 'home'">&larr;</button>
-        <h2>排行榜</h2>
-      </div>
-
-      <div v-if="music.isLoadingBoards && music.topBoards.length === 0" class="ms-loading ms-skel">
-        <Skeleton :width="160" :height="14" text />
-        <Skeleton :width="120" :height="14" text />
-      </div>
-      <div v-else-if="music.topBoards.length === 0" class="ms-empty">暂无榜单</div>
-      <div v-else class="ms-card-grid">
-        <div v-for="b in music.topBoards" :key="b.id" class="ms-card" @click="openPlaylist(b)">
-          <div class="ms-card-cover">
-            <img v-if="b.coverUrl" :src="b.coverUrl + '?param=300y300'" alt="" loading="lazy" />
-            <div v-else class="ms-cover-ph">🎵</div>
-            <span v-if="b.trackCount > 0" class="ms-card-badge">{{ b.trackCount }}首</span>
-          </div>
-          <div class="ms-card-name">{{ b.name }}</div>
-        </div>
-      </div>
-    </template>
-
-    <!-- ===== 发现首页区块 ===== -->
-    <template v-if="subView === 'home'">
-      <!-- 1. 推荐歌单 -->
-      <section class="ms-section">
-        <div class="ms-section-head">
-          <div class="ms-section-title"><span class="ms-accent-bar"></span>推荐歌单</div>
-        </div>
-        <div
-          v-if="music.isLoadingDiscover && music.personalizedPlaylists.length === 0"
-          class="ms-loading ms-skel"
-        >
-          <Skeleton :width="160" :height="14" text />
-          <Skeleton :width="120" :height="14" text />
-        </div>
-        <div v-else-if="music.personalizedPlaylists.length === 0" class="ms-empty">
-          暂无推荐歌单
-        </div>
-        <div v-else class="ms-card-grid">
-          <div
-            v-for="pl in music.personalizedPlaylists"
-            :key="pl.id"
-            class="ms-card"
-            @click="openPlaylist(pl)"
-          >
-            <div class="ms-card-cover">
-              <img v-if="pl.coverUrl" :src="pl.coverUrl + '?param=300y300'" alt="" loading="lazy" />
-              <div v-else class="ms-cover-ph">🎵</div>
-              <span v-if="pl.trackCount > 0" class="ms-card-badge">{{ pl.trackCount }}首</span>
-            </div>
-            <div class="ms-card-name">{{ pl.name }}</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 2. 新歌速递 -->
-      <section class="ms-section">
-        <div class="ms-section-head">
-          <div class="ms-section-title"><span class="ms-accent-bar"></span>新歌速递</div>
-        </div>
-        <div
-          v-if="music.isLoadingDiscover && music.newSongs.length === 0"
-          class="ms-loading ms-skel"
-        >
-          <Skeleton :width="160" :height="14" text />
-          <Skeleton :width="120" :height="14" text />
-        </div>
-        <div v-else-if="music.newSongs.length === 0" class="ms-empty">暂无新歌</div>
-        <div v-else class="ms-song-list">
-          <div
-            v-for="(song, index) in music.newSongs.slice(0, 12)"
-            :key="song.id"
-            class="ms-song-item"
-            :class="{ playing: music.activeSong?.id === song.id }"
-            @click="playSong(song)"
-          >
-            <span class="ms-song-index">{{ index + 1 }}</span>
-            <img
-              v-if="song.coverUrl"
-              class="ms-song-cover"
-              :src="song.coverUrl + '?param=100y100'"
-              alt=""
-              loading="lazy"
-            />
-            <div v-else class="ms-song-cover ms-cover-ph" style="font-size: var(--font-size-heading)">🎵</div>
-            <div class="ms-song-info">
-              <div class="ms-song-name">
-                {{ song.name }}
-                <span v-if="song.sq" class="ms-tag ms-tag-sq">SQ</span>
-                <span v-if="song.fee === 1" class="ms-tag ms-tag-vip">VIP</span>
-                <span v-if="song.mvId" class="ms-tag ms-tag-mv">MV</span>
-              </div>
-              <div class="ms-song-artist">
-                <span v-if="song.artistId" class="ms-link" @click="onArtistClick($event, song)">{{
-                  song.artists
-                }}</span>
-                <template v-else>{{ song.artists }}</template>
-                <template v-if="song.album"> - {{ song.album }}</template>
-              </div>
-            </div>
-            <span v-if="song.duration" class="ms-song-duration">{{
-              music.formatDuration(song.duration)
-            }}</span>
-            <FavoriteMenu :song="song" />
-          </div>
-        </div>
-      </section>
-
-      <!-- 4. 歌单广场 -->
-      <section class="ms-section">
-        <div class="ms-section-head">
-          <div class="ms-section-title"><span class="ms-accent-bar"></span>歌单广场</div>
-        </div>
-        <div class="ms-chips">
-          <button
-            v-for="cat in music.playlistCats"
-            :key="cat"
-            class="ms-chip"
-            :class="{ active: music.activeCat === cat }"
-            @click="music.fetchCatPlaylists(cat)"
-          >
-            {{ cat }}
-          </button>
-        </div>
-        <div v-if="music.isLoadingCat" class="ms-loading ms-skel">
-          <Skeleton :width="160" :height="14" text />
-          <Skeleton :width="120" :height="14" text />
-        </div>
-        <div v-else-if="music.catPlaylists.length === 0" class="ms-empty">暂无该分类歌单</div>
-        <div v-else class="ms-card-grid">
-          <div
-            v-for="pl in music.catPlaylists"
-            :key="pl.id"
-            class="ms-card"
-            @click="openPlaylist(pl)"
-          >
-            <div class="ms-card-cover">
-              <img v-if="pl.coverUrl" :src="pl.coverUrl + '?param=300y300'" alt="" loading="lazy" />
-              <div v-else class="ms-cover-ph">🎵</div>
-              <span v-if="pl.trackCount > 0" class="ms-card-badge">{{ pl.trackCount }}首</span>
-            </div>
-            <div class="ms-card-name">{{ pl.name }}</div>
-          </div>
-        </div>
-      </section>
-    </template>
-  </div>
+        <div class="ms-card-name">{{ a.name }}</div>
+      </button>
+    </div>
+    <div v-else class="ms-empty">暂无歌手 <button class="ms-pill" @click="load">重试</button></div>
+  </template>
 </template>
-
 <style scoped>
-.discover-panel {
+.hero {
   display: flex;
-  flex-direction: column;
-}
-
-/* ===== 浅入口图标行 ===== */
-.ms-entry-row {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 14px;
-  margin-bottom: 26px;
-}
-
-.ms-entry {
-  display: flex;
+  justify-content: space-between;
   align-items: center;
   gap: 14px;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-card);
-  cursor: pointer;
-  text-align: left;
-  transition:
-    transform 0.2s,
-    border-color 0.2s,
-    box-shadow 0.2s;
+  background: linear-gradient(
+    110deg,
+    var(--bg-card),
+    var(--accent-bg) 56%,
+    color-mix(in srgb, var(--accent) 28%, var(--bg-card))
+  );
+  border: 1px solid var(--border-light);
+  border-radius: 22px;
+  overflow: hidden;
+  padding: 26px 8% 26px 4%;
 }
-
-.ms-entry:hover {
-  transform: translateY(-3px);
-  border-color: rgba(108, 92, 231, 0.35);
-  box-shadow: 0 8px 28px rgba(108, 92, 231, 0.18);
+.lead {
+  min-width: 0;
+  position: relative;
+  z-index: 1;
 }
-
-.ms-entry-icon {
-  width: 48px;
-  height: 48px;
-  flex-shrink: 0;
+.eyebrow,
+.actions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  border-radius: 14px;
-  background: var(--accent-gradient);
-  font-size: var(--font-size-4xl);
-  box-shadow: 0 4px 14px rgba(108, 92, 231, 0.35);
+  gap: 8px;
 }
-
-.ms-entry-label {
-  font-size: var(--font-size-title);
+.eyebrow {
+  font-size: var(--font-size-small);
+  color: var(--accent-text);
   font-weight: 600;
-  color: var(--text);
 }
-
-/* ===== 子视图头部 ===== */
-.ms-sub-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
+.hero h1,
+.byline {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
-
-.ms-sub-head h2 {
-  margin: 0;
-  font-size: var(--font-size-title-lg);
-  font-weight: 700;
-  color: var(--text);
+.hero h1 {
+  font-size: clamp(24px, 3vw, 34px);
+  margin: 12px 0 4px;
 }
-
-.ms-back {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  color: var(--text);
-  font-size: var(--font-size-title-lg);
-  cursor: pointer;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  transition: background 0.2s;
-  flex-shrink: 0;
+.byline {
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
 }
-
-.ms-back:hover {
-  background: var(--bg-card-hover);
+.actions {
+  margin-top: 18px;
+}
+.art {
+  width: clamp(112px, 19vw, 222px);
+  flex: none;
+  position: relative;
+  aspect-ratio: 1.42;
+}
+.sleeve,
+.record {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  aspect-ratio: 1;
+  box-shadow: 0 9px 24px #1527592e;
+}
+.sleeve {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #7484ed, #28306a);
+  color: #fffb;
+  overflow: hidden;
+  border-radius: 10px;
+  transform: rotate(-7deg);
+}
+.sleeve img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.record {
+  right: 0;
+  background:
+    radial-gradient(circle, white 3%, #9275d3 4% 21%, transparent 22%),
+    repeating-radial-gradient(#161723 0 2px, #303044 3px 4px);
+  border-radius: 50%;
+}
+.count {
+  position: absolute;
+  bottom: 7px;
+  right: 7px;
+  background: #111827bf;
+  font-size: var(--font-size-meta);
+  padding: 2px 7px;
+  border-radius: 8px;
+  color: white;
+}
+.singer {
+  text-align: center;
+}
+.singer .ms-card-cover {
+  border-radius: 50%;
+  margin: 0 9%;
+}
+@media (max-width: 560px) {
+  .hero {
+    padding: 18px;
+  }
+  .art {
+    width: 28vw;
+  }
+  .actions {
+    gap: 4px;
+  }
+  .actions .ms-pill {
+    font-size: var(--font-size-meta);
+    padding: 7px 9px;
+  }
 }
 </style>

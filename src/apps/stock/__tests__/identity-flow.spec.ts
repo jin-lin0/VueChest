@@ -7,6 +7,7 @@ import { useStockStore } from '@/stores/stock'
 import { resolveInstrument } from '../model'
 import StockWorkspace from '../App.vue'
 
+const saved = vi.hoisted(() => new Map<string, unknown>())
 const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }))
 vi.mock('vue-router', () => ({
@@ -14,8 +15,8 @@ vi.mock('vue-router', () => ({
   useRouter: () => router,
 }))
 vi.mock('@/lib/storage', () => ({
-  getStorage: (_key: string, fallback: unknown) => fallback,
-  setStorage: vi.fn(),
+  getStorage: (key: string, fallback: unknown) => saved.get(key) ?? fallback,
+  setStorage: vi.fn((key: string, value: unknown) => saved.set(key, value)),
 }))
 vi.mock('@/lib/request', () => ({ api: { get: vi.fn() } }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ addToast: vi.fn() }) }))
@@ -41,6 +42,7 @@ async function mount() {
   return useStockStore(pinia)
 }
 beforeEach(() => {
+  saved.clear()
   route.query = {}
   router.push.mockReset()
   router.replace.mockReset()
@@ -176,4 +178,35 @@ describe('search keyboard flow', () => {
     await flush()
     expect(stock.formattedCode).toBe('sz000001')
   })
+})
+
+it('首次进入显示五个可用入口，点击分析可直接进入对比', async () => {
+  await mount()
+  const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('.sections button'))
+  expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+    '市场',
+    '自选',
+    '个股',
+    '分析',
+    '我的',
+  ])
+  expect(buttons.every((b) => !b.disabled)).toBe(true)
+  buttons[3].click()
+  await flush()
+  expect(root.querySelector('.workspace-tabs .active')?.textContent).toContain('股票对比')
+})
+it('普通入口恢复研究面板和周期', async () => {
+  saved.set('stock-view', { code: 'sh000001', panel: 'overview', period: 'week' })
+  const store = await mount()
+  expect(store.formattedCode).toBe('sh000001')
+  expect(store.klinePeriod).toBe('week')
+  expect(root.querySelector('.workspace-tabs .active')?.textContent).toContain('行情研判')
+})
+it('明确的路由命令优先于上次研究的标的', async () => {
+  saved.set('stock-view', { code: 'sz000001', panel: 'journal', period: 'month' })
+  route.query = { code: 'sh000001', panel: 'overview', period: 'day' }
+  const store = await mount()
+  expect(store.formattedCode).toBe('sh000001')
+  expect(store.klinePeriod).toBe('day')
+  expect(root.querySelector('.workspace-tabs .active')?.textContent).toContain('行情研判')
 })

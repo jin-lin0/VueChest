@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ChevronUp,
+  ChevronDown,
+  ListPlus,
+  GripVertical,
   Captions,
   Heart,
   History,
@@ -59,12 +63,9 @@ onUnmounted(() => {
   if (playErrorTimer) clearTimeout(playErrorTimer)
 })
 
-const onAudioError = () => {
-  if (!music.songUrl) return
-  music.isPlaying = false
-  showPlayerToast('该歌曲暂不可播放（可能因版权 / 地区限制）')
-}
-
+const QueueSelection = defineAsyncComponent(() => import('@/apps/music/components/SongList.vue'))
+const selecting = ref(false)
+const NowPlaying = defineAsyncComponent(() => import('@/apps/music/components/NowPlaying.vue'))
 // 沉浸式游戏页（全屏 canvas）隐藏播放条，避免遮挡游戏画面
 const route = useRoute()
 const GAME_ROUTE_PREFIXES = ['/snake', '/racing', '/rhythm', '/neon-survivor']
@@ -75,11 +76,16 @@ const isGameRoute = computed(() => GAME_ROUTE_PREFIXES.some((p) => route.path.st
 
 // --- Refs ---
 const audioRef = ref<HTMLAudioElement | null>(null)
-const showLyrics = ref(false)
+const showLyrics = computed({ get: () => music.showLyrics, set: (v) => (music.showLyrics = v) })
+const dragId = ref('')
 const drawerTab = ref<'playlist' | 'simi' | 'history'>('playlist')
-const progressDragging = ref(false)
-const progressPercent = ref(0)
-const lyricContainerRef = ref<HTMLDivElement | null>(null)
+watch(
+  () => music.showPlaylist,
+  (open) => {
+    if (open) drawerTab.value = 'playlist'
+    selecting.value = false
+  },
+)
 const sleepControlRef = ref<HTMLElement | null>(null)
 const showSleepMenu = ref(false)
 const sleepMinutes = ref(30)
@@ -88,111 +94,89 @@ const sleepRemaining = ref(0)
 const sleepPresets = [15, 30, 45, 60, 90]
 let sleepTimer: ReturnType<typeof setInterval> | null = null
 
-// --- Audio control ---
-const onTimeUpdate = () => {
-  if (!audioRef.value || progressDragging.value) return
-  music.currentTime = audioRef.value.currentTime
-  music.duration = audioRef.value.duration || 0
-  progressPercent.value = music.duration > 0 ? (music.currentTime / music.duration) * 100 : 0
+let savedTime = 0
+function persist() {
+  if (music.activeSong) music.saveProgress()
 }
-
-const onAudioEnded = () => {
-  music.playNext()
+function fail(e: Event) {
+  if (e.currentTarget === audioRef.value && music.songUrl)
+    music.failPlayback('暂不可播放，点击重试')
 }
-
-const onAudioPlay = () => {
-  music.isPlaying = true
+function seekTo(seconds: number) {
+  const audio = audioRef.value
+  if (!audio || !music.duration) return
+  audio.currentTime = Math.max(0, Math.min(seconds, music.duration))
+  music.currentTime = audio.currentTime
 }
-
-const onAudioPause = () => {
-  music.isPlaying = false
+function onAudioLoaded(event: Event) {
+  const el = audioRef.value
+  if (!el || event.currentTarget !== el) return
+  music.duration = Number.isFinite(el.duration) ? el.duration : 0
+  if (music.currentTime) seekTo(music.currentTime)
+  savedTime = music.currentTime
 }
-
-const onAudioLoaded = () => {
-  if (audioRef.value && music.isPlaying) {
-    audioRef.value.play().catch(() => {})
+function onTimeUpdate(event: Event) {
+  const el = audioRef.value
+  if (!el || event.currentTarget !== el || !el.readyState) return
+  music.currentTime = el.currentTime
+  if (Math.abs(savedTime - el.currentTime) >= 5) {
+    persist()
+    savedTime = el.currentTime
   }
 }
-
-const togglePlayPause = () => {
-  if (!audioRef.value) return
-  if (music.isPlaying) {
-    audioRef.value.pause()
-  } else {
-    audioRef.value.play().catch(() => {})
-  }
-  music.togglePlay()
+function onPlaying(e: Event) {
+  if (e.currentTarget === audioRef.value) music.isLoadingUrl = false
 }
-
-const seekTo = (e: MouseEvent) => {
-  const bar = e.currentTarget as HTMLElement
-  const rect = bar.getBoundingClientRect()
-  const percent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-  if (audioRef.value && music.duration > 0) {
-    audioRef.value.currentTime = percent * music.duration
-    music.currentTime = audioRef.value.currentTime
-    progressPercent.value = percent * 100
-  }
+function onWaiting(e: Event) {
+  if (e.currentTarget === audioRef.value && music.isPlaying) music.isLoadingUrl = true
 }
-
-const onProgressMouseDown = (e: MouseEvent) => {
-  progressDragging.value = true
-  seekTo(e)
-  const onMove = (ev: MouseEvent) => seekTo(ev)
-  const onUp = () => {
-    progressDragging.value = false
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-  }
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
+function onPause(e: Event) {
+  const audio = audioRef.value
+  if (e.currentTarget === audio && audio?.paused && !audio.ended) music.isPlaying = false
 }
-
-const changeVolume = (e: MouseEvent) => {
-  const bar = e.currentTarget as HTMLElement
-  const rect = bar.getBoundingClientRect()
-  const v = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-  music.setVolume(v)
-  if (audioRef.value) audioRef.value.volume = v
+function togglePlayPause() {
+  if (audioRef.value) music.togglePlay()
 }
-
 watch(
-  () => music.isPlaying,
-  (playing) => {
-    if (!audioRef.value) return
-    if (playing) {
-      audioRef.value.play().catch(() => {})
-    } else {
-      audioRef.value.pause()
+  [audioRef, () => music.isPlaying],
+  ([audio, playing], [previous]) => {
+    if (previous && previous !== audio) previous.pause()
+    if (!audio) return
+    audio.volume = music.volume
+    if (!playing) {
+      audio.pause()
+      persist()
+      return
     }
+    const id = music.playbackId
+    audio.play().catch((error) => {
+      if (
+        audio !== audioRef.value ||
+        music.playbackId !== id ||
+        !music.isPlaying ||
+        error?.name === 'AbortError'
+      )
+        return
+      music.failPlayback(
+        error?.name === 'NotAllowedError' ? '点击继续播放' : '暂不可播放，点击重试',
+      )
+    })
+  },
+  { flush: 'post' },
+)
+watch(
+  () => music.volume,
+  (v) => {
+    if (audioRef.value) audioRef.value.volume = v
   },
 )
-
-// --- Lyrics auto-scroll ---
-const scrollToCurrentLyric = () => {
-  const idx = music.currentLyricIndex
-  if (idx < 0 || !lyricContainerRef.value) return
-  const el = lyricContainerRef.value.children[idx] as HTMLElement | undefined
-  if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
+function moveTo(index: number) {
+  music.moveSong(
+    music.playlist.findIndex((item) => item.id === dragId.value),
+    index,
+  )
+  dragId.value = ''
 }
-
-watch(
-  () => music.currentLyricIndex,
-  () => scrollToCurrentLyric(),
-)
-
-watch(
-  () => showLyrics.value,
-  async (show) => {
-    if (show) {
-      await nextTick()
-      scrollToCurrentLyric()
-    }
-  },
-)
-
 // --- Format helpers ---
 const formatTime = (seconds: number): string => {
   const m = Math.floor(seconds / 60)
@@ -214,7 +198,8 @@ const playModeLabel = computed(() => {
 // --- Playlist ---
 const playFromPlaylist = (index: number) => {
   const song = music.playlist[index]
-  if (song) music.playSong(song)
+  if (song?.id === music.activeSong?.id) music.togglePlay()
+  else if (song) music.playSong(song)
 }
 
 const tickSleepTimer = () => {
@@ -290,14 +275,16 @@ const onKeydown = (e: KeyboardEvent) => {
     return
   }
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-  const focusedControl = e.composedPath().some(
-    (target) =>
-      target instanceof HTMLElement &&
-      (target.isContentEditable ||
-        target.matches(
-          'input, textarea, select, button, [role="textbox"], [role="combobox"], [role="button"]',
-        )),
-  )
+  const focusedControl = e
+    .composedPath()
+    .some(
+      (target) =>
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.matches(
+            'input, textarea, select, button, [role="textbox"], [role="combobox"], [role="button"]',
+          )),
+    )
   if (focusedControl) return
   if (e.code === 'Space') {
     e.preventDefault()
@@ -318,11 +305,15 @@ const onKeydown = (e: KeyboardEvent) => {
 }
 
 onMounted(() => {
+  window.addEventListener('pagehide', persist)
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('pointerdown', onDocumentPointerDown)
 })
 
 onUnmounted(() => {
+  persist()
+  audioRef.value?.pause()
+  window.removeEventListener('pagehide', persist)
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('pointerdown', onDocumentPointerDown)
   if (sleepTimer) clearInterval(sleepTimer)
@@ -334,12 +325,10 @@ onUnmounted(() => {
   <Drawer
     :open="music.showPlaylist"
     side="right"
-    :dark="true"
     :show-close="false"
-    :width="'min(360px, 88vw)'"
+    :width="'min(430px, 96vw)'"
     :style="{
       '--vc-drawer-overlay': 'rgba(0, 0, 0, 0.55)',
-      '--vc-drawer-bg': 'rgba(18, 18, 32, 0.97)',
       '--vc-drawer-radius': 'var(--radius-lg) 0 0 var(--radius-lg)',
       '--vc-drawer-body-pad': '8px',
       '--vc-drawer-header-pad': '14px 16px',
@@ -364,24 +353,58 @@ onUnmounted(() => {
     </template>
 
     <!-- 播放列表 -->
-    <template v-if="drawerTab === 'playlist'">
+    <QueueSelection
+      v-if="drawerTab === 'playlist' && selecting && music.playlist.length"
+      queue
+      :songs="music.playlist"
+      @done="selecting = false"
+    />
+    <template v-else-if="drawerTab === 'playlist'">
       <div v-if="music.playlist.length" class="queue-toolbar">
+        <button @click="selecting = true">多选</button>
         <button @click="music.shufflePlaylist">随机排序</button>
         <button @click="music.clearPlaylist">清空队列</button>
       </div>
       <EmptyState v-if="music.playlist.length === 0" :icon="ListMusic" title="播放列表为空" />
       <div
         v-for="(song, index) in music.playlist"
-        :key="song.id + '-' + index"
+        :key="song.id"
+        draggable="true"
+        @dragstart="dragId = song.id"
+        @dragend="dragId = ''"
+        @dragover.prevent
+        @drop.prevent="moveTo(index)"
+        @keydown.alt.up.prevent.self="music.moveSong(index, index - 1)"
+        @keydown.alt.down.prevent.self="music.moveSong(index, index + 1)"
         class="song-item"
-        :class="{ playing: index === music.currentIndex }"
+        :class="{ playing: song.id === music.activeSong?.id }"
+        role="button"
+        tabindex="0"
+        @keydown.enter.self.prevent="playFromPlaylist(index)"
+        @keydown.space.self.prevent="playFromPlaylist(index)"
         @click="playFromPlaylist(index)"
       >
-        <span class="song-index">{{ index + 1 }}</span>
+        <GripVertical :size="14" class="grip" /><span class="song-index">{{ index + 1 }}</span>
         <div class="song-info">
           <div class="song-name">{{ song.name }}</div>
           <div class="song-artist">{{ song.artists }}</div>
         </div>
+        <button
+          class="remove-btn"
+          title="上移"
+          :disabled="!index"
+          @click.stop="music.moveSong(index, index - 1)"
+        >
+          <ChevronUp :size="16" />
+        </button>
+        <button
+          class="remove-btn"
+          title="下移"
+          :disabled="index === music.playlist.length - 1"
+          @click.stop="music.moveSong(index, index + 1)"
+        >
+          <ChevronDown :size="16" />
+        </button>
         <button
           class="remove-btn"
           aria-label="从播放列表移除"
@@ -405,6 +428,10 @@ onUnmounted(() => {
         :key="song.id"
         class="song-item"
         :class="{ playing: music.activeSong?.id === song.id }"
+        role="button"
+        tabindex="0"
+        @keydown.enter.self.prevent="music.playSong(song, music.simiSongs)"
+        @keydown.space.self.prevent="music.playSong(song, music.simiSongs)"
         @click="music.playSong(song, music.simiSongs)"
       >
         <img
@@ -419,6 +446,13 @@ onUnmounted(() => {
           <div class="song-artist">{{ song.artists }}</div>
         </div>
         <button
+          v-if="music.activeSong?.id !== song.id"
+          class="remove-btn"
+          title="下一首播放"
+          @click.stop="music.queueNext(song)"
+        >
+          <ListPlus :size="16" /></button
+        ><button
           class="remove-btn"
           :class="{ favorited: music.isFavoriteSong(song.id) }"
           aria-label="收藏歌曲"
@@ -443,6 +477,10 @@ onUnmounted(() => {
         v-for="song in music.playHistory"
         :key="song.id"
         class="song-item"
+        role="button"
+        tabindex="0"
+        @keydown.enter.self.prevent="music.playSong(song)"
+        @keydown.space.self.prevent="music.playSong(song)"
         @click="music.playSong(song)"
       >
         <img
@@ -457,6 +495,13 @@ onUnmounted(() => {
           <div class="song-artist">{{ song.artists }}</div>
         </div>
         <button
+          v-if="music.activeSong?.id !== song.id"
+          class="remove-btn"
+          title="下一首播放"
+          @click.stop="music.queueNext(song)"
+        >
+          <ListPlus :size="16" /></button
+        ><button
           class="remove-btn"
           aria-label="移除播放记录"
           @click.stop="music.removePlayHistoryItem(song.id)"
@@ -469,15 +514,25 @@ onUnmounted(() => {
 
   <template v-if="music.playerBarVisible && music.activeSong">
     <!-- Player bar（游戏页用 v-show 隐藏，但 audio 仍挂载、音乐继续播放）-->
-    <div class="player-bar vc-dark" v-show="!isGameRoute">
-      <!-- Progress bar -->
-      <div class="progress-bar-container" @mousedown="onProgressMouseDown">
-        <div class="progress-bar" :style="{ width: progressPercent + '%' }"></div>
-      </div>
-
+    <div class="player-bar" v-show="!isGameRoute">
+      <input
+        class="seek"
+        type="range"
+        min="0"
+        :max="music.duration"
+        step=".1"
+        :disabled="!music.duration"
+        :value="music.currentTime"
+        aria-label="播放进度"
+        @input="seekTo(($event.target as HTMLInputElement).valueAsNumber)"
+      />
       <div class="player-controls">
         <!-- Song info -->
-        <div class="player-song-info">
+        <button
+          class="player-song-info"
+          :title="music.playbackError || '打开播放详情'"
+          @click="music.playbackError ? music.togglePlay() : (showLyrics = true)"
+        >
           <img
             v-if="music.activeSong.coverUrl"
             :src="music.activeSong.coverUrl + '?param=80y80'"
@@ -489,11 +544,11 @@ onUnmounted(() => {
           </div>
           <div class="player-song-text">
             <div class="player-song-name">{{ music.activeSong.name }}</div>
-            <div class="player-song-artist">{{ music.activeSong.artists }}</div>
+            <div class="player-song-artist" :class="{ error: music.playbackError }" role="status">
+              {{ music.playbackError || music.activeSong.artists }}
+            </div>
           </div>
-        </div>
-
-        <!-- Center controls -->
+        </button>
         <div class="center-controls">
           <button
             class="mode-btn"
@@ -510,12 +565,12 @@ onUnmounted(() => {
           </button>
           <button
             class="play-btn"
-            :disabled="music.isLoadingUrl"
-            :aria-label="music.isLoadingUrl ? '正在加载' : music.isPlaying ? '暂停' : '播放'"
+            :aria-busy="music.isLoadingUrl"
+            :aria-label="music.isPlaying ? '暂停' : music.playbackError ? '重试' : '播放'"
             @click="togglePlayPause"
           >
             <LoaderCircle
-              v-if="music.isLoadingUrl"
+              v-if="music.isLoadingUrl && music.isPlaying"
               class="spin-icon"
               :size="20"
               aria-hidden="true"
@@ -628,12 +683,16 @@ onUnmounted(() => {
           >
             <ListMusic :size="18" aria-hidden="true" />
           </button>
-          <div class="volume-control" @click="changeVolume">
-            <div class="volume-bar-bg">
-              <div class="volume-bar" :style="{ width: music.volume * 100 + '%' }"></div>
-            </div>
-          </div>
-          <button
+          <input
+            class="volume-control"
+            aria-label="音量"
+            type="range"
+            :value="music.volume"
+            min="0"
+            max="1"
+            step=".01"
+            @input="music.setVolume(($event.target as HTMLInputElement).valueAsNumber)"
+          /><button
             class="close-btn"
             @click="music.closePlayer()"
             title="关闭播放器"
@@ -648,13 +707,15 @@ onUnmounted(() => {
     <!-- Audio element -->
     <audio
       ref="audioRef"
-      :src="music.songUrl"
+      :key="music.playbackId"
+      :src="music.songUrl || undefined"
       @timeupdate="onTimeUpdate"
-      @ended="onAudioEnded"
-      @play="onAudioPlay"
-      @pause="onAudioPause"
-      @loadeddata="onAudioLoaded"
-      @error="onAudioError"
+      @ended="$event.currentTarget === audioRef && music.playNext(true)"
+      @pause="onPause"
+      @loadedmetadata="onAudioLoaded"
+      @playing="onPlaying"
+      @waiting="onWaiting"
+      @error="fail"
     ></audio>
 
     <!-- 不可播放 / 加载失败 提示 -->
@@ -662,883 +723,308 @@ onUnmounted(() => {
       <div v-if="playErrorToast" class="play-error-toast">{{ playErrorToast }}</div>
     </Transition>
 
-    <!-- Lyrics overlay -->
-    <Transition name="lyrics-fade">
-      <div
-        v-if="showLyrics && !isGameRoute"
-        class="lyrics-overlay vc-dark"
-        @click.self="showLyrics = false"
-      >
-        <div class="lyrics-panel">
-          <div class="lyrics-header">
-            <h2>{{ music.activeSong.name }}</h2>
-            <p>{{ music.activeSong.artists }}</p>
-            <button class="close-lyrics" aria-label="关闭歌词" @click="showLyrics = false">
-              <X :size="20" aria-hidden="true" />
-            </button>
-          </div>
-          <div ref="lyricContainerRef" class="lyrics-body vc-scrollbar vc-scrollbar--thin">
-            <div v-if="music.lyrics.length === 0" class="no-lyrics">暂无歌词</div>
-            <div
-              v-for="(line, idx) in music.lyrics"
-              :key="idx"
-              class="lyric-line"
-              :class="{ active: idx === music.currentLyricIndex }"
-            >
-              {{ line.text }}
-            </div>
-          </div>
-        </div>
-      </div>
-    </Transition>
+    <NowPlaying v-if="showLyrics && !isGameRoute" @seek="seekTo" @rhythm="sendToRhythm" />
   </template>
 </template>
-
 <style scoped>
-/* ===== Theme Variables ===== */
-.player-bar,
-.lyrics-overlay {
-  --accent: #6c5ce7;
-  --accent-light: #a29bfe;
-  /* 主题岛自带品牌文字档（本岛是暗底，全局浅色档在暗底上不达标） */
-  --accent-text: #ada6fe;
-  --accent-gradient: linear-gradient(135deg, #6c5ce7 0%, #a29bfe 100%);
-  --accent-gradient-vivid: linear-gradient(135deg, #6c5ce7 0%, #fd79a8 100%);
-  --bg-card: rgba(255, 255, 255, 0.06);
-  --bg-card-hover: rgba(255, 255, 255, 0.1);
-  --text: #f0f0f5;
-  --text-secondary: #8888a0;
-  --text-dim: #55556a;
-  --border: rgba(255, 255, 255, 0.08);
-  --radius-sm: 8px;
-  --radius-lg: 18px;
+.spin-icon {
+  animation: turn 1s linear infinite;
 }
-
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .player-bar {
-  /* 改为流内元素：作为 App.vue 外壳的 flex 兄弟节点钉在底部，
-     播放条出现时自然把 .app-main 顶上去 72px，无需 fixed、无需各页面感知 */
+  flex: none;
   position: relative;
-  flex-shrink: 0;
-  width: 100%;
-  background: rgba(20, 20, 35, 0.88);
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  box-shadow: 0 -4px 30px rgba(0, 0, 0, 0.4);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 -4px 22px #0000000a;
   z-index: 200;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-light);
+  padding-bottom: env(safe-area-inset-bottom);
 }
-
-.progress-bar-container {
-  width: 100%;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.06);
-  cursor: pointer;
-  border-radius: 2px;
-  position: relative;
-  transition: height 0.15s;
-}
-
-.progress-bar {
-  height: 100%;
-  background: var(--accent-gradient-vivid);
-  border-radius: 2px;
-  transition: width 0.1s linear;
-}
-
-.player-controls {
-  display: flex;
-  align-items: center;
-  padding: 10px 20px;
-  gap: 16px;
-}
-
+.player-controls,
+.center-controls,
+.right-controls,
+.drawer-tabs,
+.song-item,
+.queue-toolbar,
 .player-song-info {
   display: flex;
   align-items: center;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
+  gap: 8px;
 }
-
-.player-cover {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-sm);
-  object-fit: cover;
-  flex-shrink: 0;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+.player-controls {
+  height: 74px;
+  padding: 0 clamp(12px, 3vw, 48px);
+  justify-content: space-between;
 }
-
-.player-cover-placeholder {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-sm);
-  display: flex;
+button {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--accent-gradient);
-  font-size: var(--font-size-heading);
-  flex-shrink: 0;
-}
-
-.player-song-text {
-  min-width: 0;
-}
-
-.player-song-name {
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.player-song-artist {
-  font-size: var(--font-size-small);
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 1px;
-}
-
-/* ===== Center Controls ===== */
-.center-controls {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.mode-btn,
-.ctrl-btn,
-.fav-btn {
-  display: grid;
-  place-items: center;
+  cursor: pointer;
   background: none;
-  border: none;
-  cursor: pointer;
-  padding: 8px;
-  border-radius: 50%;
-  font-size: var(--font-size-title);
-  color: var(--text-secondary);
-  transition:
-    background 0.2s,
-    color 0.2s,
-    transform 0.15s;
+  border: 0;
+  color: inherit;
+  padding: 7px;
+  border-radius: 10px;
+  font: inherit;
 }
-
-.mode-btn:hover,
-.ctrl-btn:hover,
-.fav-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
+button:not(:disabled):hover,
+.song-item:hover {
+  background: var(--bg-hover);
+  color: var(--accent-text);
 }
-
-.ctrl-btn:active {
-  transform: scale(0.9);
-}
-
-.play-btn {
-  background: var(--accent-gradient);
-  border: none;
-  color: white;
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  cursor: pointer;
-  font-size: var(--font-size-title-lg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    transform 0.15s,
-    box-shadow 0.2s;
-  box-shadow: 0 4px 16px rgba(108, 92, 231, 0.4);
-}
-
-.play-btn:hover {
-  transform: scale(1.08);
-  box-shadow: 0 6px 24px rgba(108, 92, 231, 0.5);
-}
-
-.play-btn:active {
-  transform: scale(0.95);
-}
-
-.play-btn:disabled {
-  opacity: 0.5;
+button:disabled {
+  opacity: 0.4;
   cursor: default;
 }
-
-.spin-icon {
-  animation: vc-spin 1s linear infinite;
-}
-
-.fav-btn.favorited {
-  color: #fd79a8;
-}
-
-/* ===== Right Controls ===== */
-.right-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.time-display {
-  font-size: var(--font-size-meta);
-  color: var(--text-dim);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.lyrics-btn {
-  font-size: var(--font-size-small);
-  font-weight: 700;
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: 1px solid var(--border);
+input[type='range'] {
+  accent-color: var(--accent);
   cursor: pointer;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  transition: all 0.2s;
-}
-
-.sleep-control {
-  position: relative;
-}
-.sleep-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 38px;
-  height: 30px;
-  padding: 0 7px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-caption);
-  font-weight: 800;
-}
-.sleep-btn.active {
-  border-color: var(--accent);
-  background: rgba(108, 92, 231, 0.18);
-  color: #fff;
-}
-.sleep-menu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 12px);
-  width: 250px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: #1b1b2d;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-}
-.sleep-menu > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 11px;
-}
-.sleep-menu > header strong {
-  color: var(--text);
-  font-size: var(--font-size-control);
-}
-.sleep-menu > header button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid transparent;
-  width: 25px;
-  height: 25px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  line-height: 1;
-}
-.sleep-menu > header button:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-}
-.sleep-menu > header button:hover {
-  border-color: rgba(255, 255, 255, 0.16);
-}
-.sleep-menu > header button:focus-visible {
-  outline: 2px solid rgba(108, 92, 231, 0.5);
-  outline-offset: 2px;
-}
-.sleep-running-status {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: 3px 8px;
-  margin-bottom: 11px;
-  padding: 9px 10px;
-  border: 1px solid rgba(108, 92, 231, 0.28);
-  border-radius: 9px;
-  background: rgba(108, 92, 231, 0.11);
-}
-.sleep-running-status > span {
-  grid-row: 1 / span 2;
-  padding: 3px 6px;
-  border-radius: 999px;
-  background: rgba(108, 92, 231, 0.22);
-  color: #cfc8ff;
-  font-size: var(--font-size-caption);
-}
-.sleep-running-status strong {
-  color: #fff;
-  font-size: var(--font-size-body-lg);
-  font-variant-numeric: tabular-nums;
-}
-.sleep-running-status small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-}
-.sleep-presets {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-  margin-bottom: 10px;
-}
-.sleep-presets button {
-  height: 31px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-caption);
-}
-.sleep-presets button:hover,
-.sleep-presets button.active {
-  border-color: rgba(108, 92, 231, 0.7);
-  background: rgba(108, 92, 231, 0.16);
-  color: #fff;
-}
-.sleep-custom-duration {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-}
-.sleep-custom-duration input {
-  box-sizing: border-box;
-  width: 100%;
-  height: 34px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  outline: 0;
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
-  font-variant-numeric: tabular-nums;
-}
-.sleep-custom-duration span {
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-}
-.sleep-menu-actions {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 7px;
-  margin-top: 11px;
-}
-.sleep-menu-actions button {
-  height: 34px;
-  border: 0;
-  border-radius: 7px;
-  cursor: pointer;
-  font-size: var(--font-size-meta);
-  font-weight: 700;
-}
-.sleep-menu-actions button.primary {
-  background: var(--accent);
-  color: #fff;
-}
-.sleep-menu-actions button.cancel {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-secondary);
-}
-.queue-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 4px 8px 10px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-}
-.queue-toolbar span {
-  margin-right: auto;
-}
-.queue-toolbar button {
-  padding: 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-caption);
-}
-
-.lyrics-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-
-.lyrics-btn.active {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
-  box-shadow: 0 2px 10px rgba(108, 92, 231, 0.3);
-}
-
-.list-btn {
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: 1px solid var(--border);
-  cursor: pointer;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  transition: all 0.2s;
-}
-
-.list-btn:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-
-.volume-control {
-  width: 80px;
-  cursor: pointer;
-  padding: 8px 0;
-}
-
-.volume-bar-bg {
-  width: 100%;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 2px;
-}
-
-.volume-bar {
-  height: 100%;
-  background: var(--accent-gradient);
-  border-radius: 2px;
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  cursor: pointer;
-  padding: 6px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.2s;
-}
-
-.close-btn:hover {
-  color: #fd79a8;
-  background: rgba(253, 121, 168, 0.1);
-}
-
-/* ===== Lyrics Overlay ===== */
-.lyrics-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(10, 10, 20, 0.94);
-  z-index: 300;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  will-change: opacity;
-}
-
-.lyrics-fade-enter-active {
-  transition: opacity 0.25s ease;
-}
-.lyrics-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-.lyrics-fade-enter-from,
-.lyrics-fade-leave-to {
-  opacity: 0;
-}
-
-.lyrics-panel {
-  background: rgba(20, 20, 40, 0.6);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  width: 92%;
-  max-width: 520px;
-  max-height: 75vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
-}
-
-.lyrics-header {
-  padding: 24px 24px 16px;
-  text-align: center;
-  position: relative;
-  border-bottom: 1px solid var(--border);
-}
-
-.lyrics-header h2 {
-  font-size: var(--font-size-heading);
   margin: 0;
-  font-weight: 700;
-  color: var(--text);
 }
-
-.lyrics-header p {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-  margin: 6px 0 0;
-}
-
-.close-lyrics {
+.seek {
   position: absolute;
-  top: 16px;
-  right: 16px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  font-size: var(--font-size-title-lg);
-  cursor: pointer;
-  color: var(--text-secondary);
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    background 0.2s,
-    color 0.2s;
+  width: 100%;
+  left: 0;
+  top: -6px;
+  height: 12px;
 }
-
-.close-lyrics:hover {
-  background: var(--bg-card-hover);
-  color: var(--text);
+.volume-control {
+  width: 76px;
 }
-
-.lyrics-body {
+.player-song-info {
+  padding: 0;
   flex: 1;
-  overflow-y: auto;
-  padding: calc(4vh) 24px calc(25vh + 8px);
-  text-align: center;
-  mask-image: linear-gradient(to bottom, transparent 0%, black 12%, black 88%, transparent 100%);
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0%,
-    black 12%,
-    black 88%,
-    transparent 100%
-  );
-}
-
-.lyric-line {
-  padding: 10px 0;
-  font-size: var(--font-size-body-lg);
-  color: var(--text-dim);
-  transition: all 0.4s cubic-bezier(0.25, 0.1, 0.25, 1);
-  line-height: 1.8;
-}
-
-.lyric-line.active {
-  color: var(--text);
-  font-size: var(--font-size-heading);
-  font-weight: 700;
-  text-shadow: 0 0 20px rgba(108, 92, 231, 0.5);
-  transform: scale(1.04);
-}
-
-.no-lyrics {
-  color: var(--text-dim);
-  padding: 48px 0;
-}
-
-/* ===== Playlist Drawer（外壳由公共 <Drawer> 提供，以下仅内容样式） ===== */
-/* 音乐暗色调色板：播放列表内容挂在其根节点上，配合 Drawer 的 :dark（.vc-dark 作用域）
-   以保持原有暗色外观 */
-.drawer-tabs,
-.drawer-close,
-.drawer-loading,
-.song-item {
-  --accent: #6c5ce7;
-  --accent-light: #a29bfe;
-  /* 主题岛自带品牌文字档（本岛是暗底，全局浅色档在暗底上不达标） */
-  --accent-text: #ada6fe;
-  --bg-card: rgba(255, 255, 255, 0.06);
-  --bg-card-hover: rgba(255, 255, 255, 0.1);
-  --text: #f0f0f5;
-  --text-secondary: #8888a0;
-  --text-dim: #55556a;
-  --border: rgba(255, 255, 255, 0.08);
-}
-
-.drawer-tabs {
-  display: flex;
-  gap: 4px;
-  flex: 1;
+  text-align: left;
+  justify-content: flex-start;
   min-width: 0;
+  max-width: 28vw;
+  gap: 12px;
 }
-
-.drawer-tabs button {
-  background: transparent;
-  border: none;
+.player-cover,
+.player-cover-placeholder,
+.simi-cover {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--accent-bg);
+  display: grid;
+  place-items: center;
+}
+.player-song-text,
+.song-info {
+  min-width: 0;
+  flex: 1;
+}
+.player-song-name,
+.song-name,
+.player-song-artist,
+.song-artist {
   font-size: var(--font-size-body);
   font-weight: 600;
-  cursor: pointer;
-  color: var(--text-secondary);
-  padding: 6px 12px;
-  border-radius: 8px;
   white-space: nowrap;
-  transition:
-    background 0.2s,
-    color 0.2s;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
-
-.drawer-tabs button:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.04);
+.player-song-artist,
+.song-artist,
+.drawer-loading,
+.song-index,
+.time-display,
+.queue-toolbar {
+  font-size: var(--font-size-meta);
+  color: var(--text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
-
-.drawer-tabs button.active {
-  color: #fff;
-  background: var(--accent);
+.song-artist,
+.player-song-artist {
+  margin-top: 3px;
 }
-
-.drawer-close {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  font-size: var(--font-size-title-lg);
-  cursor: pointer;
-  color: var(--text-secondary);
-  width: 30px;
-  height: 30px;
+.player-controls .play-btn {
   border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition:
-    background 0.2s,
-    color 0.2s;
+  width: 42px;
+  height: 42px;
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
-
-.drawer-close:hover {
-  background: var(--bg-card-hover);
-  color: var(--text);
+.player-controls .play-btn:hover {
+  background: var(--accent-strong);
+  color: white;
 }
-
-.drawer-loading {
-  text-align: center;
-  padding: 40px 16px;
-  color: var(--text-dim);
-  font-size: var(--font-size-body);
+.right-controls {
+  gap: 4px;
+  justify-content: flex-end;
+  min-width: 28vw;
 }
-
-.simi-cover {
-  width: 40px;
-  height: 40px;
-  border-radius: 6px;
-  object-fit: cover;
-  flex-shrink: 0;
+.time-display {
+  margin-right: 10px;
 }
-
-.remove-btn.favorited {
-  color: #fd79a8;
-  opacity: 1;
+.favorited,
+.error {
+  color: var(--danger-text, #d93e60);
 }
-
-/* Song item shared styles */
-.song-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 14px;
-  background: var(--bg-card);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition:
-    background 0.2s,
-    border-color 0.2s;
+.drawer-tabs {
+  font-size: var(--font-size-small);
+  gap: 2px;
 }
-
-.song-item:hover {
-  background: var(--bg-card-hover);
-  border-color: var(--border);
-}
-
-.song-item.playing {
-  background: rgba(108, 92, 231, 0.12);
-  border-color: rgba(108, 92, 231, 0.25);
-}
-
+.active,
+.playing,
 .song-item.playing .song-index {
-  color: var(--accent-light);
+  color: var(--accent-text);
+  background: var(--accent-bg);
 }
-
-.song-item.playing .song-name {
-  color: var(--accent-light);
+.queue-toolbar {
+  justify-content: space-between;
+  padding: 4px 10px;
 }
-
+.song-item {
+  padding: 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  gap: 5px;
+}
+.grip {
+  cursor: grab;
+  color: var(--text-muted);
+}
 .song-index {
   width: 26px;
   text-align: center;
-  font-size: var(--font-size-control);
-  color: var(--text-dim);
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
 }
-
-.song-info {
-  flex: 1;
-  min-width: 0;
+.simi-cover {
+  width: 38px;
+  height: 38px;
+  margin-right: 6px;
 }
-
-.song-name {
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sleep-control {
+  position: relative;
 }
-
-.song-artist {
+.sleep-menu {
+  position: absolute;
+  bottom: calc(100% + 18px);
+  right: -48px;
+  width: min(284px, 92vw);
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 36px #0002;
+  padding: 16px;
+  border: 1px solid var(--border-light);
   font-size: var(--font-size-small);
-  color: var(--text-secondary);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-
-.remove-btn {
-  display: grid;
-  place-items: center;
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  cursor: pointer;
-  padding: 4px;
-  flex-shrink: 0;
-  opacity: 0.5;
-  transition:
-    opacity 0.2s,
-    color 0.2s;
+.sleep-menu header,
+.sleep-custom-duration,
+.sleep-menu-actions,
+.sleep-presets,
+.sleep-running-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
 }
-
-.remove-btn:hover {
-  color: #fd79a8;
-  opacity: 1;
+.sleep-menu header {
+  font-size: var(--font-size-body);
 }
-
-/* ===== 不可播放提示 toast ===== */
+.sleep-running-status,
+.sleep-custom-duration,
+.sleep-presets {
+  margin: 12px 0;
+}
+.sleep-presets button {
+  font-size: var(--font-size-meta);
+  padding: 8px 4px;
+  flex: 1;
+}
+.sleep-custom-duration input {
+  width: 80px;
+  background: var(--bg-input);
+  color: inherit;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sleep-menu-actions .primary {
+  flex: 1;
+  color: white;
+  background: var(--accent);
+}
+.sleep-btn {
+  gap: 4px;
+  font-size: var(--font-size-meta);
+}
 .play-error-toast {
   position: fixed;
+  bottom: 95px;
   left: 50%;
-  bottom: 96px;
   transform: translateX(-50%);
-  z-index: 400;
-  max-width: 86vw;
+  background: #202633;
+  color: var(--text-inverse);
   padding: 10px 18px;
-  border-radius: 24px;
-  background: rgba(40, 20, 28, 0.92);
-  border: 1px solid rgba(253, 121, 168, 0.35);
-  color: #ffd5e2;
-  font-size: var(--font-size-control);
-  font-weight: 500;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  pointer-events: none;
-  text-align: center;
+  border-radius: 12px;
+  font-size: var(--font-size-small);
+  z-index: 210;
 }
-
-.toast-fade-enter-active,
-.toast-fade-leave-active {
-  transition:
-    opacity 0.25s ease,
-    transform 0.25s ease;
-}
-.toast-fade-enter-from,
-.toast-fade-leave-to {
-  opacity: 0;
-  transform: translateX(-50%) translateY(8px);
-}
-
-/* Responsive */
-@media (max-width: 640px) {
-  .right-controls .time-display {
+@media (max-width: 920px) {
+  .volume-control,
+  .time-display {
     display: none;
   }
-
-  .volume-control {
-    display: none;
-  }
-
-  .player-cover,
-  .player-cover-placeholder {
-    display: none;
-  }
-
-  .player-song-info {
-    flex: 1;
+  .right-controls {
     min-width: 0;
   }
-
-  .lyrics-panel {
-    width: 96%;
-    max-height: 80vh;
+}
+@media (max-width: 680px) {
+  .lyrics-btn,
+  .fav-btn,
+  .ctrl-btn:first-of-type,
+  .mode-btn {
+    display: none;
   }
-
   .player-controls {
-    padding: 8px 10px;
-    gap: 6px;
+    height: 64px;
+    gap: 3px;
+    padding: 0 8px;
   }
-
-  .center-controls {
+  .center-controls,
+  .right-controls {
     gap: 0;
   }
-
-  .play-btn {
-    width: 38px;
-    height: 38px;
-    font-size: var(--font-size-body-lg);
+  .player-song-info {
+    max-width: none;
+    gap: 7px;
   }
-
-  .mode-btn,
-  .fav-btn {
+  .player-cover,
+  .player-cover-placeholder {
+    width: 34px;
+    height: 34px;
+  }
+  .player-controls .play-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .player-controls button:not(.player-song-info) {
     padding: 6px;
+  }
+  .song-item {
+    padding: 9px 4px;
+    gap: 2px;
+  }
+  .drawer-tabs button {
+    padding: 6px;
+    font-size: var(--font-size-meta);
+  }
+}
+@media (max-width: 385px) {
+  .center-controls .ctrl-btn:nth-child(2),
+  .sleep-btn span {
+    display: none;
   }
 }
 </style>

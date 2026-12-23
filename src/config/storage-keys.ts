@@ -4,6 +4,10 @@ export const STORAGE_KEYS = {
   WORKSPACE_CONFIG_PREFIX: 'workspace-config',
   STOCK_FAVORITES: 'stock-favorites',
   STOCK_ALERTS: 'stock-alerts',
+  STOCK_SNAPSHOTS: 'stock-snapshots',
+  STOCK_COMPARE: 'stock-compare',
+  STOCK_CHART: 'stock-chart',
+  STOCK_VIEW: 'stock-view',
   STOCK_NOTES: 'stock-notes',
   STOCK_RECENT: 'stock-recent',
   STOCK_POSITIONS: 'stock-positions',
@@ -14,6 +18,7 @@ export const STORAGE_KEYS = {
   MUSIC_FAVORITES: 'music-favorites',
   MUSIC_FAVORITES_PENDING_PREFIX: 'music-favorites-pending',
   MUSIC_PLAY_HISTORY: 'music-play-history',
+  MUSIC_PROGRESS: 'music-progress',
   MUSIC_QUEUE: 'music-queue',
   MUSIC_PLAY_MODE: 'music-play-mode',
   // ai-chat

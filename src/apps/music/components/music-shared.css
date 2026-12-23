@@ -1,330 +1,236 @@
-/* ===== 音乐 App 共享样式（各子组件复用，风格统一） ===== */
-/* 颜色变量继承自 .music-page（在 App.vue 定义）：
-   --accent / --accent-light / --accent-gradient / --accent-gradient-vivid
-   --bg / --bg-card / --bg-card-hover / --bg-surface
-   --text / --text-secondary / --text-dim / --border / --shadow
-   --radius / --radius-sm / --radius-lg
-   若组件被 teleport 到外部（如全屏面板），需在根节点自带这些变量。 */
-
-/* ---- 区块标题 ---- */
-.ms-section {
-  margin-bottom: 26px;
-}
-
-.ms-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
-}
-
-.ms-section-title {
-  font-size: var(--font-size-title-lg);
-  font-weight: 700;
-  color: var(--text);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ms-section-title .ms-accent-bar {
-  width: 4px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--accent-gradient-vivid);
-}
-
-.ms-section-more {
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-  background: none;
-  border: none;
-  cursor: pointer;
-  transition: color 0.2s;
-}
-
-.ms-section-more:hover {
-  color: var(--accent-light);
-}
-
-/* ---- 歌曲行 ---- */
-.ms-song-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.ms-song-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 14px;
-  background: var(--bg-card);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition:
-    background 0.2s,
-    border-color 0.2s;
-}
-
-.ms-song-item:hover {
-  background: var(--bg-card-hover);
-  border-color: var(--border);
-}
-
-.ms-song-item.playing {
-  background: rgba(108, 92, 231, 0.12);
-  border-color: rgba(108, 92, 231, 0.25);
-}
-
-.ms-song-item.playing .ms-song-index,
-.ms-song-item.playing .ms-song-name {
-  color: var(--accent-light);
-}
-
-.ms-song-index {
-  width: 26px;
-  text-align: center;
-  font-size: var(--font-size-control);
-  color: var(--text-dim);
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.ms-song-cover {
-  width: 40px;
-  height: 40px;
-  border-radius: 6px;
-  object-fit: cover;
-  flex-shrink: 0;
-  background: var(--bg-surface);
-}
-
-.ms-song-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.ms-song-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ms-song-artist {
-  font-size: var(--font-size-small);
-  color: var(--text-secondary);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 可点击的歌手/专辑链接 */
-.ms-link {
-  cursor: pointer;
-  transition: color 0.2s;
-}
-
-.ms-link:hover {
-  color: var(--accent-light);
-  text-decoration: underline;
-}
-
-.ms-song-duration {
-  font-size: var(--font-size-small);
-  color: var(--text-dim);
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 标签 SQ / VIP / MV */
-.ms-tag {
-  font-size: var(--font-size-caption);
-  padding: 1px 4px;
-  border-radius: 3px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.ms-tag-sq {
-  background: linear-gradient(135deg, #f093fb, #f5576c);
-  color: #fff;
-}
-
-.ms-tag-vip {
-  background: linear-gradient(135deg, #f6d365, #fda085);
-  color: #7c3aed;
-}
-
-.ms-tag-mv {
-  background: rgba(108, 92, 231, 0.15);
-  color: var(--accent-light);
-}
-
-/* ---- 歌单 / 专辑 / 歌手卡片网格 ---- */
-.ms-card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 16px;
-}
-
-.ms-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-  cursor: pointer;
-  transition:
-    transform 0.25s,
-    box-shadow 0.25s,
-    border-color 0.25s;
-}
-
-.ms-card:hover {
-  transform: translateY(-4px) scale(1.02);
-  box-shadow: 0 8px 30px rgba(108, 92, 231, 0.2);
-  border-color: rgba(108, 92, 231, 0.3);
-}
-
-.ms-card-cover {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1;
-  overflow: hidden;
-  background: var(--bg-surface);
-}
-
-.ms-card-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform 0.4s;
-}
-
-.ms-card:hover .ms-card-cover img {
-  transform: scale(1.06);
-}
-
-.ms-card-cover.round img,
-.ms-card-cover.round .ms-cover-ph {
-  border-radius: 50%;
-}
-
-.ms-cover-ph {
-  width: 100%;
-  height: 100%;
-  display: flex;
+.ms-icon,
+.ms-pill,
+.music-page .ms-card,
+.artist-back,
+.ad-back,
+.desc-toggle,
+.ad-desc-toggle {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--accent-gradient-vivid);
-  font-size: var(--font-size-8xl);
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  padding: 0;
 }
-
-.ms-card-badge {
-  position: absolute;
-  bottom: 6px;
-  right: 6px;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(6px);
-  color: #fff;
-  font-size: var(--font-size-meta);
-  padding: 3px 8px;
+.ms-icon,
+.ms-pill,
+.artist-back,
+.ad-back {
+  flex: none;
+  color: var(--text-secondary);
+  padding: 8px;
   border-radius: 10px;
-  font-weight: 500;
+  font-size: var(--font-size-small);
+  white-space: nowrap;
 }
-
+.ms-pill {
+  padding: 8px 13px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+}
+.ms-icon:hover,
+.artist-back:hover,
+.ad-back:hover {
+  background: var(--bg-hover);
+  color: var(--accent-text);
+}
+.ms-pill:hover,
+.ms-pill.active {
+  color: var(--accent-text);
+  background: var(--accent-bg);
+  border-color: var(--accent-light);
+}
+.ms-pill.primary {
+  color: white;
+  background: var(--accent);
+  border-color: transparent;
+}
+.ms-pill.primary:hover {
+  background: var(--accent-strong);
+}
+.ms-pill:disabled,
+.ms-icon:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ms-head,
+.ms-section-head,
+.artist-bar,
+.ad-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 24px 0 14px;
+}
+.ms-head:first-child,
+.artist-bar,
+.ad-topbar {
+  margin-top: 0;
+}
+.music-page h1 {
+  margin: 0 0 16px;
+  font-size: var(--font-size-4xl);
+}
+.music-page h2,
+.ms-section-title,
+.artist-bar,
+.ad-topbar {
+  font-size: var(--font-size-heading);
+  font-weight: 650;
+}
+.music-page h2 {
+  margin: 0 auto 0 0;
+}
+.ms-empty,
+.ms-loading {
+  padding: 42px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-body);
+}
+.ms-card-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 18px;
+}
+.music-page .ms-card {
+  display: block;
+  text-align: left;
+  align-self: start;
+  min-width: 0;
+}
+.ms-card-cover,
+.ms-cover-ph,
+.ad-cover-ph {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 15px;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+}
+.ms-card-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.2s;
+}
+.ms-card:hover img {
+  transform: scale(1.04);
+}
 .ms-card-name {
-  padding: 10px 12px;
-  font-size: var(--font-size-control);
+  font-size: var(--font-size-body);
   line-height: 1.5;
-  color: var(--text);
+  margin-top: 9px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
-
-.ms-card-sub {
-  padding: 0 12px 10px;
+.ms-card:hover,
+.ms-link,
+.desc-toggle,
+.ad-desc-toggle {
+  color: var(--accent-text);
+  cursor: pointer;
+}
+.ms-card-sub,
+.artist-stats,
+.ad-info,
+.artist-desc,
+.ad-desc,
+.desc-toggle,
+.ad-desc-toggle {
   font-size: var(--font-size-small);
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.7;
+  margin: 6px 0;
 }
-
-/* ---- 通用状态 ---- */
-.ms-loading,
-.ms-empty {
-  text-align: center;
-  padding: 40px 16px;
-  color: var(--text-dim);
-  font-size: var(--font-size-body);
+.ms-card-sub,
+.artist-stats,
+.ad-info,
+.artist-desc,
+.ad-desc {
+  color: var(--text-muted);
 }
-
-.ms-loading::before {
-  content: '';
-  display: block;
-  width: 26px;
-  height: 26px;
-  margin: 0 auto 12px;
-  border: 3px solid var(--border);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: ms-spin 0.8s linear infinite;
-}
-
-/* 用 Skeleton 替代纯文字加载占位时隐藏原生 spinner */
-.ms-loading.ms-skel {
+.artist-header,
+.ad-header {
   display: flex;
-  flex-direction: column;
+  gap: 22px;
   align-items: center;
-  gap: 12px;
+  background: var(--bg-card);
+  border-radius: 18px;
+  padding: 24px;
 }
-.ms-loading.ms-skel::before {
-  display: none;
+.artist-avatar,
+.ad-cover {
+  width: clamp(90px, 17vw, 175px);
+  flex: none;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 14px;
+  overflow: hidden;
 }
-
-@keyframes ms-spin {
-  to {
-    transform: rotate(360deg);
+.artist-avatar {
+  border-radius: 50%;
+}
+.artist-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ad-meta,
+.artist-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ad-desc-text,
+.artist-desc {
+  white-space: pre-line;
+}
+.ad-desc-text.collapsed,
+.artist-desc.clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+@media (max-width: 1050px) {
+  .ms-card-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 13px;
   }
 }
-
-/* ---- 分类 chips ---- */
-.ms-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 18px;
-}
-
-.ms-chip {
-  padding: 6px 14px;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.ms-chip:hover {
-  color: var(--accent-light);
-  border-color: rgba(108, 92, 231, 0.3);
-}
-
-.ms-chip.active {
-  background: var(--accent-gradient);
-  color: #fff;
-  border-color: transparent;
+@media (max-width: 580px) {
+  .ms-card-grid {
+    gap: 11px;
+  }
+  .ms-card-name {
+    font-size: var(--font-size-small);
+  }
+  .music-page h2 {
+    font-size: var(--font-size-title);
+  }
+  .artist-header,
+  .ad-header {
+    padding: 14px;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .ms-head {
+    gap: 5px;
+  }
+  .ms-pill {
+    padding: 8px 10px;
+    font-size: var(--font-size-meta);
+  }
 }

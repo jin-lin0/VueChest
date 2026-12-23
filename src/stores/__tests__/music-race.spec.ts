@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   artistAlbum: vi.fn(),
   album: vi.fn(),
   simiSong: vi.fn(),
+  lyric: vi.fn(),
 }))
 
 vi.mock('@/lib/storage', () => ({
@@ -24,7 +25,9 @@ vi.mock('@/lib/storage', () => ({
     mocks.storage.has(key) ? mocks.storage.get(key) : (fallback ?? null),
   setStorage: (key: string, value: unknown) => mocks.storage.set(key, value),
   removeStorage: (key: string) => mocks.storage.delete(key),
-  applyStoragePatch: vi.fn(),
+  applyStoragePatch: vi.fn(async (patch: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(patch)) mocks.storage.set(key, value)
+  }),
 }))
 
 vi.mock('@/lib/request', () => ({
@@ -50,6 +53,8 @@ vi.mock('@/lib/musicApi', () => ({
     artistAlbum: mocks.artistAlbum,
     album: mocks.album,
     simiSong: mocks.simiSong,
+    songUrlPath: (id: string) => '/song/' + id,
+    lyric: mocks.lyric,
   },
 }))
 
@@ -101,6 +106,8 @@ beforeEach(() => {
     mocks.apiGet,
   ])
     fn.mockReset()
+  mocks.lyric.mockReset().mockResolvedValue('')
+  mocks.simiSong.mockResolvedValue({ songs: [] })
   mocks.auth.isAuthenticated = false
   setActivePinia(createPinia())
 })
@@ -416,5 +423,86 @@ describe('搜索联想：连打字时联想词属于最后一次输入', () => {
     await Promise.all([firstCall, secondCall])
 
     expect(store.searchSuggestions.songs.map((s) => s.name)).toEqual(['林俊杰'])
+  })
+})
+
+describe('播放队列与进度', () => {
+  it('移动、批量加入与下一首都保持当前曲目，明确点播优先于循环方式', async () => {
+    const store = useMusicStore()
+    await store.playSong(song('b'), [song('a'), song('b'), song('c')])
+    store.moveSong(0, 2)
+    expect(store.currentIndex).toBe(0)
+    store.appendSongs([song('c'), song('d'), song('d')])
+    store.queueNext(song('a'))
+    expect(store.playlist.map((s) => s.id)).toEqual(['b', 'a', 'c', 'd'])
+    expect(store.currentSong?.id).toBe('b')
+    store.playMode = 'single'
+    store.playNext(true)
+    expect(store.currentSong?.id).toBe('a')
+    store.playNext(true)
+    expect(store.currentSong?.id).toBe('a')
+    store.playNext()
+    expect(store.currentSong?.id).toBe('c')
+    store.removeSongFromPlaylist(2)
+    expect(store.activeSong?.id).toBe('d')
+    expect(store.currentIndex).toBe(2)
+    const ticket = store.playbackId
+    store.removeFromQueue(['b', 'a'])
+    expect(store.currentIndex).toBe(0)
+    expect(store.activeSong?.id).toBe('d')
+    expect(store.playbackId).toBe(ticket)
+  })
+  it('重新打开时不自动播放，继续后从原进度恢复，失败时允许重试', async () => {
+    const first = useMusicStore()
+    await first.playSong(song('1'))
+    first.duration = 90
+    first.currentTime = 41.7
+    first.closePlayer()
+    await flush()
+    setActivePinia(createPinia())
+    const second = useMusicStore()
+    expect(second.isPlaying).toBe(false)
+    expect(second.activeSong).toBeNull()
+    second.togglePlay()
+    expect(second.activeSong?.id).toBe('1')
+    expect(second.currentTime).toBeCloseTo(41.7)
+    const id = second.playbackId
+    second.failPlayback('暂不可播放')
+    expect(second.isPlaying).toBe(false)
+    second.togglePlay()
+    expect(second.playbackId).toBeGreaterThan(id)
+    expect(second.playbackError).toBe('')
+    second.duration = 90
+    second.currentTime = 90
+    second.closePlayer()
+    expect(second.progress?.seconds).toBe(0)
+    second.clearPlayHistory()
+    expect(second.progress).toBeNull()
+  })
+  it('迟到的歌词不能覆盖当前歌曲，关掉播放器也不会再写入歌词', async () => {
+    const first = deferred<string>()
+    const last = deferred<string>()
+    mocks.lyric
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce('[00:04.00]当前')
+      .mockReturnValueOnce(last.promise)
+    const store = useMusicStore()
+    await store.playSong(song('1'))
+    await store.playSong(song('2'))
+    first.resolve('[00:00.00]已跳过')
+    await flush()
+    expect(store.lyrics).toEqual([{ text: '当前', time: 4 }])
+    await store.playSong(song('3'))
+    store.closePlayer()
+    last.resolve('[00:00.00]已关闭')
+    await flush()
+    expect(store.lyrics).toEqual([])
+  })
+  it('游客多选收藏会去重，可一次移除多首', async () => {
+    const store = useMusicStore()
+    expect(await store.changeSongs([song('1'), song('2'), song('2')])).toBe(true)
+    expect(store.favorites.map((s) => s.id)).toEqual(['1', '2'])
+    await store.changeSongs([song('1'), song('2')], true)
+    expect(store.favorites).toEqual([])
   })
 })

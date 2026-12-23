@@ -4,6 +4,7 @@ import { defineAppCommandProvider } from '@/lib/app-command'
 export function useMusicCommandProvider() {
   const music = useMusicStore()
 
+  const resume = () => music.activeSong || music.progress?.song || music.playlist[0]
   return defineAppCommandProvider({
     appKey: 'builtin:10',
     appName: '音乐播放',
@@ -24,13 +25,11 @@ export function useMusicCommandProvider() {
       {
         id: 'music-toggle-play',
         label: music.isPlaying ? '暂停音乐' : '继续播放音乐',
-        description: music.activeSong
-          ? `${music.activeSong.name} · ${music.activeSong.artists}`
-          : '当前没有正在播放的歌曲',
+        description: resume() ? `${resume().name} · ${resume().artists}` : '当前没有正在播放的歌曲',
         icon: music.isPlaying ? 'Ⅱ' : '▶',
         keywords: ['音乐', '播放', '暂停', '继续', 'pause', 'resume'],
         priority: 80,
-        disabledReason: () => (music.activeSong ? null : '当前没有正在播放的歌曲'),
+        disabledReason: () => (resume() ? null : '当前没有正在播放的歌曲'),
         execute: () => {
           music.togglePlay()
           return { message: music.isPlaying ? '已继续播放' : '音乐已暂停' }

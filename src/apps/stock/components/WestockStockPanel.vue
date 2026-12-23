@@ -345,7 +345,7 @@ watch(
     </div>
 
     <p v-if="activeCmd.needsCode && !code" class="ws-finance-hint" role="status">
-      请先通过股票查询选择标的，再查看{{ title }}。
+      选择标的后查看{{ title }}。
     </p>
     <WestockResult
       v-else-if="!financeHint"
