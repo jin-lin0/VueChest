@@ -11,6 +11,10 @@ const query = ref('')
 const quote = ref('')
 const limit = ref(250)
 const all = computed(() => cues(props.result))
+const charCount = computed(() => {
+  const pages = props.result.all ? props.result.pages : [props.result]
+  return pages.reduce((sum, page) => sum + (page.text?.length || 0), 0)
+})
 const search = computed(() => query.value.trim().toLocaleLowerCase())
 const matches = computed(() =>
   all.value.filter((cue) => !search.value || cue.text.toLocaleLowerCase().includes(search.value)),
@@ -47,10 +51,10 @@ function capture() {
       ? range.toString().trim().slice(0, 6000)
       : ''
 }
-function ask(text: string) {
+function askSelection() {
   void sendToApp(router, {
     tool: 'chat',
-    text: '《' + props.result.title + '》\n\n' + text + '\n\n请结合这段字幕解释其中的要点。',
+    text: '《' + props.result.title + '》\n\n' + quote.value + '\n\n请结合这段字幕解释其中的要点。',
   })
 }
 </script>
@@ -62,8 +66,10 @@ function ask(text: string) {
         v-model="query"
         placeholder="搜索字幕"
         aria-label="搜索字幕"
-      /><small>{{ matches.length }} 句</small>
-      <button v-if="quote" @click="ask(quote)">追问选段</button>
+      />
+      <button v-if="quote" type="button" @click="askSelection">追问选段</button>
+      <small v-else-if="search">{{ matches.length }} 句匹配</small>
+      <small v-else>{{ matches.length }} 句 · {{ charCount }} 字</small>
     </div>
     <div ref="list" class="cues" @mouseup="capture" @keyup="capture" @touchend="capture">
       <template v-for="(cue, i) in visible" :key="cue.page + '-' + cue.index">
@@ -80,10 +86,11 @@ function ask(text: string) {
               ><template v-else>{{ part.text }}</template></template
             ></span
           >
-          <button v-if="!cue.error" @click="ask(cue.text)">追问</button>
         </div>
       </template>
-      <button v-if="limit < matches.length" @click="limit += 250">加载更多</button>
+      <button v-if="limit < matches.length" type="button" class="load-more" @click="limit += 250">
+        加载更多
+      </button>
       <small v-if="!matches.length">没有匹配的字幕</small>
     </div>
   </div>
@@ -93,47 +100,57 @@ function ask(text: string) {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  gap: 10px;
 }
 .cues {
+  flex: 1;
   overflow: auto;
-  max-height: 72dvh;
-  line-height: 1.9;
-  padding: 8px 0;
+  line-height: 1.85;
   overscroll-behavior: contain;
 }
 .search,
 .cue {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
   font-size: var(--font-size-body);
 }
 .search {
+  min-height: 36px;
   background: var(--bg-subtle);
-  color: var(--text-secondary);
-  padding: 7px 12px;
-  border: 1px solid var(--border-light);
+  color: var(--text-muted);
+  padding-inline: 12px;
+  border: 1px solid transparent;
   border-radius: 10px;
+}
+.search:focus-within {
+  border-color: var(--accent);
 }
 .search input {
   background: none;
-  color: inherit;
+  color: var(--text-body);
   border: none;
+  outline: none;
   flex: 1;
   min-width: 0;
   font-size: var(--font-size-body);
 }
+.search small {
+  font-size: var(--font-size-meta);
+  white-space: nowrap;
+}
 .cue {
   align-items: baseline;
-  padding: 5px;
-  border-radius: 6px;
-}
-.cue:hover {
-  background: var(--bg-subtle);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
 }
 .cue span {
   flex: 1;
   overflow-wrap: anywhere;
+}
+.cue mark {
+  background: var(--selection-bg);
+  color: var(--text-primary);
 }
 .cue a,
 .reader button {
@@ -145,18 +162,26 @@ function ask(text: string) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.cue button {
-  opacity: 0.65;
+.cue a {
+  text-decoration: none;
 }
-.cue:hover button,
-.cue button:focus-visible {
-  opacity: 1;
+.cue a:hover {
+  text-decoration: underline;
+}
+.load-more {
+  display: block;
+  margin: 12px auto;
+  padding: 8px 16px;
 }
 .failed {
   color: var(--danger-text);
 }
 .cues h3 {
   font-size: var(--font-size-body);
-  margin: 14px 0 5px;
+  margin: 14px 8px 5px;
+  overflow-wrap: anywhere;
+}
+.cues h3:first-child {
+  margin-top: 0;
 }
 </style>

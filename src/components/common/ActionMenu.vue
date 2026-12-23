@@ -19,6 +19,7 @@ function onAction(event: MouseEvent) {
     <template #trigger="{ toggle }">
       <button
         ref="trigger"
+        type="button"
         class="trigger"
         :aria-expanded="open"
         :aria-label="label"

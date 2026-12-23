@@ -6,7 +6,7 @@ import { downloadFile } from '@/utils/common'
 import { useToast } from '@/composables/useToast'
 import CodeEditor from './CodeEditor.vue'
 import SendResult from './SendResult.vue'
-import TransformMenu from './TransformMenu.vue'
+import ActionMenu from '@/components/common/ActionMenu.vue'
 import TextMetrics from './TextMetrics.vue'
 const input = defineModel<string>({ required: true })
 const props = withDefaults(
@@ -127,7 +127,7 @@ function togglePretty() {
           </button>
         </template>
         <CopyButton :text="displayed" :toast="addToast" :icon="false" variant="mini" />
-        <TransformMenu v-if="textMode && displayed" label="更多结果操作">
+        <ActionMenu v-if="textMode && displayed" label="更多结果操作">
           <button @click="emit('reuse', displayed)">
             <ArrowUpFromLine :size="15" />用结果替换输入
           </button>
@@ -135,7 +135,7 @@ function togglePretty() {
             <Braces :size="15" />{{ pretty ? '原始结果' : '格式化结果' }}
           </button>
           <button @click="download"><Download :size="15" />下载结果</button>
-        </TransformMenu>
+        </ActionMenu>
       </header>
       <p v-if="error" role="alert">{{ error }}</p>
       <iframe

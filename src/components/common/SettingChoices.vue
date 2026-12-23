@@ -5,12 +5,13 @@ defineProps<{
   label: string
   options: readonly { value: T; label: string; icon?: Component }[]
   prominent?: boolean
+  outlined?: boolean
 }>()
 const value = defineModel<T>({ required: true })
 </script>
 
 <template>
-  <div class="choices" :class="{ prominent }" role="group" :aria-label="label">
+  <div class="choices" :class="{ prominent, outlined }" role="group" :aria-label="label">
     <button
       v-for="option in options"
       :key="option.value"
@@ -77,6 +78,35 @@ button:focus-visible {
   background: var(--accent-bg);
   border-color: var(--accent);
   box-shadow: var(--shadow-brand-sm);
+}
+
+.outlined {
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-xs);
+}
+
+.outlined button {
+  min-height: 30px;
+  min-width: 64px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 5px;
+  font-weight: 400;
+  font-size: var(--font-size-control);
+  white-space: nowrap;
+}
+
+.outlined button:hover {
+  color: var(--text-primary);
+}
+
+.outlined button[aria-pressed='true'] {
+  box-shadow: none;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-card));
+  font-weight: 600;
 }
 @media (max-width: 360px) {
   .choices:not(.prominent) button {

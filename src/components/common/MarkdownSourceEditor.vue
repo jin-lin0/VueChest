@@ -3,6 +3,7 @@ import { BookOpenText, WandSparkles } from '@lucide/vue'
 import { onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from 'vue'
 import { MdEditor, NormalToolbar, type ExposeParam, type ToolbarNames } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
+import SettingChoices from './SettingChoices.vue'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
 import { insertSourceDocumentLink, type PickDocument } from '@/lib/markdown-document-link'
@@ -139,17 +140,14 @@ const toolbars: ToolbarNames[] = [
         </NormalToolbar>
         <div v-show="fullscreen">
           <Teleport :to="'#' + modeTarget" :disabled="fullscreen" defer>
-            <div class="view-modes" role="group" aria-label="Markdown 显示模式">
-              <button
-                v-for="mode in viewModes"
-                :key="mode.value"
-                type="button"
-                :aria-pressed="viewMode === mode.value"
-                @click="setViewMode(mode.value)"
-              >
-                {{ mode.label }}
-              </button>
-            </div>
+            <SettingChoices
+              class="view-modes"
+              label="Markdown 显示模式"
+              :options="viewModes"
+              :model-value="viewMode"
+              outlined
+              @update:model-value="setViewMode"
+            />
           </Teleport>
         </div>
         <NormalToolbar
@@ -295,39 +293,5 @@ const toolbars: ToolbarNames[] = [
 
 .source-input :deep(.md-editor-code-lang) {
   margin-inline-end: auto;
-}
-
-.view-modes {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border-color);
-  border-radius: 9px;
-  background: var(--bg-card);
-  box-shadow: var(--shadow-xs);
-}
-
-.view-modes button {
-  min-height: 30px;
-  min-width: 64px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--font-size-control);
-  white-space: nowrap;
-}
-
-.view-modes button:hover {
-  color: var(--text-primary);
-}
-
-.view-modes button[aria-pressed='true'] {
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  font-weight: 600;
 }
 </style>

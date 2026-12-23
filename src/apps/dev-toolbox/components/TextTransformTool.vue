@@ -18,7 +18,7 @@ import {
 import { useToast } from '@/composables/useToast'
 import SettingRow from '@/components/common/SettingRow.vue'
 import OperationPicker from './OperationPicker.vue'
-import TransformMenu from './TransformMenu.vue'
+import ActionMenu from '@/components/common/ActionMenu.vue'
 import EditorPair from './EditorPair.vue'
 import { PINS, useToolInput } from '../composables/useToolTab'
 import { REALTIME_KEY } from '../composables/useRealtime'
@@ -273,7 +273,7 @@ function reuse(text: string) {
       <button v-if="!automatic" class="run" :disabled="pending" @click="execute()">
         <Play :size="14" />{{ busy ? '处理中…' : '运行' }}
       </button>
-      <TransformMenu label="更多操作">
+      <ActionMenu label="更多操作">
         <button v-if="automatic && !privateMode && enabled" :disabled="pending" @click="execute()">
           <Play :size="15" />运行并记录
         </button>
@@ -285,7 +285,7 @@ function reuse(text: string) {
           <hr />
           <SettingRow v-model="privateMode" label="隐私模式" />
         </template>
-      </TransformMenu>
+      </ActionMenu>
     </header>
     <section v-if="selected" class="operations" aria-label="处理步骤">
       <div class="step-row">
@@ -322,7 +322,7 @@ function reuse(text: string) {
           </template>
         </div>
         <button v-if="showingStage" class="final" @click="previewStage = ''">查看最终结果</button>
-        <TransformMenu label="步骤设置">
+        <ActionMenu label="步骤设置">
           <template #icon><SlidersHorizontal :size="16" /></template>
           <SettingRow
             label="启用步骤"
@@ -348,7 +348,7 @@ function reuse(text: string) {
             <hr />
             <button class="danger" @click="clearSteps"><RotateCcw :size="15" />清空步骤</button>
           </template>
-        </TransformMenu>
+        </ActionMenu>
       </div>
       <div class="settings">
         <label v-if="selected.operation.startsWith('base64-')"

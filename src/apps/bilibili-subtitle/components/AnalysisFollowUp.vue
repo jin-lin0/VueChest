@@ -39,10 +39,7 @@ watch(
   <section class="follow-up-panel">
     <header>
       <span><MessageCircle :size="17" /></span>
-      <div>
-        <strong>基于字幕继续追问</strong>
-        <small>问题和回答留在当前分析中，不会跳转页面。</small>
-      </div>
+      <strong>继续追问</strong>
     </header>
 
     <div v-if="thread.messages.length" class="follow-up-thread">
@@ -75,7 +72,8 @@ watch(
         v-model="question"
         rows="2"
         maxlength="1000"
-        placeholder="针对这段字幕或分析继续提问…"
+        aria-label="追问内容"
+        placeholder="输入问题"
         @keydown.meta.enter.prevent="submit()"
         @keydown.ctrl.enter.prevent="submit()"
       ></textarea>
@@ -115,19 +113,9 @@ header > span {
   color: var(--accent-contrast);
 }
 
-header > div {
-  display: grid;
-  gap: 2px;
-}
-
 header strong {
   color: var(--text-primary);
   font-size: var(--font-size-small);
-}
-
-header small {
-  color: var(--text-muted);
-  font-size: var(--font-size-caption);
 }
 
 .follow-up-thread {

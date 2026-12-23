@@ -840,6 +840,12 @@ const exportConversationMarkdown = () => {
   )
 }
 
+/** 菜单项自己收起浮层，不依赖容器上的点击冒泡 */
+function runMenuAction(action: () => void) {
+  more.value = false
+  action()
+}
+
 const deleteCurrentConversation = async () => {
   if (!currentSessionId.value) return
   await deleteSession(currentSessionId.value)
@@ -1004,14 +1010,22 @@ onUnmounted(() => {
                 <Ellipsis :size="18" />
               </button>
             </template>
-            <div class="chat-menu" @click="more = false">
-              <button :disabled="!currentMessages.length" @click="exportConversationMarkdown">
+            <div class="chat-menu">
+              <button
+                :disabled="!currentMessages.length"
+                @click="runMenuAction(exportConversationMarkdown)"
+              >
                 导出 Markdown
               </button>
-              <button :disabled="!currentMessages.length" @click="exportConversationJson">
+              <button
+                :disabled="!currentMessages.length"
+                @click="runMenuAction(exportConversationJson)"
+              >
                 导出 JSON
               </button>
-              <button class="danger" @click="deleteCurrentConversation">删除会话</button>
+              <button class="danger" @click="runMenuAction(deleteCurrentConversation)">
+                删除会话
+              </button>
             </div>
           </Popover>
         </div>
