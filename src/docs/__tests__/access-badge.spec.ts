@@ -332,8 +332,23 @@ describe('文档可见范围', () => {
     root.querySelector<HTMLButtonElement>('.folder-location')!.click()
     await nextTick()
     document.querySelector<HTMLButtonElement>('[role=dialog] .transfer')!.click()
-    await vi.waitFor(() => expect(select('目标目录').textContent).toContain('指南'))
-    document.querySelector<HTMLButtonElement>('[role=dialog] .primary')!.click()
+    // 目录选择弹窗退场时也有“移到这里”，只点击目标目录所在弹窗的按钮。
+    const move = await vi.waitFor(() => {
+      const target = select('目标目录')
+      expect(target.textContent).toContain('指南')
+      const button = target.closest('[role=dialog]')!.querySelector<HTMLButtonElement>('.primary')!
+      expect(button.disabled).toBe(false)
+      return button
+    })
+    move.click()
+    expect(put).toHaveBeenCalledWith('/api/docs/admin/transfer/kb', {
+      kind: 'document',
+      id: 'shared',
+      version: 0,
+      entryVersion: 5,
+      destination: { collection: 'help', entryVersion: 3, folder: { id: 'guide', version: 0 } },
+      confirmExpansion: false,
+    })
     await vi.waitFor(() =>
       expect(root.querySelector('.folder-location')?.textContent).toContain('指南'),
     )
