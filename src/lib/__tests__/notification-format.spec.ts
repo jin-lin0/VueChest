@@ -135,3 +135,16 @@ describe('formatUnreadBadge', () => {
     expect(formatUnreadBadge(100)).toBe('99+')
   })
 })
+
+it('审核通知定位应用和对应版本，保留构建号', () => {
+  expect(
+    resolveNotificationLink(
+      makeNotification({
+        type: 'market.review.approved',
+        link: '/developer',
+        appId: 12,
+        meta: { version: '1.2.0+3' },
+      }),
+    ),
+  ).toBe('/developer?appId=12&version=1.2.0%2B3')
+})

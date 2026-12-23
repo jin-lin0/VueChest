@@ -203,6 +203,10 @@ function clearHover() {
 }
 
 /* 有刻度轴时给底部留出 18px，否则迷你图（sparkline）会被白白压扁 */
+.trend-chart.has-axis .trend-svg {
+  height: calc(100% - 18px);
+}
+
 .trend-chart.has-axis .trend-overlay {
   bottom: 18px;
 }
@@ -253,6 +257,7 @@ function clearHover() {
 
 .trend-axis span {
   position: absolute;
+  white-space: nowrap;
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   transform: translateX(-50%);

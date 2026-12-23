@@ -130,7 +130,7 @@ const router = createRouter({
       path: '/market/upload',
       name: 'market-upload',
       component: () => import('../views/market/AppUpload.vue'),
-      meta: { title: '上传应用', requiresAuth: true },
+      meta: { title: '发布应用', requiresAuth: true },
     },
     {
       // 已安装/可运行的市场应用沙箱页：静态路由，确保直接访问/刷新/深度链接始终可解析。
@@ -181,19 +181,22 @@ const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: () => import('../views/auth/UserLogin.vue'),
+      component: () => import('../views/auth/AuthPage.vue'),
+      props: { mode: 'login' },
       meta: { title: '登录' },
     },
     {
       path: '/register',
       name: 'register',
-      component: () => import('../views/auth/UserRegister.vue'),
+      component: () => import('../views/auth/AuthPage.vue'),
+      props: { mode: 'register' },
       meta: { title: '注册' },
     },
     {
       path: '/forgot-password',
       name: 'forgot-password',
-      component: () => import('../views/auth/ForgotPassword.vue'),
+      component: () => import('../views/auth/AuthPage.vue'),
+      props: { mode: 'reset' },
       meta: { title: '找回密码' },
     },
     {

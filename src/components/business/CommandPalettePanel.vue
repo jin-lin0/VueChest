@@ -2,6 +2,9 @@
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  Bell,
+  CodeXml,
+  UserRound,
   BookOpenText,
   Cloud,
   GripVertical,
@@ -289,15 +292,44 @@ const navigationCommands = computed<CommandItem[]>(() => {
     })
   }
   if (authStore.isAuthenticated) {
-    entries.push({
-      id: 'nav-account-settings',
-      type: 'navigation',
-      label: '设备与云端',
-      description: '管理登录设备和云端工作区',
-      icon: Cloud,
-      route: '/settings/account',
-      keywords: '设备 会话 登录 云端 同步 account sessions',
-    })
+    entries.push(
+      {
+        id: 'nav-developer',
+        type: 'navigation',
+        label: '开发者中心',
+        description: '应用发布与审核',
+        icon: CodeXml,
+        route: '/developer',
+        keywords: '版本 发布 审核 developer',
+      },
+      {
+        id: 'nav-notifications',
+        type: 'navigation',
+        label: '通知中心',
+        description: '审核、评论和举报',
+        icon: Bell,
+        route: '/notifications',
+        keywords: '消息 未读 通知 notifications',
+      },
+      {
+        id: 'nav-profile',
+        type: 'navigation',
+        label: '账号资料',
+        description: '用户名、头像与密码',
+        icon: UserRound,
+        route: '/settings/account?tab=profile',
+        keywords: '个人资料 昵称 邮箱 用户名 密码 头像 profile',
+      },
+      {
+        id: 'nav-account-settings',
+        type: 'navigation',
+        label: '设备与云端',
+        description: '管理登录设备和云端工作区',
+        icon: Cloud,
+        route: '/settings/account',
+        keywords: '设备 会话 登录 云端 同步 account sessions',
+      },
+    )
   }
   return entries
 })

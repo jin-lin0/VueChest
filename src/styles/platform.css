@@ -1,0 +1,295 @@
+.pf-page {
+  min-height: 100%;
+  color: var(--text-primary);
+  background:
+    linear-gradient(to bottom, rgba(var(--accent-rgb), 0.045), transparent 380px), var(--bg-page);
+  font-size: var(--font-size-body);
+}
+.pf-wrap {
+  width: min(1100px, 90%);
+  margin: auto;
+  padding: 32px 0 76px;
+}
+.pf-wrap.narrow {
+  max-width: 940px;
+}
+.pf-header,
+.pf-bar,
+.pf-inline,
+.pf-logo,
+.pf-tabs,
+.pf-tabs > :is(a, button),
+.pf-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pf-header,
+.pf-bar {
+  justify-content: space-between;
+  gap: 16px;
+}
+.pf-bar {
+  flex-wrap: wrap;
+}
+.pf-header {
+  margin-bottom: 26px;
+  min-height: 42px;
+}
+.pf-logo {
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+.pf-logo b {
+  font-weight: 780;
+  font-size: var(--font-size-4xl);
+  letter-spacing: -0.75px;
+}
+.pf-logo span {
+  display: grid;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  border-radius: 12px;
+  color: white;
+  background: var(--gradient-primary);
+  box-shadow: 0 4px 10px rgba(var(--accent-rgb), 0.2);
+}
+.pf-brand {
+  gap: 14px;
+  white-space: nowrap;
+}
+.pf-header h1 {
+  font-size: var(--font-size-heading);
+  font-weight: 680;
+}
+.pf-title {
+  font-size: var(--font-size-title);
+  font-weight: 650;
+}
+.pf-meta,
+.pf-muted {
+  color: var(--text-muted);
+}
+.pf-meta {
+  font-size: var(--font-size-meta);
+}
+.pf-copy {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.pf-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-content: start;
+}
+.pf-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.pf-pad {
+  padding: 22px 24px;
+}
+.pf-tabs {
+  border-bottom: 1px solid var(--border);
+  gap: 28px;
+  margin-bottom: 22px;
+  min-width: 0;
+}
+.pf-tabs > :is(a, button) {
+  padding: 12px 2px;
+  position: relative;
+  white-space: nowrap;
+  text-decoration: none;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-weight: 550;
+  font-size: var(--font-size-body-lg);
+}
+.pf-tabs > :is(a, button):is([aria-current='page'], [aria-pressed='true'], :hover) {
+  color: var(--accent-text);
+}
+.pf-tabs > :is(a, button):is([aria-current='page'], [aria-pressed='true'])::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: currentColor;
+  border-radius: 3px;
+}
+.pf-tag {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  font-size: var(--font-size-meta);
+  font-weight: 550;
+  border-radius: 7px;
+  padding: 2px 7px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.pf-tag.good {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.pf-tag.warn {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+.pf-tag.bad {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+.pf-tag.quiet {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+.pf-btn,
+.pf-icon,
+.pf-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  border-radius: 10px;
+  text-decoration: none;
+  white-space: nowrap;
+  font-size: var(--font-size-control);
+  line-height: 1.4;
+  font-weight: 550;
+  cursor: pointer;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  padding: 6px 13px;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast);
+}
+.pf-icon,
+.pf-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--text-muted);
+}
+.pf-icon {
+  width: 36px;
+  flex: none;
+}
+.pf-link {
+  color: var(--accent-text);
+}
+:is(.pf-btn, .pf-icon):hover:enabled,
+a.pf-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.pf-btn.primary {
+  background: #5365d5;
+  color: white;
+  border-color: transparent;
+}
+.pf-btn.primary:is(:hover:enabled, a:hover) {
+  background: #4354bf;
+  color: white;
+}
+.pf-link:hover {
+  text-decoration: underline;
+}
+:is(.pf-btn, .pf-icon, .pf-link).danger {
+  color: var(--danger-text);
+}
+:is(.pf-btn, .pf-icon, .pf-link):disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.pf-error {
+  font-size: var(--font-size-control);
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+.pf-input {
+  width: 100%;
+  min-width: 0;
+  display: block;
+  padding: 9px 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  font-size: var(--font-size-body);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  resize: vertical;
+}
+.pf-input:focus {
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
+}
+.pf-page :is(button, a):focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+@media (max-width: 700px) {
+  .pf-wrap {
+    width: calc(100% - 32px);
+    padding: 18px 0 48px;
+  }
+  .pf-header {
+    margin-bottom: 16px;
+    gap: 8px;
+  }
+  .pf-brand {
+    gap: 7px;
+  }
+  .pf-logo b {
+    display: none;
+  }
+  .pf-logo span {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+  .pf-header h1 {
+    font-size: var(--font-size-title-lg);
+  }
+  .pf-tabs {
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .pf-tabs > :is(a, button) {
+    font-size: var(--font-size-body);
+    gap: 5px;
+  }
+  .pf-pad {
+    padding: 16px;
+  }
+  .pf-bar {
+    gap: 10px;
+  }
+}
+@media (max-width: 440px) {
+  .pf-back span {
+    display: none;
+  }
+  .pf-back {
+    width: 36px;
+    padding: 0;
+  }
+  .pf-tabs > :is(a, button) > svg {
+    display: none;
+  }
+}

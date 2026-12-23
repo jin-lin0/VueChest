@@ -359,3 +359,39 @@ describe('lifecycle', () => {
     expect(mocks.syncBadge).toHaveBeenLastCalledWith(0)
   })
 })
+
+describe('通知分类和分页', () => {
+  it('分类和未读条件同时生效，离开通知中心会清理首页预览的筛选', async () => {
+    mockApi({ items: [makeNotification(1)], unread: 1 })
+    const store = useNotificationStore()
+    await store.setFilters('comment', true)
+    expect(mocks.apiGet).toHaveBeenCalledWith(
+      expect.stringContaining('category=comment&unread=true'),
+    )
+    store.leaveInbox()
+    expect(store.category).toBe('all')
+    expect(store.unreadOnly).toBe(false)
+    expect(store.isInitialized).toBe(false)
+    expect(store.unreadCount).toBe(1)
+  })
+  it('未读列表标记已读后按剩余条数继续请求下一页', async () => {
+    mockApi({
+      items: Array.from({ length: 20 }, (_, i) => makeNotification(i + 1)),
+      total: 31,
+      unread: 31,
+    })
+    const store = useNotificationStore()
+    await store.setFilters('review', true)
+    await store.markRead([2, 5])
+    await store.loadMore()
+    expect(mocks.apiGet).toHaveBeenCalledWith(expect.stringContaining('category=review&offset=18'))
+  })
+  it('退出后旧请求不能恢复原账号的未读角标', async () => {
+    const store = useNotificationStore()
+    mockApi({ unread: 8 })
+    const pending = store.init()
+    store.reset()
+    await pending
+    expect(store.unreadCount).toBe(0)
+  })
+})

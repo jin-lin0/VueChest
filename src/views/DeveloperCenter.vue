@@ -1,13 +1,30 @@
 <script setup lang="ts">
+import { computed, defineAsyncComponent, nextTick, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import {
+  Archive,
+  ChartNoAxesCombined,
+  ChevronDown,
+  Download,
+  ExternalLink,
+  Layers,
+  MessageSquare,
+  Plus,
+  Search,
+  Star,
+} from '@lucide/vue'
+import PlatformPage from '@/components/business/PlatformPage.vue'
 import AppIcon from '@/components/business/AppIcon.vue'
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { api } from '@/lib/request'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import TrendChart from '@/components/common/TrendChart.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
+import { useConfirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
+import { api } from '@/lib/request'
 import { formatFileSize } from '@/utils/common'
+import { formatAbsoluteTime } from '@/lib/notification-format'
 
+const DeveloperAnalytics = defineAsyncComponent(() => import('./developer/DeveloperAnalytics.vue'))
 interface VersionReview {
   id: number
   action: 'submitted' | 'approved' | 'rejected' | 'withdrawn' | 'resubmitted'
@@ -47,57 +64,10 @@ interface DeveloperApp {
   rating: { commentCount: number; averageRating: number | null }
 }
 
-interface AnalyticsApp {
-  id: number
-  name: string
-  icon: string
-  category: string | null
-  status: DeveloperApp['status']
-  isListed: boolean
-  downloads: number
-  windowDownloads: number
-  comments: number
-  averageRating: number | null
-  pendingVersions: number
-  downloadTrend: number[]
-  commentTrend: number[]
-}
-
-interface DeveloperAnalytics {
-  range: { days: number; from: string; to: string; dates: string[] }
-  totals: {
-    apps: number
-    listed: number
-    pendingVersions: number
-    downloads: number
-    windowDownloads: number
-    comments: number
-    averageRating: number | null
-  }
-  series: { downloads: number[]; comments: number[] }
-  apps: AnalyticsApp[]
-  ratings: { rating: number; count: number }[]
-  review: { averageHours: number | null; approvedCount: number; pendingCount: number }
-}
-
-const router = useRouter()
 const apps = ref<DeveloperApp[]>([])
 const loading = ref(true)
 const error = ref('')
 const expandedId = ref<number | null>(null)
-const actionId = ref<number | null>(null)
-
-const analytics = ref<DeveloperAnalytics | null>(null)
-const analyticsLoading = ref(false)
-const analyticsError = ref('')
-const rangeDays = ref(90)
-const rangeOptions = [
-  { label: '近 30 天', value: 30 },
-  { label: '近 90 天', value: 90 },
-  { label: '近 180 天', value: 180 },
-  { label: '近 365 天', value: 365 },
-]
-
 const stats = computed(() => ({
   apps: apps.value.length,
   downloads: apps.value.reduce((sum, app) => sum + app.downloads, 0),
@@ -121,40 +91,11 @@ const stats = computed(() => ({
   })(),
 }))
 
-const ratingTotal = computed(() =>
-  (analytics.value?.ratings ?? []).reduce((sum, item) => sum + item.count, 0),
-)
-
-const ratingMax = computed(() =>
-  Math.max(1, ...(analytics.value?.ratings ?? []).map((item) => item.count)),
-)
-
-const reviewDurationLabel = computed(() => {
-  const hours = analytics.value?.review.averageHours
-  if (hours == null) return '—'
-  if (hours < 1) return '不到 1 小时'
-  if (hours < 24) return `${hours} 小时`
-  return `${(hours / 24).toFixed(1)} 天`
-})
-
-// 表格按「区间内实际下载」排序，比累计数更能反映最近的表现
-const rankedApps = computed(() =>
-  [...(analytics.value?.apps ?? [])].sort(
-    (left, right) => right.windowDownloads - left.windowDownloads,
-  ),
-)
-
 const reviewLabel: Record<DeveloperVersion['reviewStatus'], string> = {
   pending: '审核中',
   approved: '已通过',
   rejected: '已拒绝',
   withdrawn: '已撤回',
-}
-
-const appStatusLabel: Record<DeveloperApp['status'], string> = {
-  pending: '待审核',
-  approved: '已通过',
-  rejected: '未通过',
 }
 
 const categoryLabel: Record<string, string> = {
@@ -186,863 +127,446 @@ async function loadApps() {
   }
 }
 
-async function loadAnalytics() {
-  analyticsLoading.value = true
-  analyticsError.value = ''
-  try {
-    const { data } = await api.get<{ data: DeveloperAnalytics }>(
-      `/api/developer/analytics?days=${rangeDays.value}`,
-    )
-    analytics.value = data
-  } catch (reason) {
-    analyticsError.value = reason instanceof Error ? reason.message : '数据看板加载失败'
-  } finally {
-    analyticsLoading.value = false
+const route = useRoute()
+const { confirm } = useConfirm()
+const { addToast } = useToast()
+const keyword = ref('')
+const filter = ref('all')
+const analytics = ref(false)
+const busy = ref(false)
+const filters = [
+  { value: 'all', label: '全部状态' },
+  { value: 'pending', label: '审核中' },
+  { value: 'rejected', label: '未通过' },
+  { value: 'listed', label: '已上架' },
+  { value: 'unlisted', label: '已下架' },
+  { value: 'withdrawn', label: '已撤回' },
+]
+function clearFilters() {
+  keyword.value = ''
+  filter.value = 'all'
+}
+function matches(app: DeveloperApp) {
+  switch (filter.value) {
+    case 'all':
+      return true
+    case 'listed':
+      return app.status === 'approved' && app.isListed
+    case 'unlisted':
+      return app.status === 'approved' && !app.isListed
+    default:
+      return app.versions.some((v) => v.reviewStatus === filter.value)
   }
 }
 
-watch(rangeDays, () => void loadAnalytics())
+const filteredApps = computed(() =>
+  apps.value.filter(
+    (app) =>
+      matches(app) &&
+      [app.name, app.category, ...app.versions.map((v) => v.version)].some((s) =>
+        s?.toLowerCase().includes(keyword.value.trim().toLowerCase()),
+      ),
+  ),
+)
+function currentState(app: DeveloperApp) {
+  if (app.status === 'approved') return app.isListed ? '已上架' : '已下架'
+  if (app.status === 'pending') return '审核中'
+  return app.versions[0]?.reviewStatus === 'withdrawn' ? '已撤回' : '未通过'
+}
+const publishPath = (appId?: number) => ({
+  path: '/market/upload',
+  query: { from: 'developer', appId },
+})
+const date = (value: string) => formatAbsoluteTime(Date.parse(value))
 
-async function toggleListing(app: DeveloperApp) {
-  actionId.value = app.id
+async function changeStatus(app: DeveloperApp, version?: DeveloperVersion) {
+  if (busy.value) return
+  const withdraw = version?.reviewStatus === 'pending'
+  const versionAction = withdraw ? '撤回审核' : '重新提交审核'
+  const action = version ? versionAction : app.isListed ? '下架' : '重新上架'
+  const target = `「${app.name}」` + (version ? ` v${version.version}` : '')
+  if (!(await confirm(`确定${action}${target}吗？`))) return
+  busy.value = true
   try {
-    await api.put(`/api/developer/apps/${app.id}/listing`, { isListed: !app.isListed })
+    const path = '/api/developer/apps/' + app.id
+    if (version)
+      await api.post(path + '/versions/' + version.id + '/' + (withdraw ? 'withdraw' : 'resubmit'))
+    else await api.put(path + '/listing', { isListed: !app.isListed })
+    addToast('success', '已' + action)
     await loadApps()
   } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '操作失败'
+    addToast('error', reason instanceof Error ? reason.message : '操作失败')
   } finally {
-    actionId.value = null
+    busy.value = false
   }
 }
 
-async function withdraw(app: DeveloperApp, version: DeveloperVersion) {
-  actionId.value = version.id
-  try {
-    await api.post(`/api/developer/apps/${app.id}/versions/${version.id}/withdraw`)
-    await loadApps()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '撤回失败'
-  } finally {
-    actionId.value = null
-  }
-}
-
-async function resubmit(app: DeveloperApp, version: DeveloperVersion) {
-  actionId.value = version.id
-  try {
-    await api.post(`/api/developer/apps/${app.id}/versions/${version.id}/resubmit`)
-    await loadApps()
-  } catch (reason) {
-    error.value = reason instanceof Error ? reason.message : '重新提交失败'
-  } finally {
-    actionId.value = null
-  }
-}
-
-onMounted(() => {
-  void loadApps()
-  void loadAnalytics()
+onMounted(async () => {
+  await loadApps()
+  const id = Number(route.query.appId)
+  if (!apps.value.some((app) => app.id === id)) return
+  expandedId.value = id
+  await nextTick()
+  const version = apps.value
+    .find((a) => a.id === id)
+    ?.versions.find((v) => v.version === route.query.version)
+  document
+    .getElementById(version ? 'version-' + version.id : 'app-' + id)
+    ?.scrollIntoView({ block: 'center' })
 })
 </script>
 
 <template>
-  <div class="developer-page">
-    <header class="page-header">
-      <div>
-        <button class="back-btn" @click="router.push('/')">← 返回首页</button>
-        <h1>开发者中心</h1>
-        <p>发布和管理你的市场应用。</p>
-      </div>
-      <button
-        class="publish-btn"
-        @click="router.push({ path: '/market/upload', query: { from: 'developer' } })"
-      >
-        发布新应用
+  <PlatformPage title="开发者中心">
+    <nav class="pf-tabs" aria-label="开发者中心">
+      <button :aria-pressed="!analytics" @click="analytics = false">
+        <Layers :size="17" />我的应用<span v-if="!loading" class="pf-tag">{{ stats.apps }}</span>
       </button>
-    </header>
-
-    <div class="stats-grid">
-      <div>
-        <strong>{{ stats.apps }}</strong
-        ><span>我的应用</span>
-      </div>
-      <div>
-        <strong>{{ stats.downloads }}</strong
-        ><span>累计下载</span>
-      </div>
-      <div>
-        <strong>{{ stats.pending }}</strong
-        ><span>待审版本</span>
-      </div>
-      <div>
-        <strong>{{ stats.comments }}</strong
-        ><span>评论数量</span>
-      </div>
-      <div>
-        <strong>{{ stats.listed }}</strong
-        ><span>正在上架</span>
-      </div>
-      <div>
-        <strong>{{ stats.averageRating == null ? '—' : stats.averageRating.toFixed(1) }}</strong>
-        <span>综合评分</span>
-      </div>
+      <button :aria-pressed="analytics" @click="analytics = true">
+        <ChartNoAxesCombined :size="17" />数据看板
+      </button>
+      <RouterLink class="pf-btn primary publish" :to="publishPath()"
+        ><Plus :size="17" />发布应用</RouterLink
+      >
+    </nav>
+    <div v-if="error" role="alert" class="pf-card pf-pad pf-bar pf-error">
+      {{ error }}<button class="pf-link" @click="loadApps">重试</button>
     </div>
-
-    <p v-if="error" class="error-message">{{ error }}</p>
-
-    <section class="analytics">
-      <header class="analytics-head">
-        <div>
-          <h2>数据看板</h2>
-          <p v-if="analytics">
-            {{ analytics.range.from }} ~ {{ analytics.range.to }} · 共 {{ analytics.range.days }} 天
-          </p>
-          <p v-else>按时间维度查看下载与评论变化。</p>
-        </div>
-        <CustomSelect v-model="rangeDays" :options="rangeOptions" size="sm" width="136px" />
-      </header>
-
-      <p v-if="analyticsError" class="error-message">{{ analyticsError }}</p>
-      <p v-else-if="!analytics" class="loading-state">看板加载中...</p>
-
-      <template v-else>
-        <div class="analytics-metrics">
-          <div>
-            <strong>{{ analytics.totals.windowDownloads }}</strong>
-            <span>区间下载</span>
-          </div>
-          <div>
-            <strong>{{ analytics.totals.comments }}</strong>
-            <span>区间新增评论</span>
-          </div>
-          <div>
-            <strong>{{ reviewDurationLabel }}</strong>
-            <span>平均审核时长</span>
-          </div>
-          <div>
-            <strong>{{ analytics.totals.pendingVersions }}</strong>
-            <span>待审版本</span>
-          </div>
-        </div>
-
-        <div class="analytics-charts">
-          <div class="chart-card">
-            <div class="chart-head">
-              <h3>下载趋势</h3>
-              <small>累计 {{ analytics.totals.downloads }} 次</small>
-            </div>
-            <TrendChart
-              :values="analytics.series.downloads"
-              :labels="analytics.range.dates"
-              unit="次"
-              aria-label="下载趋势"
-            />
-          </div>
-          <div class="chart-card">
-            <div class="chart-head">
-              <h3>评论趋势</h3>
-              <small>累计 {{ stats.comments }} 条</small>
-            </div>
-            <TrendChart
-              :values="analytics.series.comments"
-              :labels="analytics.range.dates"
-              variant="bars"
-              unit="条"
-              aria-label="评论趋势"
-            />
-          </div>
-        </div>
-
-        <div class="analytics-grid">
-          <div class="chart-card">
-            <div class="chart-head">
-              <h3>应用表现</h3>
-              <small>按区间下载排序</small>
-            </div>
-            <table class="app-table">
-              <thead>
-                <tr>
-                  <th>应用</th>
-                  <th>区间下载</th>
-                  <th>累计</th>
-                  <th>趋势</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in rankedApps" :key="item.id">
-                  <td>
-                    <AppIcon :app-key="`market:${item.id}`" :icon="item.icon" :size="28" />
-                    <span class="table-name">{{ item.name }}</span>
-                  </td>
-                  <td>{{ item.windowDownloads }}</td>
-                  <td class="muted">{{ item.downloads }}</td>
-                  <td class="spark-cell">
-                    <TrendChart
-                      :values="item.downloadTrend"
-                      :height="32"
-                      :aria-label="`${item.name} 下载趋势`"
-                    />
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="chart-card">
-            <div class="chart-head">
-              <h3>评分分布</h3>
-              <small>{{ ratingTotal ? `${ratingTotal} 条评分` : '暂无评分' }}</small>
-            </div>
-            <ul class="rating-bars">
-              <li v-for="item in [...analytics.ratings].reverse()" :key="item.rating">
-                <span class="rating-label">{{ item.rating }} 星</span>
-                <span class="rating-track">
-                  <span
-                    class="rating-fill"
-                    :style="{ width: `${(item.count / ratingMax) * 100}%` }"
-                  />
-                </span>
-                <span class="rating-count">{{ item.count }}</span>
-              </li>
-            </ul>
-            <p class="rating-summary">
-              平均评分
-              <strong>{{
-                analytics.totals.averageRating == null
-                  ? '—'
-                  : analytics.totals.averageRating.toFixed(1)
-              }}</strong>
-              · 已通过 {{ analytics.review.approvedCount }} 个版本
-            </p>
-          </div>
-        </div>
-      </template>
-    </section>
-
-    <p v-if="loading" class="loading-state">加载中...</p>
-    <EmptyState v-else-if="apps.length === 0" icon="📦" title="还没有发布应用">
-      <button
-        class="publish-btn"
-        @click="router.push({ path: '/market/upload', query: { from: 'developer' } })"
-      >
-        发布第一个应用
-      </button>
+    <div v-else-if="loading && !apps.length" class="pf-stack">
+      <Skeleton v-for="i in 3" :key="i" height="108" />
+    </div>
+    <DeveloperAnalytics v-else-if="analytics" :comments="stats.comments" />
+    <EmptyState v-else-if="!apps.length" class="pf-card" :icon="Archive" title="还没有发布应用">
+      <RouterLink class="pf-link" to="/market">浏览应用市场</RouterLink>
     </EmptyState>
-
-    <main v-else class="app-list">
-      <article v-for="app in apps" :key="app.id" class="app-card">
-        <div class="app-head">
-          <AppIcon :app-key="`market:${app.id}`" :icon="app.icon" :size="48" />
-          <div class="app-copy">
-            <div class="app-title">
-              <strong>{{ app.name }}</strong>
-              <span :class="`status-${app.status}`">{{ appStatusLabel[app.status] }}</span>
-              <span v-if="app.status === 'approved' && !app.isListed" class="status-unlisted"
-                >已下架</span
-              >
+    <div v-else class="pf-stack">
+      <div class="pf-card stats">
+        <div
+          v-for="metric in [
+            { label: '已上架', value: stats.listed },
+            { label: '待审版本', value: stats.pending },
+            { label: '累计下载', value: stats.downloads.toLocaleString() },
+            { label: '评论', value: stats.comments },
+            { label: '综合评分', value: stats.averageRating?.toFixed(1) ?? '—' },
+          ]"
+          :key="metric.label"
+        >
+          <span class="pf-meta">{{ metric.label }}</span
+          ><strong>{{ metric.value }}</strong>
+        </div>
+      </div>
+      <div class="pf-bar filters">
+        <label class="search"
+          ><Search :size="17" /><input
+            v-model="keyword"
+            type="search"
+            class="pf-input"
+            aria-label="搜索应用或版本"
+            placeholder="搜索应用或版本"
+        /></label>
+        <CustomSelect aria-label="应用状态" v-model="filter" :options="filters" width="126px" />
+      </div>
+      <EmptyState v-if="!filteredApps.length" :icon="Search" title="没有匹配的应用">
+        <button class="pf-link" @click="clearFilters">清除筛选</button>
+      </EmptyState>
+      <article v-for="app in filteredApps" :key="app.id" :id="'app-' + app.id" class="pf-card">
+        <div class="pf-pad pf-inline app-row">
+          <div class="pf-inline app-info">
+            <AppIcon :app-key="'market:' + app.id" :icon="app.icon" :size="50" />
+            <div class="pf-copy">
+              <div class="pf-inline wrap">
+                <RouterLink
+                  class="pf-title app-name"
+                  :to="{ path: '/market/' + app.id, query: { from: 'developer' } }"
+                  >{{ app.name }}<ExternalLink :size="13"
+                /></RouterLink>
+                <span
+                  class="pf-tag"
+                  :class="
+                    app.status === 'approved'
+                      ? app.isListed
+                        ? 'good'
+                        : 'quiet'
+                      : app.status === 'pending'
+                        ? 'warn'
+                        : 'bad'
+                  "
+                  >{{ currentState(app) }}</span
+                >
+                <span
+                  v-if="
+                    app.status === 'approved' &&
+                    app.versions.some((v) => v.reviewStatus === 'pending')
+                  "
+                  class="pf-tag warn"
+                  >新版本审核中</span
+                >
+              </div>
+              <div class="pf-inline pf-meta wrap metrics">
+                {{ app.category || '未分类' }} · v{{ app.version }}
+                <span><Download :size="13" />{{ app.downloads }}</span>
+                <span><MessageSquare :size="13" />{{ app.rating.commentCount }}</span>
+                <span v-if="app.rating.averageRating"
+                  ><Star :size="13" />{{ app.rating.averageRating.toFixed(1) }}</span
+                >
+              </div>
             </div>
-            <small>线上版本 v{{ app.version }} · {{ app.category || '未分类' }}</small>
+          </div>
+          <div class="pf-inline controls">
+            <button
+              v-if="app.status === 'approved'"
+              class="pf-link pf-muted"
+              :disabled="busy"
+              @click="changeStatus(app)"
+            >
+              {{ app.isListed ? '下架' : '上架' }}
+            </button>
+            <button
+              class="pf-btn"
+              :aria-expanded="expandedId === app.id"
+              @click="expandedId = expandedId === app.id ? null : app.id"
+            >
+              版本历史 {{ app.versions.length }}<ChevronDown :size="14" />
+            </button>
+            <RouterLink class="pf-btn new-version" :to="publishPath(app.id)">发布新版本</RouterLink>
           </div>
         </div>
-
-        <div class="app-metrics">
-          <span>{{ app.downloads }} 次下载</span>
-          <span>{{ app.rating.commentCount }} 条评论</span>
-          <span>{{
-            app.rating.averageRating ? `${app.rating.averageRating.toFixed(1)} 分` : '暂无评分'
-          }}</span>
-          <span>{{ app.versions.length }} 个版本</span>
-        </div>
-
-        <div class="app-actions">
-          <button @click="router.push({ path: `/market/${app.id}`, query: { from: 'developer' } })">
-            查看详情
-          </button>
-          <button
-            @click="
-              router.push({ path: '/market/upload', query: { appId: app.id, from: 'developer' } })
-            "
+        <div v-if="expandedId === app.id" class="history">
+          <p v-if="!app.versions.length" class="pf-pad pf-muted">暂无版本记录</p>
+          <section
+            v-for="version in app.versions"
+            :id="'version-' + version.id"
+            :key="version.id"
+            class="pf-pad version"
           >
-            发布新版本
-          </button>
-          <button @click="expandedId = expandedId === app.id ? null : app.id">
-            {{ expandedId === app.id ? '收起版本' : '版本历史' }}
-          </button>
-          <button
-            v-if="app.status === 'approved'"
-            :disabled="actionId === app.id"
-            @click="toggleListing(app)"
-          >
-            {{ app.isListed ? '下架应用' : '重新上架' }}
-          </button>
-        </div>
-
-        <div v-if="expandedId === app.id" class="version-list">
-          <div v-for="version in app.versions" :key="version.id" class="version-row">
-            <div>
-              <strong>v{{ version.version }}</strong>
-              <span :class="`review-${version.reviewStatus}`">
-                {{ reviewLabel[version.reviewStatus] }}
-              </span>
-              <small>{{ new Date(version.createdAt).toLocaleString() }}</small>
+            <div class="pf-bar">
+              <div class="pf-inline wrap">
+                <strong>v{{ version.version }}</strong>
+                <span
+                  class="pf-tag"
+                  :class="{
+                    good: version.reviewStatus === 'approved',
+                    warn: version.reviewStatus === 'pending',
+                    bad: version.reviewStatus === 'rejected',
+                    quiet: version.reviewStatus === 'withdrawn',
+                  }"
+                  >{{ reviewLabel[version.reviewStatus] }}</span
+                >
+                <span v-if="version.status === 'yanked'" class="pf-tag quiet">已禁用</span>
+                <span class="pf-meta"
+                  >{{ date(version.createdAt) }} · {{ formatFileSize(version.size || 0) }}</span
+                >
+              </div>
+              <button
+                v-if="version.reviewStatus === 'pending'"
+                class="pf-link danger"
+                :disabled="busy"
+                @click="changeStatus(app, version)"
+              >
+                撤回审核
+              </button>
+              <div
+                v-if="['rejected', 'withdrawn'].includes(version.reviewStatus)"
+                class="pf-inline"
+              >
+                <button class="pf-link" :disabled="busy" @click="changeStatus(app, version)">
+                  重新提交
+                </button>
+                <RouterLink class="pf-btn" :to="publishPath(app.id)">修改后提交</RouterLink>
+              </div>
             </div>
-            <p>{{ version.releaseNotes || '未填写更新说明' }}</p>
-            <div
-              v-if="version.reviewStatus === 'rejected' && version.reviewNote"
-              class="review-feedback"
-            >
+            <p v-if="version.releaseNotes">{{ version.releaseNotes }}</p>
+            <div v-if="version.reviewStatus === 'rejected' && version.reviewNote" class="feedback">
               <strong>{{ categoryLabel[version.reviewCategory || 'other'] || '审核意见' }}</strong>
               <p>{{ version.reviewNote }}</p>
-              <small v-if="version.reviewedAt">
-                {{ new Date(version.reviewedAt).toLocaleString() }}
-              </small>
+              <small v-if="version.reviewedAt">{{ date(version.reviewedAt) }}</small>
             </div>
-            <span>{{ formatFileSize(version.size || 0) }}</span>
-            <button
-              v-if="version.reviewStatus === 'pending'"
-              :disabled="actionId === version.id"
-              class="withdraw-btn"
-              @click="withdraw(app, version)"
-            >
-              撤回审核
-            </button>
-            <div
-              v-if="version.reviewStatus === 'rejected' || version.reviewStatus === 'withdrawn'"
-              class="resubmit-actions"
-            >
-              <button :disabled="actionId === version.id" @click="resubmit(app, version)">
-                直接重新提交
-              </button>
-              <button
-                @click="
-                  router.push({
-                    path: '/market/upload',
-                    query: { appId: app.id, from: 'developer' },
-                  })
-                "
-              >
-                修改后重新提交
-              </button>
-            </div>
-            <details v-if="version.reviews.length" class="review-history">
+            <details v-if="version.reviews.length">
               <summary>
                 审核记录 {{ version.reviews.length }} 条 · 已提交 {{ version.submissionCount }} 次
               </summary>
-              <ol>
-                <li v-for="review in version.reviews" :key="review.id">
-                  <div>
-                    <strong>{{ actionLabel[review.action] }}</strong>
-                    <time>{{ new Date(review.createdAt).toLocaleString() }}</time>
-                  </div>
-                  <span v-if="review.category">{{ categoryLabel[review.category] }}</span>
-                  <p v-if="review.message">{{ review.message }}</p>
-                </li>
-              </ol>
+              <div v-for="review in version.reviews" :key="review.id" class="review">
+                <div class="pf-bar">
+                  <b
+                    >{{ actionLabel[review.action] }}
+                    {{ review.category ? categoryLabel[review.category] : '' }}</b
+                  ><time>{{ date(review.createdAt) }}</time>
+                </div>
+                <p v-if="review.message">{{ review.message }}</p>
+              </div>
             </details>
-          </div>
+          </section>
         </div>
       </article>
-    </main>
-  </div>
+    </div>
+  </PlatformPage>
 </template>
 
 <style scoped>
-.developer-page {
-  width: min(980px, calc(100% - 40px));
-  min-height: 100%;
-  margin: 0 auto;
-  padding: 1.5rem 0 2rem;
-}
-
-.page-header,
-.app-head,
-.app-title,
-.app-actions,
-.version-row > div {
-  display: flex;
-  align-items: center;
-}
-
-.page-header {
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.page-header h1 {
-  margin: 0.7rem 0 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-5xl);
-}
-
-.page-header p,
-.app-copy small,
-.version-row small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-}
-
-.back-btn,
-.publish-btn,
-.app-actions button,
-.withdraw-btn {
-  padding: 0.48rem 0.76rem;
-  border: 1px solid rgba(var(--accent-rgb), 0.22);
-  border-radius: 8px;
-  background: var(--bg-glass);
-  color: var(--accent-text);
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.publish-btn {
-  border: 0;
-  background: var(--gradient-primary);
+.pf-tabs .publish {
+  margin-left: auto;
+  align-self: center;
+  padding: 7px 14px;
+  font-size: var(--font-size-body);
   color: white;
+  background: #5365d5;
 }
-
-.stats-grid {
+.stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.7rem;
-  margin-bottom: 1rem;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 21px 0;
 }
-
-.stats-grid > div {
-  display: flex;
-  flex-direction: column;
-  padding: 0.9rem 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 12px;
-  background: var(--bg-glass);
-}
-
-.stats-grid strong {
-  color: var(--text-primary);
-  font-size: var(--font-size-heading);
-}
-
-.stats-grid span,
-.app-metrics {
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.error-message {
-  margin-bottom: 0.7rem;
-  color: var(--danger-text);
-}
-
-.loading-state {
-  padding: 3rem;
-  color: var(--text-secondary);
-  text-align: center;
-}
-
-.app-list {
+.stats div {
+  padding: 0 22px;
   display: grid;
-  gap: 0.8rem;
+  gap: 4px;
 }
-
-.app-card {
-  padding: 1rem 1.1rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 14px;
-  background: var(--bg-glass);
+.stats div + div {
+  border-left: 1px solid var(--border-light);
 }
-
-.app-head {
-  gap: 0.8rem;
+.stats strong {
+  font-size: var(--font-size-4xl);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
-
-.app-copy {
+.filters {
+  flex-wrap: nowrap;
+}
+.search {
+  flex: 1;
+  max-width: 360px;
+  min-width: 0;
+  position: relative;
+}
+.search svg {
+  position: absolute;
+  left: 13px;
+  top: 12px;
+  color: var(--text-muted);
+}
+.search input {
+  padding-left: 38px;
+}
+.app-row,
+.app-info {
+  gap: 16px;
+}
+.app-info {
   min-width: 0;
   flex: 1;
 }
-
-.app-title {
-  flex-wrap: wrap;
-  gap: 0.4rem;
+.app-name {
+  color: inherit;
+  text-decoration: none;
+  gap: 5px;
 }
-
-.app-title span,
-.version-row div > span {
-  padding: 0.12rem 0.42rem;
-  border-radius: 999px;
-  font-size: var(--font-size-meta);
-}
-
-.status-approved,
-.review-approved {
-  background: var(--success-bg);
-  color: var(--success-text);
-}
-
-.status-pending,
-.review-pending {
-  background: var(--warning-bg);
-  color: var(--warning-text);
-}
-
-.status-rejected,
-.status-unlisted,
-.review-rejected,
-.review-withdrawn {
-  background: var(--danger-bg);
-  color: var(--danger-text);
-}
-
-.app-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-  margin: 0.8rem 0;
-}
-
-.app-actions {
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border-light);
-}
-
-.version-list {
-  display: grid;
-  gap: 0.55rem;
-  margin-top: 0.8rem;
-  padding-top: 0.8rem;
-  border-top: 1px solid var(--border-light);
-}
-
-.version-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 0.65rem;
-  align-items: center;
-  padding: 0.7rem;
-  border-radius: 9px;
-  background: var(--bg-card);
-}
-
-.review-feedback,
-.review-history {
-  grid-column: 1 / -1;
-}
-
-.review-feedback {
-  padding: 0.65rem 0.75rem;
-  border-left: 3px solid var(--danger);
-  border-radius: 6px;
-  background: var(--danger-bg);
-}
-
-.review-feedback strong {
-  color: var(--danger-text);
-  font-size: var(--font-size-control);
-}
-
-.review-feedback p {
-  margin: 0.25rem 0;
-  color: var(--text-primary);
-}
-
-.review-feedback small {
-  color: var(--text-secondary);
-}
-
-.resubmit-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.resubmit-actions button {
-  padding: 0.38rem 0.62rem;
-  border: 1px solid rgba(var(--accent-rgb), 0.25);
-  border-radius: 7px;
-  background: transparent;
+.app-name:hover,
+.new-version {
   color: var(--accent-text);
-  cursor: pointer;
-  font-weight: 600;
 }
-
-.review-history summary {
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-small);
+.app-name svg {
+  color: var(--text-muted);
+  flex: none;
 }
-
-.review-history ol {
-  display: grid;
-  gap: 0.45rem;
-  margin: 0.55rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.review-history li {
-  padding: 0.55rem 0.65rem;
-  border-radius: 7px;
-  background: var(--bg-page);
-}
-
-.review-history li > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
-.review-history time,
-.review-history li > span {
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.review-history li p {
-  margin: 0.25rem 0 0;
-}
-
-.version-row > div {
+.wrap {
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 5px 9px;
 }
-
-.version-row p {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
+.metrics {
+  margin-top: 5px;
+  gap: 4px 14px;
 }
-
-.withdraw-btn {
-  border-color: var(--danger);
+.metrics span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.controls {
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.controls .pf-link {
+  margin-right: 6px;
+}
+.controls [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.new-version {
+  background: var(--accent-bg);
+  border-color: transparent;
+}
+.version {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--border-light);
+  overflow-wrap: anywhere;
+}
+.version p {
+  white-space: pre-wrap;
+}
+.feedback,
+.review {
+  padding: 10px 14px;
+  background: var(--bg-page);
+  border-radius: 9px;
+}
+.feedback strong {
   color: var(--danger-text);
 }
-
-.analytics {
-  margin-bottom: 1.2rem;
-}
-
-.analytics-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.75rem;
-}
-
-.analytics-head h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-heading);
-}
-
-.analytics-head p {
-  margin: 0.2rem 0 0;
-  color: var(--text-secondary);
+details {
   font-size: var(--font-size-small);
-}
-
-.analytics-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.7rem;
-  margin-bottom: 0.8rem;
-}
-
-.analytics-metrics > div {
-  display: flex;
-  flex-direction: column;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 12px;
-  background: var(--bg-glass);
-}
-
-.analytics-metrics strong {
-  color: var(--text-primary);
-  font-size: var(--font-size-4xl);
-}
-
-.analytics-metrics span {
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.analytics-charts,
-.analytics-grid {
-  display: grid;
-  gap: 0.8rem;
-  margin-bottom: 0.8rem;
-}
-
-.analytics-charts {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.analytics-grid {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-}
-
-.chart-card {
-  padding: 0.9rem 1rem 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  border-radius: 14px;
-  background: var(--bg-glass);
-}
-
-.chart-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.6rem;
-  margin-bottom: 0.6rem;
-}
-
-.chart-head h3 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-title);
-}
-
-.chart-head small {
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-}
-
-.app-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--font-size-control);
-}
-
-.app-table th {
-  padding: 0.3rem 0.4rem;
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-  font-weight: 500;
-  text-align: right;
-}
-
-.app-table th:first-child {
-  text-align: left;
-}
-
-.app-table td {
-  padding: 0.4rem;
-  border-top: 1px solid var(--border-light);
-  color: var(--text-primary);
-  text-align: right;
-  vertical-align: middle;
-}
-
-.app-table td:first-child {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  text-align: left;
-}
-
-.table-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.muted {
   color: var(--text-secondary);
 }
-
-.spark-cell {
-  width: 92px;
+summary {
+  cursor: pointer;
 }
-
-.rating-bars {
-  display: grid;
-  gap: 0.4rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.review {
+  margin-top: 7px;
 }
-
-.rating-bars li {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 28px;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-}
-
-.rating-track {
-  overflow: hidden;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--bg-subtle);
-}
-
-.rating-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--gradient-primary);
-  transition: width var(--transition);
-}
-
-.rating-count {
-  text-align: right;
-}
-
-.rating-summary {
-  margin: 0.8rem 0 0;
-  padding-top: 0.6rem;
-  border-top: 1px solid var(--border-light);
-  color: var(--text-secondary);
-  font-size: var(--font-size-small);
-}
-
-.rating-summary strong {
-  color: var(--text-primary);
-  font-size: var(--font-size-title);
-}
-
-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-@media (max-width: 680px) {
-  .developer-page {
-    width: calc(100% - 24px);
-    padding-top: 1rem;
+@media (max-width: 810px) {
+  .app-row {
+    align-items: stretch;
+    flex-direction: column;
   }
-
-  .page-header {
-    align-items: flex-start;
+  .stats div {
+    padding: 0 12px;
   }
-
-  .stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 560px) {
+  .stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 14px 0;
   }
-
-  .analytics-metrics,
-  .analytics-charts,
-  .analytics-grid {
-    grid-template-columns: minmax(0, 1fr);
+  .stats div:nth-child(n + 4) {
+    display: none;
   }
-
-  .version-row {
-    grid-template-columns: 1fr;
+  .stats strong {
+    font-size: var(--font-size-heading);
   }
-
-  .version-row p {
-    grid-column: auto;
+  .controls {
+    gap: 6px;
   }
-
-  .review-feedback,
-  .review-history {
-    grid-column: auto;
+  .controls .pf-btn {
+    font-size: var(--font-size-small);
+    padding: 6px 9px;
+  }
+  .controls .pf-link {
+    margin-right: auto;
+  }
+  .pf-tabs {
+    gap: 12px;
+  }
+  .pf-tabs .publish {
+    padding: 6px 9px;
+    font-size: var(--font-size-small);
+    gap: 3px;
+  }
+}
+@media (max-width: 365px) {
+  .pf-tabs .pf-tag {
+    display: none;
   }
 }
 </style>

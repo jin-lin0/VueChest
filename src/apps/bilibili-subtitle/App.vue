@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowLeft,
@@ -26,7 +26,6 @@ import CustomSelect from '@/components/common/CustomSelect.vue'
 import MarkdownView from '@/components/common/MarkdownViewLazy'
 import Tooltip from '@/components/common/Tooltip.vue'
 import { useBilibiliAnalysis } from './composables/useBilibiliAnalysis'
-import AnalysisFollowUp from './components/AnalysisFollowUp.vue'
 import BilibiliCredentialPanel from './components/BilibiliCredentialPanel.vue'
 import BilibiliSettingsDrawer from './components/BilibiliSettingsDrawer.vue'
 import {
@@ -35,6 +34,9 @@ import {
   type BilibiliSubtitleSettings,
 } from './settings'
 import type { ExtractResult, VideoInfo } from './types'
+
+// 仅分析结果生成后才会挂载追问面板。
+const AnalysisFollowUp = defineAsyncComponent(() => import('./components/AnalysisFollowUp.vue'))
 
 const STORAGE_KEY_BILI_SESSDATA = 'bili_sessdata'
 

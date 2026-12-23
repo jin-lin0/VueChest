@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import NotificationIcon from './NotificationIcon.vue'
 import { Bell } from '@lucide/vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { useNotificationStore } from '@/stores/notifications'
 import { useToast } from '@/composables/useToast'
 import {
-  describeNotificationType,
   formatAbsoluteTime,
   formatRelativeTime,
   isSafeInternalLink,
@@ -104,12 +104,7 @@ function openItem(item: AppNotification) {
         <button class="retry-btn" type="button" @click="retryLoad">重试</button>
       </div>
 
-      <EmptyState
-        v-else-if="!store.items.length"
-        :icon="Bell"
-        title="暂无通知"
-        description="审核结果与评论回复会出现在这里"
-      />
+      <EmptyState v-else-if="!store.items.length" :icon="Bell" title="暂无通知" />
 
       <ul v-else class="notice-list">
         <li
@@ -119,9 +114,7 @@ function openItem(item: AppNotification) {
           :class="{ 'is-unread': !item.read }"
         >
           <button class="notice-hit" type="button" @click="openItem(item)">
-            <span class="notice-icon" aria-hidden="true">
-              {{ describeNotificationType(item.type).icon }}
-            </span>
+            <NotificationIcon :type="item.type" compact />
             <span class="notice-main">
               <span class="notice-title-row">
                 <span class="notice-title">{{ item.title }}</span>
@@ -282,7 +275,7 @@ function openItem(item: AppNotification) {
 
 .retry-btn:hover {
   border-color: var(--accent-light);
-  background: var(--accent-bg);
+  background: rgba(var(--accent-rgb), 0.055);
 }
 
 .notice-list {
@@ -296,7 +289,7 @@ function openItem(item: AppNotification) {
 }
 
 .notice-item.is-unread {
-  background: var(--accent-bg);
+  background: rgba(var(--accent-rgb), 0.055);
 }
 
 .notice-hit {
@@ -314,12 +307,6 @@ function openItem(item: AppNotification) {
 
 .notice-hit:hover {
   background: var(--bg-hover);
-}
-
-.notice-icon {
-  flex: 0 0 auto;
-  font-size: var(--font-size-body-lg);
-  line-height: 1.4;
 }
 
 .notice-main {
@@ -349,7 +336,7 @@ function openItem(item: AppNotification) {
 .notice-time {
   flex: 0 0 auto;
   color: var(--text-muted);
-  font-size: var(--font-size-2xs);
+  font-size: var(--font-size-meta);
   white-space: nowrap;
 }
 
@@ -391,6 +378,6 @@ function openItem(item: AppNotification) {
 }
 
 .foot-btn:hover {
-  background: var(--accent-bg);
+  background: rgba(var(--accent-rgb), 0.055);
 }
 </style>

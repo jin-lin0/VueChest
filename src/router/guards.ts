@@ -1,3 +1,4 @@
+import { authReturnPath } from '@/lib/internal-link'
 import type { Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 
@@ -24,7 +25,7 @@ export function createRouterGuard(router: Router) {
     }
 
     if (authStore.isAuthenticated && to.path === '/login') {
-      const redirect = to.query.redirect as string
+      const redirect = authReturnPath(to.query.redirect)
       if (redirect) return redirect
       if (authStore.isAdmin) return '/admin'
       return '/'

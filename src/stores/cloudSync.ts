@@ -18,7 +18,6 @@ export interface CloudSyncCategoryDefinition {
   id: CloudSyncCategoryId
   title: string
   description: string
-  icon: string
   sensitive?: boolean
 }
 
@@ -41,39 +40,33 @@ export const CLOUD_SYNC_CATEGORIES: CloudSyncCategoryDefinition[] = [
   {
     id: 'workspace',
     title: '工作区布局',
-    description: '工作区、应用顺序与外观，不含本机照片和最近使用记录',
-    icon: '⌂',
+    description: '工作区、应用顺序与外观（不含本机图片）',
   },
   {
     id: 'toolbox',
     title: '开发工具箱',
-    description: '置顶工具、流水线预设和文本转换规则，不同步输入与历史',
-    icon: '🧰',
+    description: '置顶工具、流水线预设、文本转换规则',
   },
   {
     id: 'interview',
     title: '面试题库收藏',
-    description: '收藏的面试题目',
-    icon: '📚',
+    description: '收藏的题目',
   },
   {
     id: 'api-manager',
     title: 'API 工作台',
     description: '集合、保存的请求、自定义 API 和环境变量',
-    icon: '🔗',
     sensitive: true,
   },
   {
     id: 'music',
     title: '音乐播放设置',
-    description: '播放队列、音量、播放模式和搜索记录；收藏已单独同步',
-    icon: '🎵',
+    description: '播放队列、音量、播放模式、搜索记录',
   },
   {
     id: 'stock',
     title: '股票本地数据',
     description: '自选、提醒、研究笔记和本地持仓',
-    icon: '📈',
     sensitive: true,
   },
 ]

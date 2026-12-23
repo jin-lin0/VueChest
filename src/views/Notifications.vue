@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { Bell, CheckCheck, MailCheck, RefreshCw, Trash2 } from '@lucide/vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
+import PlatformPage from '@/components/business/PlatformPage.vue'
+import NotificationIcon from '@/components/business/NotificationIcon.vue'
 import { useNotificationStore } from '@/stores/notifications'
 import { useToast } from '@/composables/useToast'
+import { useConfirm } from '@/composables/useConfirm'
 import {
   describeNotificationType,
   formatAbsoluteTime,
@@ -14,419 +18,283 @@ import {
   type AppNotification,
 } from '@/lib/notification-format'
 
-// 文件名是单个单词，显式声明多词组件名以满足 vue/multi-word-component-names
 defineOptions({ name: 'NotificationsView' })
-
 const router = useRouter()
 const store = useNotificationStore()
 const { addToast } = useToast()
-
-const markingAll = ref(false)
-/** 记录正在删除的 id，避免用户连点两次发出两个删除请求 */
-const removingId = ref<number | null>(null)
-
-const subtitle = computed(() => {
-  if (store.isLoading && !store.isInitialized) return '正在加载…'
-  if (store.unreadOnly) return `${store.pagination.total} 条未读通知`
-  if (store.hasUnread) return `共 ${store.pagination.total} 条 · ${store.unreadCount} 条未读`
-  return `共 ${store.pagination.total} 条`
-})
-
-function goBack() {
-  // 直接访问 /notifications 时没有上一页，回首页而不是退出站点
-  if (window.history.length > 1) router.back()
-  else void router.push('/')
+const { confirm } = useConfirm()
+const categories = [
+  { key: 'all', label: '全部' },
+  { key: 'review', label: '应用审核' },
+  { key: 'comment', label: '评论回复' },
+  { key: 'report', label: '举报处理' },
+] as const
+const writing = ref(false)
+const busy = computed(() => writing.value || store.isLoading || store.isLoadingMore)
+const visibleUnread = computed(() =>
+  store.items.filter((item) => !item.read).map((item) => item.id),
+)
+async function mark(ids?: number[]) {
+  if (writing.value) return
+  writing.value = true
+  try {
+    if (ids) {
+      if ((await store.markRead(ids)) === false) addToast('error', '标记已读失败')
+    } else {
+      const result = await store.markAllRead()
+      addToast(result.ok ? 'success' : 'error', result.message)
+    }
+  } finally {
+    writing.value = false
+  }
 }
-
-function openItem(item: AppNotification) {
-  if (!item.read) void store.markRead([item.id])
+async function open(item: AppNotification) {
+  if (!item.read) await mark([item.id])
   const link = resolveNotificationLink(item)
   if (isSafeInternalLink(link)) void router.push(link)
 }
-
-async function handleMarkAllRead() {
-  if (markingAll.value) return
-  markingAll.value = true
-  try {
-    const result = await store.markAllRead()
-    addToast(result.ok ? 'success' : 'error', result.message)
-  } finally {
-    markingAll.value = false
-  }
-}
-
-async function handleRemove(item: AppNotification) {
-  if (removingId.value !== null) return
-  removingId.value = item.id
+async function remove(item: AppNotification) {
+  if (!(await confirm('确定删除这条通知吗？'))) return
+  writing.value = true
   try {
     const result = await store.remove(item.id)
     addToast(result.ok ? 'success' : 'error', result.message)
   } finally {
-    removingId.value = null
+    writing.value = false
   }
 }
-
-function toggleUnreadOnly() {
-  void store.setUnreadOnly(!store.unreadOnly)
-}
-
-onMounted(() => {
-  void store.load()
-})
+onMounted(() => void store.load())
+onBeforeUnmount(() => store.leaveInbox())
 </script>
 
 <template>
-  <div class="notifications-page">
-    <header class="page-head">
-      <button class="back-btn" type="button" @click="goBack">← 返回</button>
-      <div class="head-copy">
-        <h1>通知中心</h1>
-        <p>{{ subtitle }}</p>
-      </div>
-      <div class="head-actions">
-        <button
-          class="ghost-btn"
-          type="button"
-          :class="{ 'is-active': store.unreadOnly }"
-          @click="toggleUnreadOnly"
-        >
-          只看未读
-        </button>
-        <button
-          class="primary-btn"
-          type="button"
-          :disabled="markingAll || !store.hasUnread"
-          @click="handleMarkAllRead"
-        >
-          {{ markingAll ? '处理中…' : '全部已读' }}
-        </button>
-      </div>
-    </header>
-
-    <p v-if="store.loadError" class="error-line">{{ store.loadError }}</p>
-
-    <div v-if="store.isLoading && !store.isInitialized" class="list-skeleton">
-      <Skeleton v-for="index in 5" :key="index" height="64" radius="12" />
-    </div>
-
-    <EmptyState
-      v-else-if="!store.items.length"
-      icon="🔔"
-      :title="store.unreadOnly ? '没有未读通知' : '暂无通知'"
-      :description="
-        store.unreadOnly ? '切换回「全部通知」可以看到历史消息' : '审核结果与评论回复会出现在这里'
-      "
-    />
-
-    <ul v-else class="notice-list">
-      <li
-        v-for="item in store.items"
-        :key="item.id"
-        class="notice-card"
-        :class="{ 'is-unread': !item.read }"
-      >
-        <button class="card-hit" type="button" @click="openItem(item)">
-          <span class="card-icon" aria-hidden="true">
-            {{ describeNotificationType(item.type).icon }}
-          </span>
-          <span class="card-main">
-            <span class="card-title-row">
-              <span class="card-type">{{ describeNotificationType(item.type).label }}</span>
-              <time class="card-time" :title="formatAbsoluteTime(item.createdAt)">
-                {{ formatRelativeTime(item.createdAt) }}
-              </time>
-            </span>
-            <span class="card-title">{{ item.title }}</span>
-            <span v-if="item.body" class="card-body">{{ item.body }}</span>
-          </span>
-          <span v-if="!item.read" class="card-dot" aria-hidden="true"></span>
-        </button>
-        <button
-          class="remove-btn"
-          type="button"
-          aria-label="删除该通知"
-          :disabled="removingId !== null"
-          @click.stop="handleRemove(item)"
-        >
-          ×
-        </button>
-      </li>
-    </ul>
-
-    <div v-if="store.pagination.hasMore && store.items.length" class="load-more">
+  <PlatformPage title="通知中心" narrow>
+    <nav class="pf-tabs" aria-label="通知分类">
       <button
-        class="ghost-btn"
-        type="button"
-        :disabled="store.isLoadingMore"
+        v-for="cat in categories"
+        :key="cat.key"
+        :aria-pressed="store.category === cat.key"
+        :disabled="writing"
+        @click="store.setFilters(cat.key, store.unreadOnly)"
+      >
+        {{ cat.label }}
+      </button>
+    </nav>
+    <div class="pf-bar toolbar">
+      <div class="pf-inline">
+        <label class="pf-inline"
+          ><input
+            type="checkbox"
+            :checked="store.unreadOnly"
+            :disabled="writing"
+            @change="store.setUnreadOnly(!store.unreadOnly)"
+          />只看未读</label
+        >
+        <span v-if="store.isInitialized" class="pf-meta">{{ store.pagination.total }} 条</span>
+      </div>
+      <div class="pf-inline">
+        <button class="pf-icon" aria-label="刷新通知" :disabled="busy" @click="store.load()">
+          <RefreshCw :size="16" />
+        </button>
+        <button
+          v-if="store.category === 'all'"
+          class="pf-btn"
+          :disabled="busy || !store.hasUnread"
+          @click="mark()"
+        >
+          <CheckCheck :size="16" />全部已读{{
+            store.hasUnread ? ' (' + store.unreadCount + ')' : ''
+          }}
+        </button>
+        <button
+          v-else
+          class="pf-btn"
+          :disabled="busy || !visibleUnread.length"
+          @click="mark(visibleUnread)"
+        >
+          <CheckCheck :size="16" />本页已读
+        </button>
+      </div>
+    </div>
+    <div class="pf-card inbox">
+      <div v-if="store.loadError" class="pf-bar pf-pad pf-error" role="alert">
+        {{ store.loadError }}<button class="pf-link" @click="store.load()">重试</button>
+      </div>
+      <div v-if="store.isLoading && !store.isInitialized" class="pf-stack pf-pad">
+        <Skeleton v-for="i in 4" :key="i" height="72" />
+      </div>
+      <EmptyState
+        v-else-if="!store.items.length && !store.loadError"
+        :icon="Bell"
+        :title="store.unreadOnly ? '没有未读通知' : '暂无通知'"
+      >
+        <button v-if="store.unreadOnly" class="pf-link" @click="store.setUnreadOnly(false)">
+          显示已读通知
+        </button>
+      </EmptyState>
+      <ul v-else>
+        <li v-for="item in store.items" :key="item.id" :class="{ unread: !item.read }">
+          <button class="notice" :disabled="writing" @click="open(item)">
+            <NotificationIcon :type="item.type" />
+            <span class="pf-copy">
+              <span class="pf-inline pf-meta"
+                ><i v-if="!item.read" aria-label="未读" />{{
+                  describeNotificationType(item.type).label
+                }}<time :title="formatAbsoluteTime(item.createdAt)">{{
+                  formatRelativeTime(item.createdAt)
+                }}</time></span
+              >
+              <strong>{{ item.title }}</strong>
+              <span v-if="item.body" class="body">{{ item.body }}</span>
+            </span>
+          </button>
+          <div class="pf-inline actions">
+            <button
+              v-if="!item.read"
+              class="pf-icon"
+              aria-label="标为已读"
+              title="标为已读"
+              :disabled="busy"
+              @click="mark([item.id])"
+            >
+              <MailCheck :size="17" />
+            </button>
+            <button
+              class="pf-icon"
+              aria-label="删除该通知"
+              title="删除"
+              :disabled="busy"
+              @click="remove(item)"
+            >
+              <Trash2 :size="16" />
+            </button>
+          </div>
+        </li>
+      </ul>
+      <button
+        v-if="store.pagination.hasMore && store.items.length"
+        class="pf-link more"
+        :disabled="busy"
         @click="store.loadMore()"
       >
         {{ store.isLoadingMore ? '加载中…' : '加载更多' }}
       </button>
     </div>
-  </div>
+  </PlatformPage>
 </template>
-
 <style scoped>
-.notifications-page {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-4) var(--space-8);
+.toolbar {
+  margin-bottom: 14px;
 }
-
-.page-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  margin-bottom: var(--space-5);
-}
-
-.back-btn {
-  flex: 0 0 auto;
-  padding: 0.4rem 0.75rem;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
+label,
+input {
   cursor: pointer;
-  transition: all var(--transition-fast);
+  accent-color: var(--accent-text);
 }
-
-.back-btn:hover {
-  border-color: var(--accent-light);
-  color: var(--accent-text);
+input {
+  width: 16px;
+  height: 16px;
 }
-
-.head-copy {
-  flex: 1;
-  min-width: 0;
+.toolbar .pf-meta {
+  margin-left: 6px;
 }
-
-.head-copy h1 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--font-size-title-lg);
+.inbox {
+  overflow: hidden;
 }
-
-.head-copy p {
-  margin: 2px 0 0;
-  color: var(--text-muted);
-  font-size: var(--font-size-meta);
-}
-
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
-.primary-btn,
-.ghost-btn {
-  padding: 0.42rem 0.9rem;
-  border-radius: var(--radius-sm);
-  font-size: var(--font-size-meta);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.primary-btn {
-  border: 1px solid transparent;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-weight: 600;
-}
-
-.primary-btn:hover:not(:disabled) {
-  filter: brightness(1.05);
-}
-
-.primary-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.ghost-btn {
-  border: 1px solid var(--border-light);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-}
-
-.ghost-btn:hover:not(:disabled) {
-  border-color: var(--accent-light);
-  color: var(--accent-text);
-}
-
-.ghost-btn.is-active {
-  border-color: var(--accent);
-  background: var(--accent-bg);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.ghost-btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.error-line {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--danger-bg);
-  color: var(--danger-text);
-  font-size: var(--font-size-meta);
-}
-
-.list-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.notice-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.notice-card {
-  position: relative;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  background: var(--bg-card);
-  transition: border-color var(--transition-fast);
-}
-
-.notice-card:hover {
-  border-color: var(--accent-light);
-}
-
-.notice-card.is-unread {
-  border-left: 3px solid var(--accent);
-}
-
-.card-hit {
+li,
+.notice {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-3);
-  width: 100%;
-  padding: var(--space-4) 2.2rem var(--space-4) var(--space-4);
-  border: none;
-  background: none;
-  text-align: left;
-  cursor: pointer;
-  border-radius: var(--radius-md);
 }
-
-.card-icon {
-  flex: 0 0 auto;
-  font-size: var(--font-size-title);
-  line-height: 1.35;
+li {
+  padding-right: 16px;
 }
-
-.card-main {
-  flex: 1;
+li + li,
+.more {
+  border-top: 1px solid var(--border-light);
+}
+li.unread {
+  background: rgba(var(--accent-rgb), 0.035);
+}
+li:hover {
+  background: var(--bg-hover);
+}
+.notice {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  flex: 1;
+  padding: 20px 22px;
+  gap: 15px;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
 }
-
-.card-title-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+.notice:focus-visible {
+  outline-offset: -3px;
 }
-
-.card-type {
-  padding: 1px 6px;
-  border-radius: var(--radius-xs);
-  background: var(--tag-bg);
-  color: var(--text-secondary);
-  font-size: var(--font-size-2xs);
-}
-
-.card-time {
-  color: var(--text-muted);
-  font-size: var(--font-size-2xs);
-}
-
-.card-title {
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.card-body {
-  color: var(--text-secondary);
-  font-size: var(--font-size-meta);
-  line-height: 1.55;
-  white-space: pre-wrap;
-}
-
-.card-dot {
-  position: absolute;
-  top: var(--space-4);
-  right: 2.2rem;
+i {
   width: 7px;
   height: 7px;
-  border-radius: var(--radius-full);
+  border-radius: 50%;
   background: var(--accent);
 }
-
-.remove-btn {
-  position: absolute;
-  top: 50%;
-  right: var(--space-3);
-  transform: translateY(-50%);
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-full);
-  background: none;
-  color: var(--text-dim);
-  font-size: var(--font-size-body-lg);
-  line-height: 1;
-  cursor: pointer;
-  transition: all var(--transition-fast);
+.notice strong {
+  display: block;
+  font-size: var(--font-size-title);
+  font-weight: 550;
+  margin: 3px 0;
 }
-
-.remove-btn:hover:not(:disabled) {
-  background: var(--danger-bg);
+.unread strong {
+  font-weight: 650;
+}
+.body {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+.actions {
+  padding-top: 16px;
+  gap: 2px;
+}
+.actions button:hover {
+  color: var(--accent-text);
+  background: var(--bg-card);
+}
+.actions button:last-child:hover {
   color: var(--danger-text);
 }
-
-.remove-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.more {
+  width: 100%;
+  height: 50px;
+  border-radius: 0;
 }
-
-.load-more {
-  display: flex;
-  justify-content: center;
-  margin-top: var(--space-5);
-}
-
-@media (max-width: 640px) {
-  .page-head {
-    flex-wrap: wrap;
+@media (max-width: 600px) {
+  .pf-tabs {
+    justify-content: space-between;
+    gap: 4px;
   }
-
-  .head-actions {
-    width: 100%;
+  .notice {
+    padding: 14px 6px 14px 12px;
+    gap: 9px;
   }
-
-  .head-actions .ghost-btn,
-  .head-actions .primary-btn {
-    flex: 1;
+  .actions {
+    padding-top: 8px;
+    flex-direction: column;
+  }
+  li {
+    padding-right: 5px;
+  }
+  .toolbar .pf-meta {
+    display: none;
+  }
+  .toolbar .pf-btn {
+    padding: 6px 8px;
+    font-size: var(--font-size-small);
+  }
+  .notice :deep(.notice-symbol) {
+    width: 32px;
+    height: 32px;
   }
 }
 </style>

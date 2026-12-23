@@ -51,22 +51,29 @@ afterEach(() => {
   document.body.replaceChildren()
   vi.unstubAllGlobals()
 })
-async function mount() {
+async function mount(path?: string) {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/market/upload', component: AppUpload }],
+    routes: [
+      { path: '/market/upload', component: AppUpload },
+      { path: '/:pathMatch(.*)*', component: { render: () => null } },
+    ],
   })
-  await router.push('/market/upload?appId=9&from=' + (mocks.auth.isAdmin ? 'admin' : 'developer'))
+  await router.push(
+    path ?? '/market/upload?appId=9&from=' + (mocks.auth.isAdmin ? 'admin' : 'developer'),
+  )
   instance = createApp(AppUpload).use(createPinia()).use(router)
   instance.mount(document.body.appendChild(document.createElement('div')))
   await nextTick()
   await nextTick()
+  return router
 }
 async function drop(name: string) {
   const file = new File(['中文'], name, { type: 'application/javascript' })
   const event = new Event('drop', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'dataTransfer', { value: { files: [file] } })
   document.querySelector('.file-zone')!.dispatchEvent(event)
+  await nextTick()
   await vi.waitFor(() => {
     const zone = document.querySelector('.file-zone')!
     expect(zone.querySelector('.file-name, [role="alert"]')).toBeTruthy()
@@ -111,4 +118,43 @@ it('普通开发者版本提交后仅提示待审核', async () => {
   await drop('notes.js')
   submit().click()
   await vi.waitFor(() => expect(document.querySelector('h2')?.textContent).toBe('已提交审核'))
+})
+
+it('提交前拦截服务端不支持的版本号及带路径的联网域名', async () => {
+  await mount()
+  mocks.meta.mockReturnValueOnce({ ...meta, version: '2.0.1-beta!' })
+  await drop('wrong-version.js')
+  expect(submit().disabled).toBe(true)
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('版本号')
+  await drop('notes.js')
+  const input = document.querySelector<HTMLTextAreaElement>('[aria-label="联网域名白名单"]')!
+  input.value = 'https://api.test/path'
+  input.dispatchEvent(new Event('input'))
+  await nextTick()
+  expect(submit().disabled).toBe(true)
+  expect(mocks.post).not.toHaveBeenCalled()
+  input.value = 'API.TEST，api.test *.example.org'
+  input.dispatchEvent(new Event('input'))
+  await nextTick()
+  submit().click()
+  await vi.waitFor(() =>
+    expect(mocks.post).toHaveBeenLastCalledWith(
+      '/api/market/apps',
+      expect.objectContaining({ allowNetwork: ['api.test', '*.example.org'] }),
+    ),
+  )
+})
+
+it('从首页发布的待审应用可直接进入自己的提交记录', async () => {
+  mocks.auth.isAdmin = false
+  const router = await mount('/market/upload?returnTo=/')
+  await drop('notes.js')
+  submit().click()
+  await vi.waitFor(() =>
+    expect(document.querySelector('.success')?.textContent).toContain('查看提交记录'),
+  )
+  document.querySelector<HTMLButtonElement>('.success .primary')!.click()
+  await vi.waitFor(() =>
+    expect(router.currentRoute.value.fullPath).toBe('/developer?appId=9&version=2.0.0'),
+  )
 })

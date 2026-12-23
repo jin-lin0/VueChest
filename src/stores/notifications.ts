@@ -6,6 +6,7 @@ import type { AppNotification, NotificationPagination } from '@/lib/notification
 
 /** 与服务端 notificationService.js 的 DEFAULT_PAGE_SIZE 保持一致 */
 const PAGE_SIZE = 20
+export type NotificationCategory = 'all' | 'review' | 'comment' | 'report'
 /** 顶栏未读数轮询间隔：够快发现新消息，又不会给服务端造成压力 */
 const POLL_INTERVAL_MS = 60_000
 
@@ -31,6 +32,9 @@ export const useNotificationStore = defineStore('notifications', () => {
   /** 首次成功拉取过列表才置位；顶栏下拉据此决定要不要显示骨架 */
   const isInitialized = ref(false)
   const unreadOnly = ref(false)
+  const category = ref<NotificationCategory>('all')
+  let accountGeneration = 0
+  let badgeRequest = 0
 
   const hasUnread = computed(() => unreadCount.value > 0)
   const isEmpty = computed(() => isInitialized.value && items.value.length === 0)
@@ -41,12 +45,15 @@ export const useNotificationStore = defineStore('notifications', () => {
 
   /** 未读数的唯一写入口：state 与 favicon 角标始终同步，不会各自漂移 */
   function applyUnread(count: number) {
+    badgeRequest++
     unreadCount.value = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
     syncDocumentBadge(unreadCount.value)
   }
 
   function buildListPath(page: number): string {
     const query = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) })
+    if (category.value !== 'all') query.set('category', category.value)
+    if (page > 1) query.set('offset', String(items.value.length))
     if (unreadOnly.value) query.set('unread', 'true')
     return `/api/notifications?${query.toString()}`
   }
@@ -84,6 +91,7 @@ export const useNotificationStore = defineStore('notifications', () => {
     if (isLoading.value || isLoadingMore.value || !pagination.value.hasMore) return
     const generation = listGeneration
     isLoadingMore.value = true
+    loadError.value = null
     try {
       const res = await api.get<{
         data: AppNotification[]
@@ -103,13 +111,37 @@ export const useNotificationStore = defineStore('notifications', () => {
     }
   }
 
-  /** 切换「只看未读」后必须重置分页，否则 page 会指向筛选后不存在的页码 */
-  async function setUnreadOnly(value: boolean): Promise<void> {
-    if (unreadOnly.value === value) return
-    unreadOnly.value = value
+  function clearList() {
+    listGeneration++
+    isLoading.value = isLoadingMore.value = isInitialized.value = false
+    loadError.value = null
+    items.value = []
     pagination.value = { ...EMPTY_PAGINATION }
-    isInitialized.value = false
+  }
+
+  function leaveInbox() {
+    // 下次打开首页铃铛时拉取最新的全部通知。
+    clearList()
+    unreadOnly.value = false
+    category.value = 'all'
+  }
+
+  async function setFilters(type: NotificationCategory, unread: boolean) {
+    if (category.value === type && unreadOnly.value === unread) return
+    clearList()
+    category.value = type
+    unreadOnly.value = unread
     await load()
+  }
+
+  function setUnreadOnly(value: boolean) {
+    return setFilters(category.value, value)
+  }
+
+  function reduceTotal(count: number) {
+    const total = Math.max(0, pagination.value.total - count)
+    pagination.value = { ...pagination.value, total, hasMore: items.value.length < total }
+    if (total > 0 && !items.value.length) void load()
   }
 
   /**
@@ -117,21 +149,22 @@ export const useNotificationStore = defineStore('notifications', () => {
    * 失败时静默保留旧值：网络抖动不应该把角标清成 0 骗用户。
    */
   async function refreshUnread(): Promise<void> {
+    const request = ++badgeRequest
     try {
       const res = await api.get<{ data: { count: number } }>('/api/notifications/unread-count')
-      applyUnread(res.data.count)
+      if (request === badgeRequest) applyUnread(res.data.count)
     } catch {
       /* 角标失败不打扰用户 */
     }
   }
 
-  async function markRead(ids: number[]): Promise<void> {
+  async function markRead(ids: number[]) {
+    const generation = listGeneration
     const list = ids.filter((id) => Number.isFinite(id))
     if (!list.length) return
     const targets = items.value.filter((item) => list.includes(item.id) && !item.read)
     if (!targets.length) return
 
-    const previousUnread = unreadCount.value
     targets.forEach((item) => {
       item.read = true
     })
@@ -139,23 +172,26 @@ export const useNotificationStore = defineStore('notifications', () => {
 
     try {
       await api.post('/api/notifications/read', { ids: list })
-      // 「只看未读」下这几条会从当前视图消失，总数必须同步扣减，
-      // 否则页面标题仍写「N 条未读通知」而列表已经空了。
-      if (unreadOnly.value) {
-        items.value = items.value.filter((item) => !item.read)
-        pagination.value = {
-          ...pagination.value,
-          total: Math.max(0, pagination.value.total - targets.length),
-        }
+      if (generation === listGeneration && unreadOnly.value) {
+        const ids = new Set(targets.map((item) => item.id))
+        items.value = items.value.filter((item) => !ids.has(item.id))
+        reduceTotal(targets.length)
       }
+      return true
     } catch {
-      // 乐观更新失败就回到服务端的真实状态，而不是留一个假的「已读」
-      applyUnread(previousUnread)
-      await load()
+      if (generation === listGeneration) {
+        targets.forEach((item) => {
+          item.read = false
+        })
+        applyUnread(unreadCount.value + targets.length)
+        await load()
+      }
+      return false
     }
   }
 
   async function markAllRead(): Promise<ActionResult> {
+    const generation = listGeneration
     if (!unreadCount.value) return { ok: true, message: '没有未读通知' }
 
     const previousUnread = unreadCount.value
@@ -169,12 +205,13 @@ export const useNotificationStore = defineStore('notifications', () => {
       await api.post('/api/notifications/read-all')
       // 全部已读后「只看未读」视图必然为空，分页也要一并归零，
       // 否则标题会继续显示「N 条未读」而列表已是空态。
-      if (unreadOnly.value) {
+      if (generation === listGeneration && unreadOnly.value) {
         items.value = []
         pagination.value = { ...pagination.value, total: 0, hasMore: false }
       }
       return { ok: true, message: '已全部标记为已读' }
     } catch (error) {
+      if (generation !== listGeneration) return { ok: false, message: '通知列表已更新' }
       applyUnread(previousUnread)
       const reads = new Map(previousItems.map((item) => [item.id, item.read]))
       items.value.forEach((item) => {
@@ -185,6 +222,7 @@ export const useNotificationStore = defineStore('notifications', () => {
   }
 
   async function remove(id: number): Promise<ActionResult> {
+    const generation = listGeneration
     const target = items.value.find((item) => item.id === id)
     if (!target) return { ok: false, message: '通知不存在' }
 
@@ -195,12 +233,10 @@ export const useNotificationStore = defineStore('notifications', () => {
 
     try {
       await api.delete(`/api/notifications/${id}`)
-      pagination.value = {
-        ...pagination.value,
-        total: Math.max(0, pagination.value.total - 1),
-      }
+      if (generation === listGeneration) reduceTotal(1)
       return { ok: true, message: '已删除' }
     } catch (error) {
+      if (generation !== listGeneration) return { ok: false, message: '通知列表已更新' }
       applyUnread(previousUnread)
       await load()
       return { ok: false, message: error instanceof Error ? error.message : '删除失败' }
@@ -227,22 +263,16 @@ export const useNotificationStore = defineStore('notifications', () => {
 
   /** 登录后调用：只拉角标，不预加载列表（面板首次打开时再拉，省一次请求） */
   async function init(): Promise<void> {
+    const account = accountGeneration
     await refreshUnread()
-    startPolling()
+    if (account === accountGeneration) startPolling()
   }
 
   /** 退出登录 / 切换账号时调用，确保角标不会残留上一个账号的未读数 */
   function reset() {
     stopPolling()
-    // 作废在途的列表请求：否则上一个账号的响应或报错会在状态清空之后又写回来
-    listGeneration++
-    items.value = []
-    pagination.value = { ...EMPTY_PAGINATION }
-    loadError.value = null
-    isInitialized.value = false
-    unreadOnly.value = false
-    isLoading.value = false
-    isLoadingMore.value = false
+    accountGeneration++
+    leaveInbox()
     applyUnread(0)
   }
 
@@ -255,6 +285,9 @@ export const useNotificationStore = defineStore('notifications', () => {
     loadError,
     isInitialized,
     unreadOnly,
+    category,
+    setFilters,
+    leaveInbox,
     hasUnread,
     isEmpty,
     load,
@@ -280,6 +313,6 @@ export const useNotificationStore = defineStore('notifications', () => {
  */
 export function bootstrapNotifications(userId: number | null | undefined): void {
   const store = useNotificationStore()
+  store.reset()
   if (userId) void store.init()
-  else store.reset()
 }

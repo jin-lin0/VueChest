@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import AppIcon from '@/components/business/AppIcon.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ArrowLeft, Check, FileCheck, FileUp, Info, Package, Settings } from '@lucide/vue'
+import { Check, FileCheck, FileUp, Package, Settings, ShieldCheck, UploadCloud } from '@lucide/vue'
 import { formatFileSize } from '@/utils/common'
 import { useAuthStore } from '@/stores/auth'
-import { permissionLabels } from '@/lib/sandbox-permissions'
+import PlatformPage from '@/components/business/PlatformPage.vue'
+import Skeleton from '@/components/common/Skeleton.vue'
+import { isSafeInternalLink } from '@/lib/internal-link'
+import { addedNetworkPermissions } from '@/lib/bundle-integrity'
+import { addedPermissions, isSandboxPermission, permissionLabels } from '@/lib/sandbox-permissions'
 import AppScreenshots from './AppScreenshots.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { compareVersions, useMarketStore, type MarketAppItem } from '@/stores/market'
-import { extractMetaFromBundle } from '@/lib/app-loader'
 import { api } from '@/lib/request'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
@@ -30,7 +33,13 @@ const auth = useAuthStore()
 const publishingVersion = computed(() => route.query.appId !== undefined)
 const uploading = ref(false)
 const error = ref('')
-const success = ref('')
+const submission = shallowRef<Awaited<ReturnType<typeof market.uploadApp>>>()
+const success = computed(() => {
+  const result = submission.value
+  if (!result) return ''
+  if (result.status !== 'approved') return '已提交审核'
+  return result.isListed ? '已发布' : '已发布，应用仍处于下架状态'
+})
 const dragOver = ref(false)
 
 const parsedMeta = ref<MarketAppMeta | null>(null)
@@ -41,26 +50,66 @@ const fromDeveloper = computed(
 )
 const safeReturnTo = computed(() => {
   const value = route.query.returnTo
-  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//')
-    ? value
-    : null
+  return typeof value === 'string' && isSafeInternalLink(value) ? value : null
 })
 const returnPath = computed(() => {
   if (fromDeveloper.value) return '/developer'
   if (route.query.from === 'admin') return '/admin/apps'
-  if (safeReturnTo.value) return safeReturnTo.value
+  if (safeReturnTo.value) return safeReturnTo.value.trim()
   return '/'
 })
-const successPath = computed(() => {
-  if (fromDeveloper.value) return '/developer'
-  if (route.query.from === 'admin') return '/admin/apps'
-  return '/market'
+const nextStep = computed(() => {
+  if (route.query.from === 'admin') return { to: '/admin/apps', label: '返回应用管理' }
+  const result = submission.value
+  if (result && (fromDeveloper.value || result.status !== 'approved' || !result.isListed))
+    return {
+      to: {
+        path: '/developer',
+        query: {
+          appId: result.id,
+          version: result.version || parsedMeta.value?.version || '1.0.0',
+        },
+      },
+      label: fromDeveloper.value ? '返回开发者中心' : '查看提交记录',
+    }
+  return { to: '/market', label: '前往市场' }
 })
-const successLabel = computed(() => {
-  if (fromDeveloper.value) return '返回开发者中心'
-  if (route.query.from === 'admin') return '返回应用管理'
-  return '前往市场'
-})
+const retry = ref(0)
+const reading = ref(false)
+const domains = computed(() => [
+  ...new Set(
+    networkDomains.value
+      .toLowerCase()
+      .split(/[,，\s]+/)
+      .filter(Boolean),
+  ),
+])
+const invalidDomain = computed(() =>
+  domains.value.find((rule) => {
+    const host = rule.replace(/^\*\./, '')
+    if (!host || /[\/?#@*\\]/.test(host)) return true
+    try {
+      return new URL('https://' + host).host !== host && new URL('http://' + host).host !== host
+    } catch {
+      return true
+    }
+  }),
+)
+const extraPermissions = computed(() =>
+  permissionLabels(addedPermissions(targetApp.value?.permissions, parsedMeta.value?.permissions)),
+)
+const extraDomains = computed(() =>
+  addedNetworkPermissions(targetApp.value?.allowNetwork, domains.value),
+)
+const accessRows = computed(() => [
+  {
+    label: '应用权限',
+    values: permissionLabels(parsedMeta.value?.permissions),
+    added: extraPermissions.value,
+  },
+  { label: '联网域名', values: domains.value, added: extraDomains.value },
+])
+const versionLabel = (value?: string) => 'v' + (value || '1.0.0').replace(/^v/, '')
 const fileInput = ref<HTMLInputElement>()
 
 const DEFAULT_CATEGORIES = ['工具', '娱乐', '开发', '游戏', '生活', '教育']
@@ -68,8 +117,8 @@ const categoryOptions = ref<SelectOption[]>(DEFAULT_CATEGORIES.map((c) => ({ val
 
 // 分类消费后端枚举（GET /api/market/categories），兜底默认类目保证下拉始终可用
 watch(
-  () => route.query.appId,
-  async (id, _, onCleanup) => {
+  [() => route.query.appId, retry],
+  async ([id], _, onCleanup) => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     resetForm()
@@ -113,7 +162,9 @@ watch(
 )
 
 function resetForm() {
-  success.value = ''
+  reading.value = false
+  category.value = '工具'
+  submission.value = undefined
   fileError.value = ''
   selectedFile.value = null
   parsedMeta.value = null
@@ -125,6 +176,7 @@ function resetForm() {
 }
 
 async function processFile(file: File) {
+  reading.value = false
   selectedFile.value = file
   parsedMeta.value = null
   fileError.value = error.value = ''
@@ -133,11 +185,31 @@ async function processFile(file: File) {
     return
   }
   try {
-    const code = await file.text()
+    reading.value = true
+    const [code, { extractMetaFromBundle }] = await Promise.all([
+      file.text(),
+      import('@/lib/app-loader'),
+    ])
     if (file !== selectedFile.value) return
     const meta = extractMetaFromBundle(code)
     if (!meta || !meta.name || !meta.icon) {
-      fileError.value = '无法解析应用信息'
+      fileError.value = '无法读取应用包中的静态 meta 信息'
+      return
+    }
+    if (!targetApp.value && (meta.name.length > 100 || meta.icon.length > 50)) {
+      fileError.value = '名称不能超过 100 个字符，图标不能超过 50 个字符'
+      return
+    }
+    if (meta.permissions?.some((key) => !isSandboxPermission(key))) {
+      fileError.value = '应用包声明了不支持的权限'
+      return
+    }
+    if (
+      meta.version &&
+      (meta.version.length > 20 ||
+        !/^v?\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(meta.version))
+    ) {
+      fileError.value = '应用包版本号格式无效'
       return
     }
     if (targetApp.value && !meta.version) {
@@ -148,12 +220,14 @@ async function processFile(file: File) {
       targetApp.value?.status === 'approved' &&
       compareVersions(meta.version || '0', targetApp.value.version) <= 0
     ) {
-      fileError.value = `新版本必须高于当前线上版本 v${targetApp.value.version}`
+      fileError.value = `新版本必须高于当前线上版本 ${versionLabel(targetApp.value.version)}`
       return
     }
     parsedMeta.value = meta
   } catch {
     if (file === selectedFile.value) fileError.value = '应用包读取失败'
+  } finally {
+    if (file === selectedFile.value) reading.value = false
   }
 }
 
@@ -171,7 +245,12 @@ function handleDrop(e: DragEvent) {
 }
 
 async function handleSubmit() {
-  if (uploading.value || uploadingShots.value || (publishingVersion.value && !targetApp.value))
+  if (
+    uploading.value ||
+    uploadingShots.value ||
+    invalidDomain.value ||
+    (publishingVersion.value && !targetApp.value)
+  )
     return
   if (!selectedFile.value || !parsedMeta.value) {
     error.value = '请选择有效的应用包文件'
@@ -182,10 +261,6 @@ async function handleSubmit() {
   uploading.value = true
   error.value = ''
   try {
-    const allowNetwork = networkDomains.value
-      .split(/[,\n\s]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
     const result = await market.uploadApp({
       appId: targetApp.value?.id,
       name: parsedMeta.value.name,
@@ -197,16 +272,11 @@ async function handleSubmit() {
       readme: readme.value,
       releaseNotes: releaseNotes.value,
       screenshots: screenshots.value,
-      allowNetwork,
+      allowNetwork: domains.value,
       permissions: parsedMeta.value.permissions || [],
     })
     if (selectedFile.value !== file) return
-    success.value =
-      result.status === 'approved'
-        ? result.isListed
-          ? '已发布'
-          : '已发布，应用仍处于下架状态'
-        : '已提交审核'
+    submission.value = result
   } catch (e) {
     if (selectedFile.value === file) error.value = e instanceof Error ? e.message : '上传失败'
   } finally {
@@ -216,616 +286,311 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <div class="upload-page">
-    <div class="upload-container">
-      <div class="upload-header">
-        <div class="header-left">
-          <button class="back-btn" @click="router.push(returnPath)">
-            <ArrowLeft :size="16" aria-hidden="true" />
-            返回
-          </button>
-        </div>
-        <div class="header-center">
-          <h1>{{ targetApp ? `发布 ${targetApp.name} 新版本` : '发布应用到市场' }}</h1>
-          <p v-if="targetApp">当前版本 v{{ targetApp.version }}</p>
-        </div>
-        <div class="header-right" />
+  <PlatformPage
+    :title="publishingVersion ? '发布新版本' : '发布应用'"
+    :back="returnPath"
+    :back-label="fromDeveloper ? '开发者中心' : route.query.from === 'admin' ? '应用管理' : '返回'"
+  >
+    <div v-if="success" class="pf-card success" role="status">
+      <span><Check :size="28" /></span>
+      <h2>{{ success }}</h2>
+      <p>{{ targetApp?.name || parsedMeta?.name }} · {{ versionLabel(parsedMeta?.version) }}</p>
+      <div class="pf-inline">
+        <button class="pf-btn primary" @click="router.push(nextStep.to)">
+          {{ nextStep.label }}
+        </button>
+        <button v-if="!targetApp" class="pf-btn" @click="resetForm">继续上传</button>
       </div>
-
-      <div v-if="success" class="success-state">
-        <div class="success-icon-wrap">
-          <Check :size="32" aria-hidden="true" />
-        </div>
-        <h2>{{ success }}</h2>
-        <p class="success-desc">
-          {{ targetApp?.name || parsedMeta?.name }} · v{{ parsedMeta?.version || '1.0.0' }}
-        </p>
-        <div class="success-actions">
-          <button class="btn btn-primary" @click="router.push(successPath)">
-            {{ successLabel }}
-          </button>
-          <button v-if="!targetApp" class="btn btn-ghost" @click="resetForm">继续上传</button>
-        </div>
+    </div>
+    <template v-else-if="publishingVersion && !targetApp">
+      <div v-if="error" class="pf-error pf-card pf-pad pf-bar" role="alert">
+        {{ error }}<button class="pf-link" @click="retry++">重试</button>
       </div>
-
-      <div v-else-if="publishingVersion && !targetApp" role="status">
-        {{ error || '加载应用中…' }}
-      </div>
-      <form v-else class="upload-form" :inert="uploading" @submit.prevent="handleSubmit">
-        <div class="form-section">
-          <div class="section-title">
-            <Package :size="18" aria-hidden="true" />
-            <span>应用包</span>
+      <Skeleton v-else height="186" />
+    </template>
+    <form v-else class="upload-form" @submit.prevent="handleSubmit" :inert="uploading">
+      <div class="pf-stack">
+        <section class="pf-card pf-pad pf-stack">
+          <div class="pf-bar">
+            <h2 class="pf-title"><Package :size="18" />应用包</h2>
+            <small class="pf-meta">JS · 最大 10 MB</small>
           </div>
-
           <input ref="fileInput" type="file" accept=".js" hidden @change="handleFileUpload" />
           <button
             type="button"
             class="file-zone"
-            :class="{
-              'file-zone-filled': parsedMeta,
-              'file-zone-error': fileError,
-              dragging: dragOver,
-            }"
+            :class="{ dragging: dragOver, invalid: fileError, filled: parsedMeta }"
             @click="fileInput?.click()"
             @dragenter.prevent="dragOver = true"
             @dragover.prevent="dragOver = true"
             @dragleave.prevent="dragOver = false"
             @drop.prevent="handleDrop"
           >
-            <span v-if="selectedFile && parsedMeta" class="file-selected">
-              <FileCheck :size="22" aria-hidden="true" />
-              <span class="file-name">{{ selectedFile.name }}</span>
-              <span class="file-size">{{ formatFileSize(selectedFile.size) }}</span>
-              <span class="file-change">更换</span>
-            </span>
+            <template v-if="selectedFile && parsedMeta">
+              <FileCheck :size="25" />
+              <span class="pf-copy file-name"
+                >{{ selectedFile.name
+                }}<small class="pf-meta">{{ formatFileSize(selectedFile.size) }}</small></span
+              >
+              <span>更换</span>
+            </template>
             <template v-else>
-              <FileUp :size="30" aria-hidden="true" />
-              <span v-if="fileError" role="alert" class="file-error-text">{{ fileError }}</span>
-              <span>{{ fileError ? '重新选择' : '选择或拖入 JS 文件' }}</span>
+              <FileUp :size="26" />
+              <span v-if="fileError" role="alert" class="pf-error">{{ fileError }}</span>
+              {{ reading ? '读取中…' : fileError ? '重新选择' : '选择或拖入 JS 文件' }}
             </template>
           </button>
-        </div>
-
-        <transition name="slide">
-          <div v-if="parsedMeta" class="form-section">
-            <div class="section-title">
-              <Info :size="18" aria-hidden="true" />
-              <span>应用信息</span>
-            </div>
-            <div class="meta-card">
-              <AppIcon
-                :app-key="targetApp ? `market:${targetApp.id}` : undefined"
-                :icon="parsedMeta.icon"
-                :size="56"
-              />
-              <div class="meta-body">
-                <div class="meta-name">
-                  {{ parsedMeta.name }}
-                  <span v-if="parsedMeta.version" class="meta-version"
-                    >v{{ parsedMeta.version }}</span
-                  >
-                </div>
-                <div v-if="parsedMeta.description" class="meta-desc">
-                  {{ parsedMeta.description }}
-                </div>
-              </div>
-            </div>
+        </section>
+        <section class="pf-card pf-pad pf-stack">
+          <h2 class="pf-title"><Settings :size="18" />发布信息</h2>
+          <div v-if="!publishingVersion" class="field">
+            分类<CustomSelect
+              v-model="category"
+              :options="categoryOptions"
+              aria-label="分类"
+              block
+            />
           </div>
-        </transition>
-
-        <div class="form-section">
-          <div class="section-title">
-            <Settings :size="18" aria-hidden="true" />
-            <span>市场配置</span>
-          </div>
-
-          <div v-if="!publishingVersion" class="form-group">
-            <label class="form-label">分类</label>
-            <CustomSelect v-model="category" :options="categoryOptions" />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">更新说明 <span class="label-optional">选填</span></label>
-            <textarea
+          <label class="field"
+            >更新说明<textarea
               v-model="releaseNotes"
-              class="form-textarea"
               aria-label="更新说明"
-              rows="4"
-            ></textarea>
-          </div>
-
-          <div v-if="!publishingVersion" class="form-group">
-            <label class="form-label">说明文档 <span class="label-optional">选填</span></label>
-            <textarea
-              v-model="readme"
-              class="form-textarea"
-              aria-label="说明文档"
-              rows="6"
-            ></textarea>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label"
-              >联网域名白名单 <span class="label-optional">选填</span></label
-            >
-            <textarea
-              v-model="networkDomains"
-              class="form-textarea"
-              aria-label="联网域名白名单"
+              class="pf-input"
               rows="3"
-            ></textarea>
-          </div>
-          <div v-if="parsedMeta" class="form-group">
-            <span class="form-label">应用权限</span>
-            <p>{{ permissionLabels(parsedMeta.permissions).join('、') || '无' }}</p>
-          </div>
-          <div v-if="!publishingVersion" class="form-group">
-            <span class="form-label"
-              >应用截图 <span class="label-optional">{{ screenshots.length }} / 3</span></span
-            >
-            <AppScreenshots v-model="screenshots" v-model:busy="uploadingShots" />
+            />
+          </label>
+          <template v-if="!publishingVersion">
+            <label class="field"
+              >说明文档<textarea v-model="readme" aria-label="说明文档" class="pf-input" rows="5" />
+            </label>
+            <div class="field">
+              <div class="pf-bar">
+                应用截图<small class="pf-meta">{{ screenshots.length }} / 3</small>
+              </div>
+              <AppScreenshots v-model="screenshots" v-model:busy="uploadingShots" />
+            </div>
+          </template>
+          <label class="field"
+            >联网域名白名单<textarea
+              v-model="networkDomains"
+              aria-label="联网域名白名单"
+              :aria-invalid="!!invalidDomain"
+              class="pf-input"
+              rows="2"
+            />
+          </label>
+          <p v-if="invalidDomain" role="alert" class="pf-error">
+            域名格式无效，请检查「{{ invalidDomain }}」
+          </p>
+        </section>
+      </div>
+      <aside class="pf-card pf-pad pf-stack preview">
+        <h2 class="pf-title"><ShieldCheck :size="18" />发布预览</h2>
+        <div v-if="targetApp || parsedMeta" class="pf-inline">
+          <AppIcon
+            :app-key="targetApp ? 'market:' + targetApp.id : undefined"
+            :icon="targetApp?.icon || parsedMeta?.icon"
+            :size="48"
+          />
+          <div class="pf-copy">
+            <strong>{{ targetApp?.name || parsedMeta?.name }}</strong>
+            <div class="pf-meta">
+              {{ targetApp?.category || category
+              }}<template v-if="targetApp"> · 当前 {{ versionLabel(targetApp.version) }}</template>
+            </div>
           </div>
         </div>
-
-        <transition name="fade">
-          <p v-if="error" role="alert" class="form-error">{{ error }}</p>
-        </transition>
-
-        <button class="submit-btn" :disabled="uploading || uploadingShots || !parsedMeta">
+        <div v-else class="waiting"><UploadCloud :size="32" />未选择应用包</div>
+        <p v-if="targetApp && parsedMeta && targetApp.name !== parsedMeta.name" class="pf-meta">
+          包内名称 · {{ parsedMeta.name }}
+        </p>
+        <p v-if="parsedMeta && (targetApp?.description || parsedMeta.description)" class="desc">
+          {{ targetApp?.description || parsedMeta.description }}
+        </p>
+        <dl v-if="parsedMeta">
+          <div>
+            <dt>提交版本</dt>
+            <dd>{{ versionLabel(parsedMeta.version) }}</dd>
+          </div>
+          <div v-for="row in accessRows" :key="row.label">
+            <dt>{{ row.label }}</dt>
+            <dd class="access-list">
+              <template v-if="!row.values.length">无</template>
+              <span v-for="value in row.values" :key="value"
+                >{{ value
+                }}<small v-if="targetApp && row.added.includes(value)" class="pf-tag warn"
+                  >新增</small
+                ></span
+              >
+            </dd>
+          </div>
+        </dl>
+        <p v-if="error" role="alert" class="pf-error">{{ error }}</p>
+        <button
+          type="submit"
+          class="pf-btn primary submit-btn"
+          :disabled="uploading || uploadingShots || !parsedMeta || !!invalidDomain"
+        >
           <span v-if="uploading" class="vc-btn-spinner" />
           {{
             uploading
               ? '提交中…'
-              : !auth.isAdmin
-                ? '提交审核'
-                : targetApp
-                  ? '发布新版本'
-                  : '发布应用'
+              : uploadingShots
+                ? '截图上传中…'
+                : !auth.isAdmin
+                  ? '提交审核'
+                  : targetApp
+                    ? '发布新版本'
+                    : '发布应用'
           }}
         </button>
-      </form>
-    </div>
-  </div>
+      </aside>
+    </form>
+  </PlatformPage>
 </template>
-
 <style scoped>
-.upload-page {
-  min-height: 100vh;
-  background: linear-gradient(135deg, var(--bg-page) 0%, var(--bg-subtle) 100%);
-  display: flex;
-  justify-content: center;
-  padding: 40px 24px;
-}
-
-.upload-container {
-  width: 100%;
-  max-width: 640px;
-}
-
-/* Header */
-.upload-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 32px;
-}
-
-.header-left,
-.header-right {
-  flex: 1;
-}
-
-.header-center {
-  overflow-wrap: anywhere;
-  max-width: 65%;
-  text-align: center;
-}
-
-.header-center h1 {
-  margin: 0;
-  font-size: var(--font-size-heading);
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.header-center p {
-  margin: 4px 0 0;
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-}
-
-.back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.back-btn:hover {
-  background: var(--bg-hover);
-  border-color: var(--text-muted);
-  transform: translateY(-1px);
-}
-
-/* Form card */
 .upload-form {
-  background: var(--bg-card);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-light);
-  padding: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(312px, 33%);
+  align-items: start;
+  gap: 22px;
 }
-
-.form-section {
-  margin-bottom: 28px;
-}
-
-.form-section:last-of-type {
-  margin-bottom: 24px;
-}
-
-.section-title {
+.file-zone,
+.waiting,
+.success {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: var(--font-size-body-lg);
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border-light);
-}
-
-.section-title svg {
-  color: var(--accent-text);
+  justify-content: center;
+  gap: 10px;
+  flex-direction: column;
 }
 .file-zone {
-  display: grid;
-  justify-items: center;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 125px;
-  padding: 18px;
-  font: inherit;
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--accent-text);
-  border: 1px dashed var(--border-color);
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
+  padding: 22px;
+  border: 1px dashed var(--accent-light);
+  border-radius: 12px;
+  background: rgba(var(--accent-rgb), 0.05);
   cursor: pointer;
+  font-size: var(--font-size-body);
+  color: var(--accent-text);
+  min-height: 128px;
+}
+.file-zone > * {
+  pointer-events: none;
 }
 .file-zone:hover,
 .file-zone.dragging {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
-.file-zone-filled {
-  min-height: 0;
-  grid-template-columns: minmax(0, 1fr);
-  border-style: solid;
-}
-.file-zone-error {
+.file-zone.invalid {
   border-color: var(--danger);
 }
-.file-error-text {
-  color: var(--danger-text);
-}
-.file-selected {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-}
-.file-selected svg,
-.file-change {
-  flex: none;
+.file-zone.filled {
+  flex-direction: row;
+  min-height: 86px;
+  text-align: left;
 }
 .file-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
   color: var(--text-primary);
 }
-.file-size {
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
-}
-.file-change {
-  margin-left: auto;
-}
-
-/* Meta card */
-.meta-card {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 16px 20px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-light);
-  border-radius: 14px;
-}
-
-.meta-body {
-  overflow-wrap: anywhere;
-  flex: 1;
-  min-width: 0;
-}
-
-.meta-name {
-  flex-wrap: wrap;
-  font-size: var(--font-size-title);
-  font-weight: 600;
-  color: var(--text-primary);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.meta-version {
-  font-size: var(--font-size-small);
-  color: var(--accent-text);
-  background: var(--bg-card);
-  padding: 2px 10px;
-  border-radius: 6px;
-  font-family: monospace;
-  font-weight: 500;
-}
-
-.meta-desc {
-  font-size: var(--font-size-body);
-  color: var(--text-secondary);
-  margin-top: 4px;
-  line-height: 1.4;
-}
-
-/* Form controls */
-.form-group {
-  margin-bottom: 20px;
-}
-
-.form-group:last-child {
-  margin-bottom: 0;
-}
-
-.form-label {
+.file-name small {
   display: block;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 6px;
 }
-
-.label-optional {
+.field {
+  display: grid;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-weight: 550;
+}
+.field textarea {
   font-weight: 400;
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
 }
-
-.form-textarea {
-  width: 100%;
-  padding: 11px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  font-size: var(--font-size-body);
-  font-family: inherit;
-  resize: vertical;
-  outline: none;
-  transition: all 0.2s;
-  background: var(--bg-card);
-  box-sizing: border-box;
-  line-height: 1.5;
-  color: var(--text-primary);
+.preview {
+  position: sticky;
+  top: 20px;
+  min-width: 0;
+  max-height: calc(100dvh - 64px);
+  overflow: auto;
 }
-
-.form-textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.1);
+.preview h2 {
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--border-light);
 }
-
-.form-textarea::placeholder {
+.waiting {
+  height: 126px;
   color: var(--text-muted);
 }
-
-.form-error {
+.waiting svg,
+.pf-title svg {
+  color: var(--accent-text);
+}
+.preview dl {
+  display: grid;
+  gap: 11px;
+}
+.preview dl div {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 16px;
-  background: var(--danger-bg);
-  border: 1px solid var(--danger);
-  border-radius: 10px;
-  color: var(--danger-text);
-  font-size: var(--font-size-body);
-  margin: 0 0 20px;
+  justify-content: space-between;
+  gap: 16px;
 }
-
-/* Submit button */
+dt {
+  color: var(--text-muted);
+  flex: none;
+}
+dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.access-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 10px;
+}
+.access-list small {
+  margin-left: 4px;
+}
+.desc {
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .submit-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 14px 24px;
-  background: var(--gradient-primary);
-  color: white;
-  border: none;
-  border-radius: 12px;
-  font-size: var(--font-size-body-lg);
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.25s;
+  min-height: 42px;
 }
-
-.submit-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-brand-lg);
-}
-
-.submit-btn:active:not(:disabled) {
-  transform: translateY(0);
-}
-
-.submit-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* Success state */
-.success-state {
+.success {
+  max-width: 580px;
+  margin: 8vh auto 0;
+  padding: 56px 16px;
+  overflow-wrap: anywhere;
   text-align: center;
-  padding: 60px 32px;
-  background: var(--bg-card);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-light);
 }
-
-.success-icon-wrap {
-  width: 72px;
-  height: 72px;
+.success > span {
   border-radius: 50%;
   background: var(--success-bg);
   color: var(--success-text);
+  padding: 14px;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 20px;
-  animation: success-bounce 0.5s ease;
 }
-
-@keyframes success-bounce {
-  0% {
-    transform: scale(0);
-  }
-  50% {
-    transform: scale(1.15);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-.success-state h2 {
-  margin: 0 0 8px;
-  font-size: var(--font-size-4xl);
-  color: var(--text-primary);
-}
-
-.success-desc {
-  margin: 0 0 28px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-body-lg);
-}
-
-.success-actions {
-  display: flex;
-  gap: 12px;
+.success .pf-inline {
+  margin-top: 16px;
+  flex-wrap: wrap;
   justify-content: center;
 }
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 11px 24px;
-  border-radius: 10px;
-  font-size: var(--font-size-body);
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-  border: none;
-}
-
-.btn-primary {
-  background: var(--gradient-primary);
-  color: white;
-}
-
-.btn-primary:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-brand-md);
-}
-
-.btn-ghost {
-  background: var(--bg-subtle);
-  color: var(--text-primary);
-  border: 1px solid var(--border-color);
-}
-
-.btn-ghost:hover {
-  background: var(--bg-hover);
-  transform: translateY(-1px);
-}
-
-/* Transitions */
-.slide-enter-active {
-  transition: all 0.3s ease;
-}
-
-.slide-leave-active {
-  transition: all 0.2s ease;
-}
-
-.slide-enter-from {
-  opacity: 0;
-  transform: translateY(-12px);
-}
-
-.slide-leave-to {
-  opacity: 0;
-  transform: translateY(-8px);
-}
-
-.fade-enter-active {
-  transition: all 0.25s ease;
-}
-
-.fade-leave-active {
-  transition: all 0.2s ease;
-}
-
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
-}
-
-/* Responsive */
-@media (max-width: 640px) {
-  .upload-page {
-    padding: 20px 16px;
-  }
-
+@media (max-width: 800px) {
   .upload-form {
-    padding: 24px 20px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
-
-  .file-zone {
-    padding: 28px 16px;
+  .preview {
+    position: static;
+    max-height: none;
   }
-
-  .upload-header {
-    flex-direction: column;
-    gap: 12px;
-    align-items: flex-start;
-  }
-
-  .header-center {
-    max-width: 100%;
-    text-align: left;
-  }
-
-  .header-right {
-    display: none;
+  .waiting {
+    height: 75px;
   }
 }
 </style>
