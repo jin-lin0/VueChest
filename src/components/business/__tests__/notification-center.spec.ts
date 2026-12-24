@@ -81,11 +81,11 @@ function page(items: AppNotification[], total = items.length, pageNo = 1) {
   }
 }
 
-/** 未读数请求默认成功（角标是旁路），列表请求由各用例自己定义 */
+/** 列表与单独的角标接口共用同一个未读数 */
 function mockApi(list: (path: string) => Promise<unknown>, unread = 0) {
   mocks.apiGet.mockImplementation((path: string) => {
     if (path.includes('unread-count')) return Promise.resolve({ data: { count: unread } })
-    return list(path)
+    return list(path).then((value) => ({ ...(value as object), unreadCount: unread }))
   })
 }
 

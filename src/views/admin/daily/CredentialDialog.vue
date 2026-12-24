@@ -7,6 +7,7 @@ import Modal from '@/components/common/Modal.vue'
 import { api } from '@/lib/request'
 import { useConfirm } from '@/composables/useConfirm'
 import AdminIconButton from '../AdminIconButton.vue'
+import { taskSites } from './task-sites'
 import type { CredentialField, TaskItem, ToastType } from './types'
 
 const props = defineProps<{ task: TaskItem }>()
@@ -30,13 +31,7 @@ onScopeDispose(() => loginController?.abort())
 const jsonValue = ref('')
 const visible = reactive(new Set<string>())
 const values = reactive<Record<string, string>>({})
-const links: Record<string, { href: string; title: string }> = {
-  modelscope: { href: 'https://modelscope.cn/my/access/token', title: '获取访问令牌' },
-  apifuli: { href: 'https://apifuli.com/checkin', title: '打开签到页' },
-  'wps-lingxi': { href: 'https://lingxi.wps.cn/', title: '打开 WPS 灵犀' },
-  teleagent: { href: 'https://agent.teleai.com.cn/teleagent', title: '打开天翼 AI' },
-}
-const siteLink = computed(() => links[props.task.id])
+const site = computed(() => taskSites[props.task.id])
 
 function fieldId(field: CredentialField) {
   return `${formId}-${field.key}`
@@ -243,12 +238,12 @@ async function clearCredentials() {
             spellcheck="false"
           />
           <a
-            v-if="index === 0 && siteLink"
-            :href="siteLink.href"
+            v-if="index === 0 && site?.credentialTitle"
+            :href="site.credentialHref ?? site.href"
             target="_blank"
             rel="noopener noreferrer"
             class="token-link"
-            >{{ siteLink.title }}<ExternalLink :size="13" aria-hidden="true"
+            >{{ site.credentialTitle }}<ExternalLink :size="13" aria-hidden="true"
           /></a>
         </div>
       </template>

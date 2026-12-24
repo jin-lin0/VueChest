@@ -35,6 +35,7 @@ export const useNotificationStore = defineStore('notifications', () => {
   const category = ref<NotificationCategory>('all')
   let accountGeneration = 0
   let badgeRequest = 0
+  let badgeFlight: { revision: number; done: Promise<void> } | undefined
 
   const hasUnread = computed(() => unreadCount.value > 0)
   const isEmpty = computed(() => isInitialized.value && items.value.length === 0)
@@ -63,6 +64,7 @@ export const useNotificationStore = defineStore('notifications', () => {
     // 没有它就会出现：点「加载更多」后立刻切「只看未读」，旧筛选的第 2 页
     // 被 append 进新列表，且 pagination.page 前进到 2，导致新筛选的第 2 页被永久跳过。
     const generation = ++listGeneration
+    const badgeAtStart = badgeRequest
     // 作废在途的「加载更多」并立刻释放它的锁：否则那次请求返回前，
     // 用户点「加载更多」会被 isLoadingMore 挡住，表现为按钮点了没反应。
     isLoadingMore.value = false
@@ -72,12 +74,13 @@ export const useNotificationStore = defineStore('notifications', () => {
       const res = await api.get<{
         data: AppNotification[]
         pagination: NotificationPagination
+        unreadCount: number
       }>(buildListPath(1))
       if (generation !== listGeneration) return
       items.value = res.data
       pagination.value = res.pagination
       isInitialized.value = true
-      await refreshUnread()
+      if (badgeRequest === badgeAtStart) applyUnread(res.unreadCount)
     } catch (error) {
       if (generation !== listGeneration) return
       loadError.value = error instanceof Error ? error.message : '通知加载失败'
@@ -148,14 +151,21 @@ export const useNotificationStore = defineStore('notifications', () => {
    * 顶栏角标只需要一个数字，单独走轻量端点。
    * 失败时静默保留旧值：网络抖动不应该把角标清成 0 骗用户。
    */
-  async function refreshUnread(): Promise<void> {
-    const request = ++badgeRequest
-    try {
-      const res = await api.get<{ data: { count: number } }>('/api/notifications/unread-count')
-      if (request === badgeRequest) applyUnread(res.data.count)
-    } catch {
-      /* 角标失败不打扰用户 */
-    }
+  function refreshUnread(): Promise<void> {
+    // 回到前台和定时轮询可能重叠。切换账号或本地已读操作会推进版本号。
+    if (badgeFlight?.revision === badgeRequest) return badgeFlight.done
+    const revision = ++badgeRequest
+    const done = api
+      .get<{ data: { count: number } }>('/api/notifications/unread-count', { timeoutMs: 10_000 })
+      .then((res) => {
+        if (revision === badgeRequest) applyUnread(res.data.count)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (badgeFlight?.revision === revision) badgeFlight = undefined
+      })
+    badgeFlight = { revision, done }
+    return done
   }
 
   async function markRead(ids: number[]) {

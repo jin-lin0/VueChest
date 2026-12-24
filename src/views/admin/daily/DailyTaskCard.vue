@@ -8,6 +8,7 @@ import {
   ChartNoAxesCombined,
   ChevronDown,
   Cloud,
+  ExternalLink,
   FileText,
   Gift,
   History,
@@ -18,6 +19,7 @@ import {
 } from '@lucide/vue'
 import AdminIconButton from '../AdminIconButton.vue'
 import { formatRunTime } from './format'
+import { taskSites } from './task-sites'
 import { hasFailed, managesCredentials, taskStatus } from './task-state'
 import type { TaskItem } from './types'
 
@@ -39,6 +41,7 @@ const icons: Record<string, LucideIcon> = {
   teleagent: Cloud,
   juejin: Layers,
 }
+const siteHref = computed(() => taskSites[props.task.id]?.href)
 const status = computed(() =>
   props.running ? { label: '执行中', tone: 'accent' } : taskStatus(props.task),
 )
@@ -63,7 +66,19 @@ const disabled = computed(() => props.busy || props.task.running)
       </span>
       <div class="admin-identity-copy">
         <div class="task-title">
-          <h3>{{ task.name }}</h3>
+          <h3>
+            <a
+              v-if="siteHref"
+              :href="siteHref"
+              target="_blank"
+              rel="noopener noreferrer"
+              :aria-label="task.name + ' 官网（在新标签页打开）'"
+            >
+              {{ task.name }}
+              <ExternalLink :size="13" aria-hidden="true" />
+            </a>
+            <template v-else>{{ task.name }}</template>
+          </h3>
           <span class="admin-pill" :class="status.tone">{{ status.label }}</span>
         </div>
         <small>
@@ -190,6 +205,22 @@ const disabled = computed(() => props.busy || props.task.running)
   font-weight: 650;
   overflow-wrap: anywhere;
 }
+.task-title a {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+.task-title a svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+.task-title a:is(:hover, :focus-visible) {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .admin-identity-copy small,
 .run-time,
 .run-facts {
@@ -222,6 +253,7 @@ const disabled = computed(() => props.busy || props.task.running)
 .run-info summary::-webkit-details-marker {
   display: none;
 }
+.task-title a:focus-visible,
 .run-info summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;

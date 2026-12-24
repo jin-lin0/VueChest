@@ -53,7 +53,10 @@ function mockApi(handlers: ApiHandlers = {}) {
     }
     const page = Number(new URLSearchParams(path.split('?')[1] ?? '').get('page') ?? 1)
     const items = handlers.pages?.[page] ?? handlers.items ?? []
-    return Promise.resolve(listResponse(items, page, handlers.total ?? items.length))
+    return Promise.resolve({
+      ...listResponse(items, page, handlers.total ?? items.length),
+      unreadCount: handlers.unread ?? 0,
+    })
   })
 }
 
@@ -64,6 +67,18 @@ beforeEach(() => {
 })
 
 describe('unread badge', () => {
+  it('同时触发的角标请求只读取一次，切号后不能复用旧请求', async () => {
+    mockApi({ unread: 3 })
+    const store = useNotificationStore()
+    const first = store.refreshUnread()
+    const second = store.refreshUnread()
+    expect(mocks.apiGet).toHaveBeenCalledTimes(1)
+    store.reset()
+    mockApi({ unread: 7 })
+    await Promise.all([first, second, store.refreshUnread()])
+    expect(mocks.apiGet).toHaveBeenCalledTimes(2)
+    expect(store.unreadCount).toBe(7)
+  })
   it('writes the server count into state and the document badge', async () => {
     mockApi({ unread: 5 })
     const store = useNotificationStore()
@@ -96,6 +111,7 @@ describe('list loading', () => {
     expect(store.items.map((item) => item.id)).toEqual([1, 2])
     expect(store.isInitialized).toBe(true)
     expect(store.unreadCount).toBe(2)
+    expect(mocks.apiGet).toHaveBeenCalledTimes(1)
     expect(mocks.apiGet).toHaveBeenCalledWith(expect.stringContaining('page=1'))
   })
 

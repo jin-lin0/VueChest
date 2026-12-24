@@ -119,6 +119,32 @@ function mockPopup() {
 }
 
 describe('每日任务', () => {
+  it('站点任务名在新标签页打开官网，未配置凭据也可访问，内部任务保留纯文本', async () => {
+    const rows = await mount(true, [
+      { ...base, id: 'juejin', name: '掘金', executor: 'worker' },
+      {
+        ...base,
+        id: 'stock-digest',
+        name: '策略选股日报',
+        executor: 'global',
+        requiresCredentials: false,
+      },
+    ])
+    const links = Array.from(root.querySelectorAll<HTMLAnchorElement>('.task-row h3 a'))
+    expect(links.map((link) => [link.textContent?.trim(), link.href])).toEqual([
+      ['WorkBuddy 国内版', 'https://www.workbuddy.cn/profile/growth-center'],
+      ['WorkBuddy 派猫旅行', 'https://www.workbuddy.cn/profile/growth-center'],
+      ['魔搭 ModelScope', 'https://modelscope.cn/'],
+      ['掘金', 'https://juejin.cn/user/center/signin'],
+    ])
+    for (const link of links) {
+      expect(link.target).toBe('_blank')
+      expect(link.relList.contains('noopener')).toBe(true)
+      expect(link.relList.contains('noreferrer')).toBe(true)
+    }
+    expect(rows.at(-1)?.querySelector('h3')?.textContent).toBe('策略选股日报')
+  })
+
   it('本机有道授权打开官方登录页，收到保存事件后刷新任务，无需前端写入令牌', async () => {
     const dialog = await lobsterDialog()
     const popup = mockPopup()
