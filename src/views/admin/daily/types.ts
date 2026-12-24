@@ -14,6 +14,7 @@ export interface CredentialField {
 export interface RunRecord {
   id: number
   success: boolean
+  pending?: boolean
   durationMs: number
   detail?: string | null
   createdAt: string
@@ -26,10 +27,12 @@ export interface TaskItem {
   timeZone: string
   executor: 'server' | 'worker' | 'global'
   requiresCredentials?: boolean
+  credentialSourceName?: string
   enabled: boolean
   credentialFields: CredentialField[]
   configured: boolean
   running: boolean
+  pending?: boolean
   todayCompleted: boolean
   lastCompletedDate: string | null
   lastRun: RunRecord | null

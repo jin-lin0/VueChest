@@ -48,7 +48,8 @@ const emit = defineEmits<{ page: [page: number]; pageSize: [size: number]; retry
         </div>
         <p class="record-detail">{{ row.detail || '—' }}</p>
         <div v-if="variant === 'execution'" class="run-result">
-          <span class="admin-pill" :class="row.success ? 'success' : 'danger'">{{
+          <span v-if="row.pending" class="admin-pill accent">待领奖</span>
+          <span v-else class="admin-pill" :class="row.success ? 'success' : 'danger'">{{
             row.success ? '成功' : '失败'
           }}</span>
           <small>{{ row.durationMs }} ms</small>

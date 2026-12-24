@@ -24,13 +24,24 @@ const jsonValue = ref('')
 const visible = reactive(new Set<string>())
 const values = reactive<Record<string, string>>({})
 const usesCredentials = computed(() => props.task.requiresCredentials !== false)
+const managesCredentials = computed(() => usesCredentials.value && !props.task.credentialSourceName)
 const busy = computed(() => running.value || saving.value || toggling.value || props.task.running)
+const runLabel = computed(() => {
+  if (running.value) return '执行中'
+  if (props.task.pending) return '检查奖励'
+  return props.task.todayCompleted ? '重新执行' : '立即执行'
+})
 
 const status = computed(() => {
   const task = props.task
   if (task.running || running.value) return { label: '执行中', tone: 'accent' }
   if (!task.enabled) return { label: '已暂停', tone: '' }
-  if (!task.configured) return { label: '未配置', tone: 'warning' }
+  if (!task.configured)
+    return {
+      label: task.credentialSourceName ? `待配置 ${task.credentialSourceName}` : '未配置',
+      tone: 'warning',
+    }
+  if (task.pending) return { label: '旅行中', tone: 'accent' }
   if (task.todayCompleted) return { label: '今日已完成', tone: 'success' }
   return { label: '待执行', tone: '' }
 })
@@ -108,9 +119,10 @@ async function saveCredentials() {
 
 function statusLabel(value?: string) {
   const labels: Record<string, string> = {
-    success: usesCredentials.value ? '签到成功' : '执行成功',
-    already_done: '今日已签',
-    inactive: '活动未开放',
+    success: managesCredentials.value ? '签到成功' : '执行成功',
+    already_done: '今日已完成',
+    pending: '旅行中',
+    inactive: '已跳过',
     unconfigured: '未配置凭据',
     skipped: '已跳过',
     failed: '执行失败',
@@ -130,18 +142,22 @@ async function runNow() {
     : force
       ? `${task.name} 今日已完成。确定再次请求上游并重新执行吗？`
       : `确定立即执行 ${task.name} 吗？`
-  if (!(await confirm(message))) return
+  if (!(await confirm(task.pending ? '检查并领取已到站的旅行奖励吗？' : message))) return
 
   running.value = true
   try {
     const { data } = await api.post<{ data: { success: boolean; results: RunResult[] } }>(
       `/api/daily/admin/tasks/${encodeURIComponent(task.id)}/run`,
-      { force },
+      task.pending ? { collectOnly: true } : { force },
     )
     const result = data.results[0]
     emit(
       'notify',
-      data.success ? 'success' : 'error',
+      !data.success
+        ? 'error'
+        : ['pending', 'inactive'].includes(result?.status ?? '')
+          ? 'info'
+          : 'success',
       `${task.name}：${statusLabel(result?.status)}${result?.summary ? ` · ${result.summary}` : ''}`,
     )
   } catch (error) {
@@ -171,7 +187,7 @@ async function toggleEnabled() {
 async function clearCredentials() {
   const { task } = props
   if (busy.value || !task.configured) return
-  if (!(await confirm(`确定清除 ${task.name} 的凭据吗？重新配置前，定时执行会跳过这项任务。`)))
+  if (!(await confirm(`确定清除 ${task.name} 的凭据吗？所有使用这份凭据的任务都将停止定时执行。`)))
     return
 
   saving.value = true
@@ -206,7 +222,8 @@ async function clearCredentials() {
       <div>
         <dt>最近执行</dt>
         <dd v-if="task.lastRun">
-          <span class="admin-pill" :class="task.lastRun.success ? 'success' : 'danger'">
+          <span v-if="task.lastRun.pending" class="admin-pill accent">待领奖</span>
+          <span v-else class="admin-pill" :class="task.lastRun.success ? 'success' : 'danger'">
             {{ task.lastRun.success ? '成功' : '失败' }}
           </span>
           <time :datetime="task.lastRun.createdAt">{{
@@ -261,7 +278,7 @@ async function clearCredentials() {
           查看日志
         </button>
         <button
-          v-if="usesCredentials"
+          v-if="managesCredentials"
           type="button"
           class="admin-button small"
           :disabled="busy"
@@ -276,12 +293,13 @@ async function clearCredentials() {
           :disabled="busy || !task.configured"
           @click="runNow"
         >
-          {{ running ? '执行中' : task.todayCompleted ? '重新执行' : '立即执行' }}
+          {{ runLabel }}
         </button>
       </div>
     </footer>
 
     <Modal
+      v-if="managesCredentials"
       class="admin-modal"
       :open="configuring"
       :title="task.configured ? '更新凭据' : '配置凭据'"

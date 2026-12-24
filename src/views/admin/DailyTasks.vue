@@ -42,7 +42,9 @@ const groups = computed(() =>
     },
   ].filter(({ tasks }) => tasks.length > 0),
 )
-const sites = computed(() => tasks.value.filter((task) => task.requiresCredentials !== false))
+const sites = computed(() =>
+  tasks.value.filter((task) => task.requiresCredentials !== false && !task.credentialSourceName),
+)
 const summaries = computed(() => [
   {
     label: '凭据已配置',
