@@ -1,11 +1,8 @@
 import App from './App.vue'
+import meta from '../meta.json'
 
 export default {
   component: App,
   route: '/m/todo',
-  meta: {
-    name: '待办事项',
-    icon: '📝',
-    description: '管理你的日常任务和待办事项',
-  },
+  meta,
 }

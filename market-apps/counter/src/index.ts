@@ -1,11 +1,8 @@
 import App from './App.vue'
+import meta from '../meta.json'
 
 export default {
   component: App,
   route: '/m/counter',
-  meta: {
-    name: '计数器',
-    icon: '🔢',
-    description: '一个简单的计数器应用',
-  },
+  meta,
 }

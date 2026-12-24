@@ -1,89 +1,23 @@
-import { execSync } from 'child_process'
-import { readdirSync, existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { fileURLToPath } from 'node:url'
+import { createJiti } from 'jiti'
 
-const __dirname = dirname(fileURLToPath(import.meta.url))
-const rootDir = join(__dirname, '..')
-const marketAppsDir = join(rootDir, 'market-apps')
-const outputDir = join(rootDir, 'dist', 'market-apps')
-
-if (!existsSync(marketAppsDir)) {
-  console.error('market-apps 目录不存在')
-  process.exit(1)
-}
-
-const apps = readdirSync(marketAppsDir, { withFileTypes: true }).filter(
-  (d) =>
-    d.isDirectory() &&
-    !d.name.startsWith('.') &&
-    d.name !== 'shared' &&
-    existsSync(join(marketAppsDir, d.name, 'vite.config.ts')),
+const { selectMarketApps, buildMarketApp } = await createJiti(import.meta.url).import(
+  './market-apps.ts',
 )
-
-if (apps.length === 0) {
-  console.log('没有找到市场 App')
-  process.exit(0)
-}
-
-if (!existsSync(outputDir)) {
-  mkdirSync(outputDir, { recursive: true })
-}
-
+const root = fileURLToPath(new URL('..', import.meta.url))
 const failures = []
 
-for (const app of apps) {
-  const appDir = join(marketAppsDir, app.name)
-  console.log(`Building: ${app.name}`)
-
-  try {
-    execSync('npx --no-install vite build', {
-      cwd: appDir,
-      stdio: 'pipe',
-    })
-
-    const distDir = join(appDir, 'dist')
-    if (!existsSync(distDir)) throw new Error('构建完成后未生成 dist 目录')
-
-    const jsFiles = []
-    let cssContent = null
-
-    for (const file of readdirSync(distDir)) {
-      if (file.endsWith('.css')) {
-        cssContent = readFileSync(join(distDir, file), 'utf-8')
-      } else if (file.endsWith('.js')) {
-        jsFiles.push(file)
-      }
+try {
+  for (const app of selectMarketApps(root, process.argv.slice(2))) {
+    try {
+      await buildMarketApp(app)
+    } catch (error) {
+      failures.push(app.name)
+      console.error(error.message)
     }
-    if (jsFiles.length === 0) throw new Error('构建完成后未生成 JavaScript 入口')
-
-    for (const file of jsFiles) {
-      let code = readFileSync(join(distDir, file), 'utf-8')
-      if (cssContent) {
-        code = `(function(){var s=document.createElement('style');s.textContent=${JSON.stringify(cssContent)};document.head.appendChild(s)})();` + code
-      }
-      const dest = join(outputDir, `${app.name}-${file}`)
-      writeFileSync(dest, code, 'utf-8')
-      // 按文件字节数报告体积；字符串 length 计算的是 UTF-16 码元数。
-      const bytes = statSync(dest).size
-      console.log(`  → ${dest} (${bytes} bytes${cssContent ? '，含内联 CSS' : ''})`)
-    }
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    failures.push({ app: app.name, message })
-    console.error(`  Failed: ${message}`)
-    const output = [e?.stdout, e?.stderr]
-      .filter(Boolean)
-      .map((value) => String(value).trim())
-      .filter(Boolean)
-      .join('\n')
-    if (output) console.error(output)
   }
-}
-
-if (failures.length > 0) {
-  console.error(`\n市场 App 构建失败：${failures.map((item) => item.app).join('、')}`)
+  if (failures.length) throw new Error(`构建失败：${failures.join('、')}`)
+} catch (error) {
+  console.error(error.message)
   process.exitCode = 1
-} else {
-  console.log(`\n所有 App 已构建完成，输出目录: ${outputDir}`)
 }

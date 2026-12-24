@@ -153,20 +153,45 @@ pnpm check     # 完整质量检查：lint、测试、文档校验、主应用�
 
 ## 市场应用构建 / 发布
 
+主项目和各市场 App 都从 npm 安装 [@vuechest/market](https://www.npmjs.com/package/@vuechest/market)。[packages/market](./packages/market/README.md) 是工具包源码，修改后需发布新版本并更新依赖，应用才会使用新版本。
+
+### 独立仓库
+
+每个 App 自带 `package.json` 和发布命令，可直接将 `market-apps/<目录名>` 的源码放入独立仓库。也可在 VueChest 根目录执行 `pnpm market:export todo`，从 `market-apps/dist/todo.zip` 获取独立项目。省略名称会分别导出所有 App。
+
 ```sh
-pnpm build:market              # 构建 market-apps/ 下全部应用到产物目录
-pnpm publish:market            # 构建并发布**全部**应用（每个都会重新上传）
-pnpm publish:market ai-notes   # 只发布指定应用（改了哪个发哪个，推荐）
+pnpm install
+pnpm release --dry-run   # 仅本地构建和校验，输出 dist/app.js
+pnpm release             # 发布当前 App
 ```
 
-发布脚本会：登录后端 → 构建 → 计算应用包 SHA-256 → 直传 R2 → 创建/更新应用记录 → 自动过审。
+使用环境变量或项目内的 `.env.local` 配置 `MARKET_PASS` 和 `MARKET_USER`（默认 `admin`）。可用 `MARKET_API_URL` 指定市场服务，默认 `https://server.020201.xyz`。导出包不包含凭据。
 
-- **重复发布是更新而不是新建**：服务端按「同名 + 同作者」判定为同一应用，版本记录按
-  「appId + version」`findOrCreate`，所以重复执行不会产生重复应用或重复版本。
-- 凭据从 `.env` 读取：`MARKET_USER`（缺省 `admin`）与 `MARKET_PASS`；
-  发布目标取 `.env.production` 的 `VITE_API_BASE_URL`（缺省 `https://server.020201.xyz`）。
-- 浏览器安装时会重新计算 SHA-256 并与 R2 对象元数据比对，不一致的包不会进入本地缓存。
-- `meta.json` 的 `permissions` 会随包一起提交；**漏了它应用就一个能力都拿不到**（服务端会静默存成 `[]`）。
+已有独立市场 App 可运行 `pnpm add -D @vuechest/market`，在 `package.json` 的 `scripts` 中添加 `"release": "vuechest-market release"`。构建配置见[工具包说明](./packages/market/README.md)。
+
+### 当前仓库
+
+根目录执行一次 `pnpm install` 即可安装主项目和所有市场 App 的依赖。应用目录没有环境配置时使用 Git 仓库根目录的 `.env` 和 `.env.production`，默认沿用 `VITE_API_BASE_URL`。
+
+```sh
+cd market-apps/todo
+pnpm release
+```
+
+根目录命令支持指定一个或多个目录名，省略时处理全部应用。根目录发布保留手动升版规则，也支持 `--dry-run`。
+
+```sh
+pnpm build:market                 # 构建全部应用到 dist/market-apps/
+pnpm publish:market ai-notes todo # 仅构建并发布指定应用
+```
+
+### 版本和审核
+
+应用入口和发布脚本共用 `meta.json`。脚本优先按 `appId` 匹配自己的应用，未指定时按同名匹配，未匹配到同名应用则新建。改名前请先指定原应用的 `appId`，已有应用的展示资料在开发者中心维护。
+
+- 首次发布或本地版本更高时，直接使用 `meta.json` 的 `version`。本地版本落后或目标版本正在审核时停止。
+- 版本与线上相同时，若应用包 SHA-256 和权限均未变化则跳过。若有变化，`pnpm release` 自动升补丁版本（如 `1.0.9 → 1.0.10`），用新版本重新构建，提交成功后写回 `meta.json`。需要其他版本号时，发布前手动修改 `version`。
+- 应用包内联 CSS 后直传 R2，`permissions` 随版本提交。管理员直接通过，普通开发者提交审核。发布不会自动上架已下架的应用。
 
 `market-apps/` 目录：`ai-notes`（AI 速记，演示云端同步 + AI + 通知 + 剪贴板）、`bookmark`、`counter`、`expense`、`notes`、`pomodoro`、`special-days`、`todo`。
 

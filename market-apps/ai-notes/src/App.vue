@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, onBeforeUnmount } from 'vue'
 
-import { getStorage, setStorage } from '../../shared/bridge'
+import { getStorage, setStorage } from '@vuechest/market/bridge'
 import { canApply, type Suggestion } from './suggestion'
 import { ArrowLeft, Plus, Sparkles, PanelLeft, Undo2, Copy, Trash2 } from '@lucide/vue'
-import '../../shared/notebook.css'
+import '@vuechest/market/notebook.css'
 import { newId, mergeNotes, type Note } from './sync'
 
 interface VueChestRuntime {

@@ -1,11 +1,8 @@
 import App from './App.vue'
+import meta from '../meta.json'
 
 export default {
   component: App,
   route: '/m/bookmark',
-  meta: {
-    name: '书签管理',
-    icon: '🔖',
-    description: '收藏和管理常用网站链接',
-  },
+  meta,
 }

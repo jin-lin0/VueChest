@@ -1,6 +1,6 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
-import { useListStore } from '../../shared/useListStore'
+import { useListStore } from '@vuechest/market/useListStore'
 import { getStorage } from './utils'
 
 const STORAGE_KEY = 'bookmarks'

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Plus, ArrowLeft, PanelLeft, History, Trash2 } from '@lucide/vue'
-import '../../shared/notebook.css'
+import '@vuechest/market/notebook.css'
 import { computed, ref, onMounted } from 'vue'
 import { useNotesStore } from './store'
 import { marked } from 'marked'

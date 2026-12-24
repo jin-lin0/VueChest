@@ -1,6 +1,6 @@
 import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
-import { useListStore } from '../../shared/useListStore'
+import { useListStore } from '@vuechest/market/useListStore'
 import { getStorage, setStorage } from './utils'
 
 const SETTINGS_KEY = 'pomodoro-settings'

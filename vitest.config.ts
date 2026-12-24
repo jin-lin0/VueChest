@@ -18,9 +18,10 @@ export default defineConfig({
     // 音频 DSP 端到端用例会执行完整合成谱面；在并行测试或低功耗环境下
     // 偶尔超过 Vitest 默认 5 秒，给计算型测试留出稳定的回归窗口。
     testTimeout: 15_000,
-    // 统一收集宿主、市场应用及构建脚本测试，复用根目录依赖。
+    // 宿主、工具包、市场应用及构建脚本的测试复用根目录依赖。
     include: [
       'src/**/__tests__/**/*.spec.ts',
+      'packages/**/__tests__/**/*.spec.ts',
       'market-apps/**/__tests__/**/*.spec.ts',
       'scripts/**/__tests__/**/*.spec.ts',
     ],

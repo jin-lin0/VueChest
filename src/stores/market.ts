@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { getStorage, setStorage, applyStoragePatch } from '@/lib/storage'
 import { api } from '@/lib/request'
+import { compareVersions } from '@vuechest/market/version'
 import { createLatestOnly } from '@/utils/common'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -15,6 +16,8 @@ import {
   normalizePermissions,
   type SandboxPermission,
 } from '@/lib/sandbox-permissions'
+
+export { compareVersions }
 
 export interface MarketAppItem {
   id: number
@@ -136,32 +139,6 @@ export type MarketReportReason =
   | 'offensive'
   | 'copyright'
   | 'other'
-
-function parseVersion(value: string) {
-  const normalized = String(value || '0')
-    .trim()
-    .replace(/^v/i, '')
-    .split('+')[0]
-  const [main, prerelease = ''] = normalized.split('-', 2)
-  return {
-    parts: main.split('.').map((part) => Number.parseInt(part, 10) || 0),
-    prerelease,
-  }
-}
-
-export function compareVersions(left: string, right: string): number {
-  if (left === right) return 0
-  const a = parseVersion(left)
-  const b = parseVersion(right)
-  const length = Math.max(a.parts.length, b.parts.length)
-  for (let index = 0; index < length; index += 1) {
-    const diff = (a.parts[index] || 0) - (b.parts[index] || 0)
-    if (diff !== 0) return diff > 0 ? 1 : -1
-  }
-  if (!a.prerelease && b.prerelease) return 1
-  if (a.prerelease && !b.prerelease) return -1
-  return a.prerelease.localeCompare(b.prerelease, undefined, { numeric: true })
-}
 
 // 绝不信任 bundle 自带的 def.route，杜绝其注册 /admin、/login 等核心路由实施劫持。
 function installedRoutePath(appId: number | string): string {

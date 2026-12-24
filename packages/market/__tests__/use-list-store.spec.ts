@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
-import { useListStore } from '../useListStore'
+import { useListStore } from '../sdk/useListStore'
 
 interface Item {
   id: number
@@ -79,7 +79,7 @@ describe('useListStore 持久化时机', () => {
 
   it('源码不变式：该文件不得再出现计时器式持久化（注释里的说明不算）', () => {
     const source = readFileSync(
-      resolve(process.cwd(), 'market-apps/shared/useListStore.ts'),
+      resolve(import.meta.dirname, '../sdk/useListStore.ts'),
       'utf8',
     )
     // 上面的注释会引用 setTimeout 来解释为什么不能用它，所以先剥掉注释再看代码

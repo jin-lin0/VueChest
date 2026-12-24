@@ -18,9 +18,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 // 复用现有的 jiti 加载 TS，兼容项目支持的 Node 20.19 / 22.12。
 const lunar = await createJiti(import.meta.url)
-  .import(join(ROOT, 'market-apps/shared/lunar.ts'))
+  .import('@vuechest/market/lunar')
   .catch((error) => {
-    console.error('无法载入 market-apps/shared/lunar.ts：', error.message)
+    console.error('无法载入 @vuechest/market/lunar：', error.message)
     process.exit(1)
   })
 

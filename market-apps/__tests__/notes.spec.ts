@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { it, expect } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { useNotesStore } from '../../notes/src/store'
-import { mergeNotes } from '../../ai-notes/src/sync'
-import { canApply, type Suggestion } from '../../ai-notes/src/suggestion'
+import { useNotesStore } from '../notes/src/store'
+import { mergeNotes } from '../ai-notes/src/sync'
+import { canApply, type Suggestion } from '../ai-notes/src/suggestion'
 it('AI 结果仅允许应用到未修改的源笔记', () => {
   const original = { title: '测试', body: '原文' }
   const proposal: Suggestion = { noteId: 'a', original, field: 'body', text: '新内容' }

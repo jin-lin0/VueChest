@@ -1,11 +1,8 @@
 import App from './App.vue'
+import meta from '../meta.json'
 
 export default {
   component: App,
   route: '/m/pomodoro',
-  meta: {
-    name: '番茄钟',
-    icon: '🍅',
-    description: '专注工作计时，提升效率',
-  },
+  meta,
 }

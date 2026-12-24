@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findLunarDate, getLunarMonthDays, lunarToSolar, solarToLunar } from '../lunar'
+import { findLunarDate, getLunarMonthDays, lunarToSolar, solarToLunar } from '../sdk/lunar'
 
 
 const WINDOW = 3

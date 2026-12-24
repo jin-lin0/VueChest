@@ -1,1 +1,1 @@
-export * from '../../shared/bridge'
+export * from '@vuechest/market/bridge'

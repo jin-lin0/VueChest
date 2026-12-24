@@ -8,6 +8,7 @@ import PlatformPage from '@/components/business/PlatformPage.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { isSafeInternalLink } from '@/lib/internal-link'
 import { addedNetworkPermissions } from '@/lib/bundle-integrity'
+import { isMarketVersion } from '@vuechest/market/version'
 import { addedPermissions, isSandboxPermission, permissionLabels } from '@/lib/sandbox-permissions'
 import AppScreenshots from './AppScreenshots.vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -204,11 +205,7 @@ async function processFile(file: File) {
       fileError.value = '应用包声明了不支持的权限'
       return
     }
-    if (
-      meta.version &&
-      (meta.version.length > 20 ||
-        !/^v?\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(meta.version))
-    ) {
+    if (meta.version && !isMarketVersion(meta.version)) {
       fileError.value = '应用包版本号格式无效'
       return
     }
