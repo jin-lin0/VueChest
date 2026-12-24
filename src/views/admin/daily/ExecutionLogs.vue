@@ -15,8 +15,10 @@ const taskOptions = computed<SelectOption[]>(() => [
 ])
 const resultOptions: SelectOption[] = [
   { value: '', label: '全部结果' },
-  { value: 'true', label: '成功' },
-  { value: 'false', label: '失败' },
+  { value: 'completed', label: '已完成' },
+  { value: 'pending', label: '待领奖' },
+  { value: 'skipped', label: '已跳过' },
+  { value: 'failed', label: '失败' },
 ]
 const taskNames = computed(() =>
   Object.fromEntries(props.tasks.map((task) => [task.id, task.name])),
@@ -27,7 +29,7 @@ const { items, total, page, pageSize, loading, error, load } = usePagedRuns<LogR
 )
 
 function reload(target = 1) {
-  void load(target, { task: taskFilter.value, success: resultFilter.value })
+  void load(target, { task: taskFilter.value, result: resultFilter.value })
 }
 
 function clearFilters() {

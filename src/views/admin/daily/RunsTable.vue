@@ -49,6 +49,10 @@ const emit = defineEmits<{ page: [page: number]; pageSize: [size: number]; retry
         <p class="record-detail">{{ row.detail || '—' }}</p>
         <div v-if="variant === 'execution'" class="run-result">
           <span v-if="row.pending" class="admin-pill accent">待领奖</span>
+          <span v-else-if="row.status === 'inactive' || row.status === 'skipped'" class="admin-pill"
+            >已跳过</span
+          >
+          <span v-else-if="row.status === 'already_done'" class="admin-pill success">已完成</span>
           <span v-else class="admin-pill" :class="row.success ? 'success' : 'danger'">{{
             row.success ? '成功' : '失败'
           }}</span>

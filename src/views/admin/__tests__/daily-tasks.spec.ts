@@ -6,8 +6,9 @@ import DailyTasks from '../DailyTasks.vue'
 import type { TaskItem } from '../daily/types'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
+const confirm = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/request', () => ({ api }))
-vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm: async () => true }) }))
+vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
 
 let app: App
 let root: HTMLElement
@@ -17,7 +18,10 @@ const base: TaskItem = {
   timeZone: 'Asia/Shanghai',
   executor: 'server',
   enabled: true,
-  credentialFields: [],
+  credentialFields: [
+    { key: 'accessToken', label: 'Access Token', type: 'password', required: true },
+    { key: 'refreshToken', label: 'Refresh Token', type: 'password', required: true },
+  ],
   configured: true,
   running: false,
   todayCompleted: true,
@@ -31,14 +35,16 @@ async function flush() {
   for (let i = 0; i < 6; i++) await nextTick()
 }
 
-async function mount(configured = true) {
+async function mount(configured = true, extra: TaskItem[] = []) {
   const items: TaskItem[] = [
     { ...base, configured, todayCompleted: configured },
     {
       ...base,
       id: 'workbuddy-travel',
       name: 'WorkBuddy 派猫旅行',
+      credentialSource: base.id,
       credentialSourceName: base.name,
+      credentialFields: [],
       todayCompleted: false,
       pending: configured,
       configured,
@@ -53,6 +59,7 @@ async function mount(configured = true) {
         { key: 'token', label: '国内站访问令牌（ms-）', type: 'password', required: true },
       ],
     },
+    ...extra,
   ]
   api.get.mockResolvedValue({ data: { items } })
   root = document.createElement('div')
@@ -73,6 +80,7 @@ function button(row: HTMLElement, label: string) {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  confirm.mockResolvedValue(true)
 })
 afterEach(() => {
   app?.unmount()
@@ -104,8 +112,14 @@ describe('每日任务', () => {
   it('未配置 WorkBuddy 时不允许单独填写派猫凭据或启动', async () => {
     const [, travel] = await mount(false)
     expect(travel!.textContent).toContain('待配置 WorkBuddy 国内版')
-    expect(button(travel!, '立即执行').disabled).toBe(true)
+    expect(travel!.textContent).not.toContain('立即执行')
     expect(button(travel!, '定时执行').disabled).toBe(true)
+    button(travel!, '配置凭据').click()
+    await flush()
+    const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+    expect(dialog.textContent).toContain('WorkBuddy 国内版')
+    expect(dialog.querySelectorAll('input[type=password]')).toHaveLength(2)
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('用密码输入框录入魔搭访问令牌，保存时只提交 token', async () => {
@@ -114,6 +128,10 @@ describe('每日任务', () => {
     await flush()
     const input = document.querySelector<HTMLInputElement>('[role=dialog] input[type=password]')!
     expect(input.required).toBe(true)
+    expect(document.activeElement).toBe(input)
+    expect(document.querySelector('[role=dialog] a')?.getAttribute('href')).toBe(
+      'https://modelscope.cn/my/access/token',
+    )
     input.value = ' ms-example '
     input.dispatchEvent(new Event('input'))
     input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
@@ -122,5 +140,100 @@ describe('每日任务', () => {
       token: 'ms-example',
     })
     expect(root.textContent).not.toContain('ms-example')
+  })
+
+  it('概览跳转只展示匹配的任务，失败日志使用独立的结果筛选', async () => {
+    await mount(true, [
+      {
+        ...base,
+        id: 'failed',
+        name: '失败任务',
+        todayCompleted: false,
+        ranToday: true,
+        lastRun: {
+          id: 1,
+          success: false,
+          status: 'failed',
+          detail: '凭据已过期',
+          durationMs: 50,
+          createdAt: '2026-12-24T01:17:00.000Z',
+        },
+      },
+      { ...base, id: 'paused', name: '暂停任务', enabled: false },
+      { ...base, id: 'weekend', name: '周末休息', scheduledToday: false, todayCompleted: false },
+    ])
+    expect(root.querySelector('.task-summary')?.textContent?.replace(/\s/g, '')).toContain(
+      '今日已完成1/3今日待完成2',
+    )
+    root.querySelector<HTMLButtonElement>('.summary-item.failed')!.click()
+    await flush()
+    expect(root.querySelectorAll('.task-row')).toHaveLength(1)
+    expect(root.querySelector('.task-row')?.textContent).toContain('凭据已过期')
+    expect(root.querySelector('.task-row')?.textContent).toContain('重试')
+    api.get.mockResolvedValueOnce({ data: { total: 0, items: [] } })
+    button(root, '查看失败日志').click()
+    await flush()
+    expect(api.get).toHaveBeenLastCalledWith(
+      expect.stringContaining('result=failed'),
+      expect.anything(),
+    )
+    button(root, '任务列表').click()
+    await flush()
+    expect(root.querySelectorAll('.task-row')).toHaveLength(1)
+  })
+
+  it('批量补跑可取消，确认后串行处理可补跑任务，失败不阻断后续任务', async () => {
+    const candidate = { ...base, todayCompleted: false }
+    await mount(true, [
+      { ...candidate, id: 'new', name: '新站点' },
+      { ...candidate, id: 'worker', executor: 'worker' },
+      { ...candidate, id: 'stock-digest', executor: 'global', requiresCredentials: false },
+      { ...candidate, id: 'busy', running: true },
+      { ...candidate, id: 'paused', enabled: false },
+      { ...candidate, id: 'weekend', scheduledToday: false },
+    ])
+    confirm.mockResolvedValueOnce(false)
+    button(root, '补跑 2 项').click()
+    await flush()
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining('WorkBuddy 派猫旅行（仅检查奖励）、新站点'),
+    )
+    expect(api.post).not.toHaveBeenCalled()
+    let fail!: (err: Error) => void
+    api.post
+      .mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject
+        }),
+      )
+      .mockResolvedValueOnce({
+        data: { success: true, results: [{ status: 'success', summary: '已完成' }] },
+      })
+    button(root, '补跑 2 项').click()
+    await flush()
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/workbuddy-travel/run', {
+      collectOnly: true,
+    })
+    expect(button(root, '补跑中').disabled).toBe(true)
+    fail(new Error('network'))
+    await flush()
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/new/run', { force: false })
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('手动重发日报和重新执行已完成任务保留确认，取消时不提交', async () => {
+    const rows = await mount(true, [
+      { ...base, id: 'stock-digest', executor: 'global', requiresCredentials: false },
+    ])
+    confirm.mockResolvedValue(false)
+    button(rows[0]!, '重新执行').click()
+    await flush()
+    button(rows[3]!, '重新执行').click()
+    await flush()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('再次发送邮件'))
+    expect(api.post).not.toHaveBeenCalled()
   })
 })
