@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
+  Bot,
   Boxes,
   CalendarCheck,
   Cat,
   ChartNoAxesCombined,
   ChevronDown,
+  Cloud,
+  FileText,
+  Gift,
   History,
   KeyRound,
   Layers,
@@ -29,6 +33,10 @@ const icons: Record<string, LucideIcon> = {
   'workbuddy-travel': Cat,
   'stock-digest': ChartNoAxesCombined,
   modelscope: Boxes,
+  apifuli: Gift,
+  'wps-lingxi': FileText,
+  lobsterai: Bot,
+  teleagent: Cloud,
   juejin: Layers,
 }
 const status = computed(() =>
@@ -187,11 +195,13 @@ const disabled = computed(() => props.busy || props.task.running)
 .run-facts {
   font-variant-numeric: tabular-nums;
 }
-.admin-entity-icon.workbuddy-travel {
+.admin-entity-icon.workbuddy-travel,
+.admin-entity-icon.apifuli {
   background: var(--warning-bg);
   color: var(--warning-text);
 }
-.admin-entity-icon.modelscope {
+.admin-entity-icon.modelscope,
+.admin-entity-icon.teleagent {
   background: var(--success-bg);
   color: var(--success-text);
 }

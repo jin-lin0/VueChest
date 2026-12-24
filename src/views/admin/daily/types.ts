@@ -35,6 +35,7 @@ export interface TaskItem {
   ranToday?: boolean
   enabled: boolean
   credentialFields: CredentialField[]
+  localLogin?: boolean
   configured: boolean
   running: boolean
   pending?: boolean

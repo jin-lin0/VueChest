@@ -7,7 +7,11 @@ import type { TaskItem } from '../daily/types'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 const confirm = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/request', () => ({ api }))
+vi.mock('@/lib/request', () => ({
+  api,
+  API_BASE: 'http://localhost:3000',
+  getAuthToken: () => 'test-login',
+}))
 vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
 
 let app: App
@@ -85,9 +89,105 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount()
   root?.remove()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
+async function lobsterDialog(localLogin = true) {
+  const rows = await mount(true, [
+    {
+      ...base,
+      id: 'lobsterai',
+      name: '有道 LobsterAI',
+      configured: false,
+      todayCompleted: false,
+      localLogin,
+    },
+  ])
+  button(
+    rows.find((row) => row.getAttribute('aria-label') === '有道 LobsterAI')!,
+    '配置凭据',
+  ).click()
+  await flush()
+  return document.querySelector<HTMLElement>('[role=dialog]')!
+}
+
+function mockPopup() {
+  const popup = { opener: {}, closed: false, location: { replace: vi.fn() }, close: vi.fn() }
+  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  return popup
+}
+
 describe('每日任务', () => {
+  it('本机有道授权打开官方登录页，收到保存事件后刷新任务，无需前端写入令牌', async () => {
+    const dialog = await lobsterDialog()
+    const popup = mockPopup()
+    const url = 'https://lobsterai.youdao.com/portal#/login?state=demo'
+    const events = [{ type: 'authorize', url }, { type: 'saved' }]
+    const request = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(events.map((item) => `data: ${JSON.stringify(item)}\n\n`).join('')),
+      )
+    vi.stubGlobal('fetch', request)
+    expect(dialog.querySelector('input')).toBeNull()
+    button(dialog, '有道一键登录').click()
+    await vi.waitFor(() => expect(popup.close).toHaveBeenCalledOnce())
+    expect(request).toHaveBeenCalledWith(
+      'http://localhost:3000/api/daily/admin/login/lobsterai',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ Authorization: 'Bearer test-login' }),
+      }),
+    )
+    expect(popup.opener).toBeNull()
+    expect(popup.location.replace).toHaveBeenCalledWith(url)
+    expect(api.put).not.toHaveBeenCalled()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('手动取消有道登录会断开等待连接和关闭弹窗', async () => {
+    const dialog = await lobsterDialog()
+    const popup = mockPopup()
+    const request = vi.fn(
+      (_url: string, { signal }: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason))
+        }),
+    )
+    vi.stubGlobal('fetch', request)
+    button(dialog, '有道一键登录').click()
+    await flush()
+    button(dialog, '取消登录').click()
+    await flush()
+    expect(request.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+    expect(popup.close).toHaveBeenCalledOnce()
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('浏览器拦截时不启动授权，仍可切换到手动配置', async () => {
+    const dialog = await lobsterDialog()
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    button(dialog, '有道一键登录').click()
+    await flush()
+    expect(request).not.toHaveBeenCalled()
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('允许弹窗')
+    button(dialog, '手动填写令牌').click()
+    await flush()
+    expect(dialog.querySelectorAll('input[type=password]')).toHaveLength(2)
+  })
+
+  it('线上部署展示可复制命令，避免把回调发给远程服务器', async () => {
+    const dialog = await lobsterDialog(false)
+    expect(dialog.textContent).not.toContain('有道一键登录')
+    expect(dialog.querySelector('code')?.textContent).toBe('pnpm run login lobsterai')
+    button(dialog, '刷新状态').click()
+    await flush()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
   it('派猫共用账号，按独立状态检查奖励和暂停，不重复统计凭据', async () => {
     const [, travel] = await mount()
     expect(root.querySelector('.task-summary')?.textContent?.replace(/\s/g, '')).toContain(
@@ -140,6 +240,47 @@ describe('每日任务', () => {
       token: 'ms-example',
     })
     expect(root.textContent).not.toContain('ms-example')
+  })
+
+  it('AI 福利站只提交已填写的网页登录凭据，签到链接不带凭据', async () => {
+    const rows = await mount(true, [
+      {
+        ...base,
+        id: 'apifuli',
+        name: 'AI 福利站',
+        configured: false,
+        todayCompleted: false,
+        credentialFields: [
+          {
+            key: 'accessToken',
+            label: '网页登录令牌（auth_token）',
+            type: 'password',
+            required: true,
+          },
+          {
+            key: 'refreshToken',
+            label: '刷新令牌（refresh_token）',
+            type: 'password',
+            required: false,
+          },
+        ],
+      },
+    ])
+    button(rows.find((row) => row.getAttribute('aria-label') === 'AI 福利站')!, '配置凭据').click()
+    await flush()
+    const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+    const fields = dialog.querySelectorAll<HTMLInputElement>('input[type=password]')
+    expect(Array.from(fields, (field) => field.required)).toEqual([true, false])
+    fields[0]!.value = ' web-session '
+    fields[0]!.dispatchEvent(new Event('input'))
+    expect(dialog.querySelectorAll('a')).toHaveLength(1)
+    expect(dialog.querySelector('a')?.href).toBe('https://apifuli.com/checkin')
+    fields[0]!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flush()
+    expect(api.put).toHaveBeenCalledWith('/api/daily/admin/credentials/apifuli', {
+      accessToken: 'web-session',
+    })
+    expect(root.textContent).not.toContain('web-session')
   })
 
   it('概览跳转只展示匹配的任务，失败日志使用独立的结果筛选', async () => {

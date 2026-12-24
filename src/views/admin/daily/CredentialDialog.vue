@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref, useId } from 'vue'
-import { Eye, EyeOff, ExternalLink, KeyRound, Trash2 } from '@lucide/vue'
+import { computed, onScopeDispose, reactive, ref, useId } from 'vue'
+import { Eye, EyeOff, ExternalLink, KeyRound, LogIn, Trash2 } from '@lucide/vue'
+import CopyButton from '@/components/common/CopyButton.vue'
+import { loginLobster } from './lobster-login'
 import Modal from '@/components/common/Modal.vue'
 import { api } from '@/lib/request'
 import { useConfirm } from '@/composables/useConfirm'
@@ -18,15 +20,58 @@ const { confirm } = useConfirm()
 const saving = ref(false)
 const clearing = ref(false)
 const formError = ref('')
+const manual = ref(false)
+const lobster = computed(() => props.task.id === 'lobsterai')
+const showFields = computed(() => !lobster.value || manual.value)
+const loginCommand = 'pnpm run login lobsterai'
+const authorizing = ref(false)
+let loginController: AbortController | undefined
+onScopeDispose(() => loginController?.abort())
 const jsonValue = ref('')
 const visible = reactive(new Set<string>())
 const values = reactive<Record<string, string>>({})
+const links: Record<string, { href: string; title: string }> = {
+  modelscope: { href: 'https://modelscope.cn/my/access/token', title: '获取访问令牌' },
+  apifuli: { href: 'https://apifuli.com/checkin', title: '打开签到页' },
+  'wps-lingxi': { href: 'https://lingxi.wps.cn/', title: '打开 WPS 灵犀' },
+  teleagent: { href: 'https://agent.teleai.com.cn/teleagent', title: '打开天翼 AI' },
+}
+const siteLink = computed(() => links[props.task.id])
+
 function fieldId(field: CredentialField) {
   return `${formId}-${field.key}`
 }
 
 function closeForm() {
-  if (!saving.value) emit('close')
+  if (saving.value) return
+  loginController?.abort()
+  emit('close')
+}
+
+function toggleManual() {
+  manual.value = !manual.value
+  formError.value = ''
+}
+
+async function authorize() {
+  if (saving.value || authorizing.value || !props.task.localLogin) return
+  const controller = new AbortController()
+  loginController = controller
+  authorizing.value = true
+  manual.value = false
+  formError.value = ''
+  try {
+    await loginLobster(controller.signal)
+    if (controller.signal.aborted) return
+    emit('notify', 'success', '有道 LobsterAI 登录成功，凭据已保存')
+    emit('changed')
+  } catch (error) {
+    if (!controller.signal.aborted)
+      formError.value = error instanceof Error ? error.message : '有道登录失败'
+  } finally {
+    authorizing.value = false
+    loginController = undefined
+  }
 }
 
 function buildPayload(): Record<string, unknown> {
@@ -56,7 +101,7 @@ function buildPayload(): Record<string, unknown> {
 }
 
 async function saveCredentials() {
-  if (saving.value) return
+  if (saving.value || authorizing.value || !showFields.value) return
   let payload: Record<string, unknown>
   try {
     payload = buildPayload()
@@ -118,7 +163,36 @@ async function clearCredentials() {
       @input="formError = ''"
       @submit.prevent="saveCredentials"
     >
-      <template v-if="task.credentialFields.length">
+      <template v-if="lobster">
+        <button
+          v-if="task.localLogin"
+          type="button"
+          class="admin-button primary"
+          :disabled="saving || authorizing"
+          @click="authorize"
+        >
+          <LogIn :size="16" aria-hidden="true" />
+          {{ authorizing ? '等待有道授权…' : '有道一键登录' }}
+        </button>
+        <div v-else class="admin-field">
+          <span>本机登录 · VueChestServer</span>
+          <div class="login-command">
+            <code>{{ loginCommand }}</code>
+            <CopyButton :text="loginCommand" :icon="false" variant="mini" label="复制命令" />
+          </div>
+        </div>
+        <button
+          v-if="!authorizing"
+          class="admin-button quiet small"
+          type="button"
+          :disabled="saving"
+          :aria-expanded="manual"
+          @click="toggleManual"
+        >
+          {{ manual ? '收起手动填写' : '手动填写令牌' }}
+        </button>
+      </template>
+      <template v-if="showFields && task.credentialFields.length">
         <div v-for="(field, index) in task.credentialFields" :key="field.key" class="admin-field">
           <label :for="fieldId(field)"
             >{{ field.label }} <small v-if="!field.required">选填</small></label
@@ -169,16 +243,16 @@ async function clearCredentials() {
             spellcheck="false"
           />
           <a
-            v-if="task.id === 'modelscope' && field.key === 'token'"
-            href="https://modelscope.cn/my/access/token"
+            v-if="index === 0 && siteLink"
+            :href="siteLink.href"
             target="_blank"
             rel="noopener noreferrer"
             class="token-link"
-            >获取访问令牌<ExternalLink :size="13" aria-hidden="true"
+            >{{ siteLink.title }}<ExternalLink :size="13" aria-hidden="true"
           /></a>
         </div>
       </template>
-      <label v-else class="admin-field">
+      <label v-else-if="showFields" class="admin-field">
         <span>凭据 JSON</span>
         <textarea
           v-model="jsonValue"
@@ -197,19 +271,47 @@ async function clearCredentials() {
         v-if="task.configured"
         class="admin-button quiet danger credential-delete"
         type="button"
-        :disabled="saving"
+        :disabled="saving || authorizing"
         @click="clearCredentials"
       >
         <Trash2 :size="15" aria-hidden="true" />{{ clearing ? '清除中' : '清除凭据' }}
       </button>
-      <button class="admin-button" type="button" :disabled="saving" @click="closeForm">取消</button>
-      <button class="admin-button primary" type="submit" :form="formId" :disabled="saving">
+      <button class="admin-button" type="button" :disabled="saving" @click="closeForm">
+        {{ authorizing ? '取消登录' : '取消' }}
+      </button>
+      <button
+        v-if="lobster && !task.localLogin && !manual"
+        type="button"
+        class="admin-button primary"
+        @click="emit('changed')"
+      >
+        刷新状态
+      </button>
+      <button
+        v-if="showFields"
+        class="admin-button primary"
+        type="submit"
+        :form="formId"
+        :disabled="saving || authorizing"
+      >
         {{ saving && !clearing ? '保存中' : '保存凭据' }}
       </button>
     </template>
   </Modal>
 </template>
 <style scoped>
+.login-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: var(--font-size-small);
+}
+
 .token-link {
   display: inline-flex;
   gap: 4px;
