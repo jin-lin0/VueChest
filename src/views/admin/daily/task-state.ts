@@ -12,6 +12,13 @@ export function hasFailed(task: TaskItem) {
   return task.lastRun?.success === false
 }
 
+export function needsManualCheckin(task: TaskItem) {
+  if (!isUnfinished(task)) return false
+  const todayStatus = task.ranToday ? task.lastRun?.status : undefined
+  if (todayStatus === 'inactive') return false
+  return task.site?.manualCheckin === true || todayStatus === 'manual'
+}
+
 export function managesCredentials(task: TaskItem) {
   return task.requiresCredentials !== false && !task.credentialSource
 }
@@ -27,6 +34,7 @@ export function taskStatus(task: TaskItem) {
   if (task.pending) return { label: '旅行中', tone: 'accent' }
   if (task.todayCompleted) return { label: '已完成', tone: 'success' }
   if (task.scheduledToday === false) return { label: '今日休息', tone: '' }
+  if (needsManualCheckin(task)) return { label: '手动签到', tone: 'warning' }
   if (task.ranToday && hasFailed(task)) return { label: '执行失败', tone: 'danger' }
   if (task.ranToday && ['skipped', 'inactive'].includes(task.lastRun?.status ?? ''))
     return { label: '已跳过', tone: '' }

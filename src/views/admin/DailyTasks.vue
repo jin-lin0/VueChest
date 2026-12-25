@@ -24,6 +24,7 @@ import {
   isScheduled,
   isUnfinished,
   managesCredentials,
+  needsManualCheckin,
 } from './daily/task-state'
 import { useTaskActions } from './daily/useTaskActions'
 import type { TaskItem, ToastType } from './daily/types'
@@ -56,6 +57,7 @@ const filters = [
     matches: (t: TaskItem) => isScheduled(t) && t.todayCompleted,
   },
   { value: 'open', label: '今日待完成', matches: isUnfinished },
+  { value: 'manual', label: '手动签到', matches: needsManualCheckin },
   { value: 'failed', label: '最近执行失败', matches: hasFailed },
   { value: 'accounts', label: '站点凭据', matches: managesCredentials },
   { value: 'missing', label: '未配置', matches: (t: TaskItem) => !t.configured },
@@ -65,6 +67,12 @@ const visibleTasks = computed(() => {
   const current = filters.find((f) => f.value === filter.value)
   return current ? tasks.value.filter(current.matches) : tasks.value
 })
+// 仅调整列表展示顺序，保留配置、日志和批量补跑的原顺序。
+const displayTasks = computed(() =>
+  [...visibleTasks.value].sort(
+    (a, b) => Number(needsManualCheckin(b)) - Number(needsManualCheckin(a)),
+  ),
+)
 const runnable = computed(() => visibleTasks.value.filter(canCatchUp))
 const summaries = computed(() => {
   const scheduled = tasks.value.filter(isScheduled)
@@ -267,7 +275,7 @@ onBeforeUnmount(() => {
         <span>任务与计划（北京时间）</span><span>最近执行</span><span>定时</span><span>操作</span>
       </div>
       <DailyTaskCard
-        v-for="task in visibleTasks"
+        v-for="task in displayTasks"
         :key="task.id"
         :task="task"
         :busy="busy"

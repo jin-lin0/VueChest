@@ -17,6 +17,7 @@ const resultOptions: SelectOption[] = [
   { value: '', label: '全部结果' },
   { value: 'completed', label: '已完成' },
   { value: 'pending', label: '待领奖' },
+  { value: 'manual', label: '待验证' },
   { value: 'skipped', label: '已跳过' },
   { value: 'failed', label: '失败' },
 ]

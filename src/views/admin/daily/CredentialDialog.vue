@@ -33,7 +33,7 @@ onScopeDispose(() => loginController?.abort())
 const jsonValue = ref('')
 const visible = reactive(new Set<string>())
 const values = reactive<Record<string, string>>({})
-const site = computed(() => taskSites[props.task.id])
+const site = computed(() => props.task.site ?? taskSites[props.task.id])
 
 function fieldId(field: CredentialField) {
   return `${formId}-${field.key}`

@@ -1,3 +1,5 @@
+import type { TaskSite } from './task-sites'
+
 export type CredentialFieldType = 'password' | 'text' | 'textarea'
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info'
@@ -24,6 +26,7 @@ export interface RunRecord {
 export interface TaskItem {
   id: string
   name: string
+  site?: TaskSite
   description?: string
   timeZone: string
   executor: 'server' | 'worker' | 'global'

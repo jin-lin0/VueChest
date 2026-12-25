@@ -17,12 +17,13 @@ import {
   Layers,
   LoaderCircle,
   Orbit,
+  Wallet,
   type LucideIcon,
 } from '@lucide/vue'
 import AdminIconButton from '../AdminIconButton.vue'
 import { formatRunTime } from './format'
 import { taskSites } from './task-sites'
-import { hasFailed, managesCredentials, taskStatus } from './task-state'
+import { hasFailed, managesCredentials, needsManualCheckin, taskStatus } from './task-state'
 import type { TaskItem } from './types'
 
 const props = defineProps<{ task: TaskItem; busy: boolean; running: boolean; toggling: boolean }>()
@@ -45,7 +46,11 @@ const icons: Record<string, LucideIcon> = {
   teleagent: Cloud,
   juejin: Layers,
 }
-const siteHref = computed(() => taskSites[props.task.id]?.href)
+const siteHref = computed(() => (props.task.site ?? taskSites[props.task.id])?.href)
+const manual = computed(() => needsManualCheckin(props.task))
+const icon = computed(() =>
+  props.task.id.startsWith('newapi-') ? Wallet : icons[props.task.id] || CalendarCheck,
+)
 const status = computed(() =>
   props.running ? { label: '执行中', tone: 'accent' } : taskStatus(props.task),
 )
@@ -54,6 +59,7 @@ const runLabel = computed(() => {
   if (props.running || task.running) return '执行中'
   if (task.pending) return '检查奖励'
   if (task.todayCompleted) return '重新执行'
+  if (manual.value) return '核对状态'
   if (hasFailed(task)) return '重试'
   return '立即执行'
 })
@@ -66,7 +72,7 @@ const disabled = computed(() => props.busy || props.task.running)
   <article class="admin-row task-row" :aria-label="task.name" :aria-busy="running || task.running">
     <header class="admin-identity">
       <span class="admin-entity-icon" :class="task.id">
-        <component :is="icons[task.id] || CalendarCheck" :size="20" aria-hidden="true" />
+        <component :is="icon" :size="20" aria-hidden="true" />
       </span>
       <div class="admin-identity-copy">
         <div class="task-title">
@@ -83,7 +89,16 @@ const disabled = computed(() => props.busy || props.task.running)
             </a>
             <template v-else>{{ task.name }}</template>
           </h3>
-          <span class="admin-pill" :class="status.tone">{{ status.label }}</span>
+          <a
+            v-if="siteHref && manual && !running && !task.running"
+            :href="siteHref"
+            class="admin-pill warning verify-link"
+            target="_blank"
+            rel="noopener noreferrer"
+            :aria-label="'前往' + task.name + '签到'"
+            >去签到<ExternalLink :size="12" aria-hidden="true"
+          /></a>
+          <span v-else class="admin-pill" :class="status.tone">{{ status.label }}</span>
         </div>
         <small>
           {{ task.schedule || task.timeZone }}
@@ -169,7 +184,7 @@ const disabled = computed(() => props.busy || props.task.running)
         type="button"
         class="admin-button small task-action"
         :class="{
-          primary: !task.todayCompleted && !failed,
+          primary: !manual && !task.todayCompleted && !failed,
           danger: failed && !task.todayCompleted,
         }"
         :disabled="disabled"
@@ -209,16 +224,22 @@ const disabled = computed(() => props.busy || props.task.running)
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.task-title a {
+.task-title h3 a {
   display: flex;
   align-items: center;
   gap: 4px;
   color: inherit;
   text-decoration: none;
 }
-.task-title a svg {
+.task-title h3 a svg {
   flex: none;
   color: var(--text-secondary);
+}
+.verify-link {
+  gap: 3px;
+  min-height: 28px;
+  padding-inline: 10px;
+  text-decoration: none;
 }
 .task-title a:is(:hover, :focus-visible) {
   color: var(--accent-text);

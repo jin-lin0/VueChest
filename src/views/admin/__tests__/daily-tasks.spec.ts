@@ -371,6 +371,193 @@ describe('每日任务', () => {
     expect(root.textContent).not.toContain('web-session')
   })
 
+  it('New API 从站点安全页获取令牌，仅向当前任务保存，标题链接到钱包', async () => {
+    const rows = await mount(true, [
+      {
+        ...base,
+        id: 'newapi-token-shop',
+        name: '模型 Token 小店',
+        configured: false,
+        todayCompleted: false,
+        site: {
+          href: 'https://www.zdncp.com/wallet',
+          credentialHref: 'https://www.zdncp.com/security',
+          credentialTitle: '安全与访问 · 创建令牌',
+        },
+        credentialFields: [
+          { key: 'accessToken', label: '面板访问令牌', type: 'password', required: true },
+        ],
+      },
+    ])
+    const row = rows.at(-1)!
+    expect(row.querySelector('h3 a')?.getAttribute('href')).toBe('https://www.zdncp.com/wallet')
+    button(row, '配置凭据').click()
+    await flush()
+    const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+    const input = dialog.querySelector<HTMLInputElement>('input[type=password]')!
+    expect(input.required).toBe(true)
+    expect(dialog.querySelector('a')?.href).toBe('https://www.zdncp.com/security')
+    input.value = ' nap_example '
+    input.dispatchEvent(new Event('input'))
+    api.put.mockRejectedValueOnce(new Error('请检查钱包权限'))
+    input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flush()
+    expect(dialog.textContent).toContain('请检查钱包权限')
+    expect(api.put).toHaveBeenCalledWith('/api/daily/admin/credentials/newapi-token-shop', {
+      accessToken: 'nap_example',
+    })
+    expect(dialog.textContent).not.toContain('nap_example')
+    expect(api.post).not.toHaveBeenCalled()
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('定时执行前优先展示待手动签到的任务，筛选后保持同组顺序', async () => {
+    const bytejump: TaskItem = {
+      ...base,
+      id: 'newapi-bytejump',
+      name: 'ByteJump',
+      site: { href: 'https://ai.ajaxws.xyz/wallet', manualCheckin: true },
+      todayCompleted: false,
+      ranToday: false,
+    }
+    const lastRun = {
+      id: 1,
+      status: 'manual',
+      success: true,
+      durationMs: 10,
+      createdAt: '2026-12-25T01:17:00Z',
+    }
+    const rows = await mount(true, [
+      { ...bytejump, id: 'paused', name: '暂停', enabled: false },
+      { ...bytejump, id: 'missing', name: '未配置', configured: false },
+      { ...bytejump, id: 'finished', name: '已签', todayCompleted: true },
+      { ...bytejump, id: 'rest', name: '休息', scheduledToday: false },
+      {
+        ...bytejump,
+        id: 'closed',
+        name: '已关闭',
+        ranToday: true,
+        lastRun: { ...lastRun, status: 'inactive' },
+      },
+      bytejump,
+      { ...base, id: 'auto', name: '自动签到', todayCompleted: false },
+      {
+        ...base,
+        id: 'newapi-rplay',
+        name: 'RPlay',
+        site: { href: 'https://rplay.cc/wallet' },
+        todayCompleted: false,
+        ranToday: true,
+        lastRun,
+      },
+    ])
+    const names = () =>
+      Array.from(root.querySelectorAll('.task-row'), (row) => row.getAttribute('aria-label'))
+    expect(names()).toEqual([
+      'ByteJump',
+      'RPlay',
+      base.name,
+      'WorkBuddy 派猫旅行',
+      '魔搭 ModelScope',
+      '暂停',
+      '未配置',
+      '已签',
+      '休息',
+      '已关闭',
+      '自动签到',
+    ])
+    expect(root.querySelectorAll('.verify-link')).toHaveLength(2)
+    expect(rows[0]!.querySelector<HTMLAnchorElement>('.verify-link')?.href).toBe(
+      bytejump.site!.href,
+    )
+    expect(button(rows[0]!, '核对状态').disabled).toBe(false)
+    root.querySelector<HTMLButtonElement>('.summary-item.open')!.click()
+    await flush()
+    expect(names()).toEqual(['ByteJump', 'RPlay', 'WorkBuddy 派猫旅行', '已关闭', '自动签到'])
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('New API 需要验证时跳转官网，核对状态后按接口结果标记完成并取消置顶', async () => {
+    const task: TaskItem = {
+      ...base,
+      id: 'newapi-bytejump',
+      name: 'ByteJump',
+      site: { href: 'https://ai.ajaxws.xyz/wallet' },
+      todayCompleted: false,
+      ranToday: true,
+      lastRun: {
+        id: 1,
+        status: 'manual',
+        success: true,
+        durationMs: 140,
+        detail: '请在官网钱包完成验证并签到',
+        createdAt: '2026-12-25T01:17:00.000Z',
+      },
+    }
+    const rows = await mount(true, [task])
+    const row = rows[0]!
+    expect(row.getAttribute('aria-label')).toBe(task.name)
+    const link = row.querySelector<HTMLAnchorElement>('a.verify-link')!
+    expect(link.href).toBe('https://ai.ajaxws.xyz/wallet')
+    expect(link.relList.contains('noreferrer')).toBe(true)
+    expect(link.textContent).toContain('去签到')
+    expect(row.textContent).not.toContain('已完成')
+    expect(row.textContent).not.toContain('旅行中')
+    api.post.mockResolvedValueOnce({
+      data: { success: true, results: [{ status: 'already_done', summary: '今日已签到' }] },
+    })
+    api.get.mockResolvedValueOnce({
+      data: {
+        items: [
+          base,
+          {
+            ...task,
+            todayCompleted: true,
+            lastRun: { ...task.lastRun, status: 'already_done', detail: '今日已签到' },
+          },
+        ],
+      },
+    })
+    button(row, '核对状态').click()
+    await flush()
+    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/newapi-bytejump/run', {
+      force: false,
+    })
+    expect(root.querySelector('.verify-link')).toBeNull()
+    expect(root.querySelector('.task-row')?.getAttribute('aria-label')).toBe(base.name)
+    expect(root.querySelector('[aria-label="ByteJump"]')?.textContent).toContain('已完成')
+  })
+
+  it('新站点配置后可立即执行，隔天不延用旧的待验证状态', async () => {
+    const rows = await mount(true, [
+      {
+        ...base,
+        id: 'newapi-rplay',
+        name: 'RPlay 灵感实验室',
+        todayCompleted: false,
+        ranToday: false,
+        site: { href: 'https://rplay.cc/wallet' },
+        lastRun: {
+          id: 1,
+          status: 'manual',
+          success: true,
+          durationMs: 2,
+          createdAt: '2026-12-24T00:01:00Z',
+        },
+      },
+    ])
+    const row = rows.at(-1)!
+    expect(row.querySelector('.verify-link')).toBeNull()
+    api.post.mockResolvedValueOnce({
+      data: { success: true, results: [{ status: 'success', summary: '签到成功' }] },
+    })
+    button(row, '立即执行').click()
+    await flush()
+    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/newapi-rplay/run', {
+      force: false,
+    })
+  })
+
   it('概览跳转只展示匹配的任务，失败日志使用独立的结果筛选', async () => {
     await mount(true, [
       {

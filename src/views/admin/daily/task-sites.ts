@@ -1,5 +1,6 @@
-interface TaskSite {
+export interface TaskSite {
   href: string
+  manualCheckin?: boolean
   credentialTitle?: string
   credentialHref?: string
 }
