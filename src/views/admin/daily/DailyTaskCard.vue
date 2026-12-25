@@ -8,6 +8,7 @@ import {
   ChartNoAxesCombined,
   ChevronDown,
   Cloud,
+  CodeXml,
   ExternalLink,
   FileText,
   Gift,
@@ -15,6 +16,7 @@ import {
   KeyRound,
   Layers,
   LoaderCircle,
+  Orbit,
   type LucideIcon,
 } from '@lucide/vue'
 import AdminIconButton from '../AdminIconButton.vue'
@@ -36,6 +38,8 @@ const icons: Record<string, LucideIcon> = {
   'stock-digest': ChartNoAxesCombined,
   modelscope: Boxes,
   apifuli: Gift,
+  xingchi: Orbit,
+  minimax: CodeXml,
   'wps-lingxi': FileText,
   lobsterai: Bot,
   teleagent: Cloud,
@@ -232,6 +236,7 @@ const disabled = computed(() => props.busy || props.task.running)
   color: var(--warning-text);
 }
 .admin-entity-icon.modelscope,
+.admin-entity-icon.xingchi,
 .admin-entity-icon.teleagent {
   background: var(--success-bg);
   color: var(--success-text);

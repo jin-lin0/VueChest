@@ -15,6 +15,8 @@ export const taskSites: Record<string, TaskSite> = {
     credentialHref: 'https://modelscope.cn/my/access/token',
   },
   apifuli: { href: 'https://apifuli.com/checkin', credentialTitle: '打开签到页' },
+  xingchi: { href: 'https://xingchiapi.com/dashboard', credentialTitle: '打开星驰控制台' },
+  minimax: { href: 'https://agent.minimax.cn/' },
   'wps-lingxi': { href: 'https://lingxi.wps.cn/', credentialTitle: '打开 WPS 灵犀' },
   lobsterai: { href: 'https://lobsterai.youdao.com/' },
   teleagent: { href: 'https://agent.teleai.com.cn/teleagent', credentialTitle: '打开天翼 AI' },

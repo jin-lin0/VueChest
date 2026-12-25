@@ -112,6 +112,22 @@ async function lobsterDialog(localLogin = true) {
   return document.querySelector<HTMLElement>('[role=dialog]')!
 }
 
+async function miniMaxDialog() {
+  const rows = await mount(true, [
+    {
+      ...base,
+      id: 'minimax',
+      name: 'MiniMax Code',
+      configured: false,
+      todayCompleted: false,
+      credentialFields: [],
+    },
+  ])
+  button(rows.find((row) => row.getAttribute('aria-label') === 'MiniMax Code')!, '配置凭据').click()
+  await flush()
+  return document.querySelector<HTMLElement>('[role=dialog]')!
+}
+
 function mockPopup() {
   const popup = { opener: {}, closed: false, location: { replace: vi.fn() }, close: vi.fn() }
   vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
@@ -170,6 +186,49 @@ describe('每日任务', () => {
     expect(popup.location.replace).toHaveBeenCalledWith(url)
     expect(api.put).not.toHaveBeenCalled()
     expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('线上 MiniMax 可一键授权，显示设备确认码，保存后刷新列表', async () => {
+    const dialog = await miniMaxDialog()
+    const popup = mockPopup()
+    const url = 'https://account.minimax.cn/device'
+    let send!: (event: object) => void
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        send = (data) =>
+          controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(data) + '\n\n'))
+      },
+    })
+    const request = vi.fn().mockResolvedValue(new Response(stream))
+    vi.stubGlobal('fetch', request)
+    expect(dialog.querySelector('input,textarea')).toBeNull()
+    button(dialog, 'MiniMax 一键登录').click()
+    send({ type: 'authorize', url, userCode: 'AB-CD' })
+    await vi.waitFor(() => expect(dialog.querySelector('code')?.textContent).toBe('AB-CD'))
+    expect(request).toHaveBeenCalledWith(
+      'http://localhost:3000/api/daily/admin/login/minimax',
+      expect.objectContaining({ method: 'POST', redirect: 'error' }),
+    )
+    expect(popup.location.replace).toHaveBeenCalledWith(url)
+    send({ type: 'saved' })
+    await vi.waitFor(() => expect(popup.close).toHaveBeenCalledOnce())
+    expect(api.put).not.toHaveBeenCalled()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('MiniMax 不打开非官方域名的登录页', async () => {
+    const dialog = await miniMaxDialog()
+    const popup = mockPopup()
+    const event = { type: 'authorize', url: 'https://account.minimax.cn.example.org/login' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response('data: ' + JSON.stringify(event) + '\n\n')),
+    )
+    button(dialog, 'MiniMax 一键登录').click()
+    await vi.waitFor(() => expect(dialog.textContent).toContain('登录地址无效'))
+    expect(popup.location.replace).not.toHaveBeenCalled()
+    expect(popup.close).toHaveBeenCalledOnce()
+    expect(api.get).toHaveBeenCalledTimes(1)
   })
 
   it('手动取消有道登录会断开等待连接和关闭弹窗', async () => {
@@ -268,12 +327,15 @@ describe('每日任务', () => {
     expect(root.textContent).not.toContain('ms-example')
   })
 
-  it('AI 福利站只提交已填写的网页登录凭据，签到链接不带凭据', async () => {
+  it.each([
+    ['apifuli', 'AI 福利站', 'https://apifuli.com/checkin'],
+    ['xingchi', '星驰 API', 'https://xingchiapi.com/dashboard'],
+  ])('%s 只提交已填写的网页登录凭据，链接不带凭据', async (id, name, href) => {
     const rows = await mount(true, [
       {
         ...base,
-        id: 'apifuli',
-        name: 'AI 福利站',
+        id,
+        name,
         configured: false,
         todayCompleted: false,
         credentialFields: [
@@ -292,7 +354,7 @@ describe('每日任务', () => {
         ],
       },
     ])
-    button(rows.find((row) => row.getAttribute('aria-label') === 'AI 福利站')!, '配置凭据').click()
+    button(rows.find((row) => row.getAttribute('aria-label') === name)!, '配置凭据').click()
     await flush()
     const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
     const fields = dialog.querySelectorAll<HTMLInputElement>('input[type=password]')
@@ -300,10 +362,10 @@ describe('每日任务', () => {
     fields[0]!.value = ' web-session '
     fields[0]!.dispatchEvent(new Event('input'))
     expect(dialog.querySelectorAll('a')).toHaveLength(1)
-    expect(dialog.querySelector('a')?.href).toBe('https://apifuli.com/checkin')
+    expect(dialog.querySelector('a')?.href).toBe(href)
     fields[0]!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flush()
-    expect(api.put).toHaveBeenCalledWith('/api/daily/admin/credentials/apifuli', {
+    expect(api.put).toHaveBeenCalledWith('/api/daily/admin/credentials/' + id, {
       accessToken: 'web-session',
     })
     expect(root.textContent).not.toContain('web-session')

@@ -2,7 +2,7 @@
 import { computed, onScopeDispose, reactive, ref, useId } from 'vue'
 import { Eye, EyeOff, ExternalLink, KeyRound, LogIn, Trash2 } from '@lucide/vue'
 import CopyButton from '@/components/common/CopyButton.vue'
-import { loginLobster } from './lobster-login'
+import { loginSite } from './site-login'
 import Modal from '@/components/common/Modal.vue'
 import { api } from '@/lib/request'
 import { useConfirm } from '@/composables/useConfirm'
@@ -23,7 +23,9 @@ const clearing = ref(false)
 const formError = ref('')
 const manual = ref(false)
 const lobster = computed(() => props.task.id === 'lobsterai')
-const showFields = computed(() => !lobster.value || manual.value)
+const minimax = computed(() => props.task.id === 'minimax')
+const showFields = computed(() => !minimax.value && (!lobster.value || manual.value))
+const userCode = ref('')
 const loginCommand = 'pnpm run login lobsterai'
 const authorizing = ref(false)
 let loginController: AbortController | undefined
@@ -49,21 +51,24 @@ function toggleManual() {
 }
 
 async function authorize() {
-  if (saving.value || authorizing.value || !props.task.localLogin) return
+  if (saving.value || authorizing.value || (!minimax.value && !props.task.localLogin)) return
   const controller = new AbortController()
   loginController = controller
   authorizing.value = true
   manual.value = false
   formError.value = ''
   try {
-    await loginLobster(controller.signal)
+    await loginSite(minimax.value ? 'minimax' : 'lobsterai', controller.signal, (code) => {
+      userCode.value = code
+    })
     if (controller.signal.aborted) return
-    emit('notify', 'success', '有道 LobsterAI 登录成功，凭据已保存')
+    emit('notify', 'success', `${props.task.name} 登录成功，凭据已保存`)
     emit('changed')
   } catch (error) {
     if (!controller.signal.aborted)
-      formError.value = error instanceof Error ? error.message : '有道登录失败'
+      formError.value = error instanceof Error ? error.message : '授权登录失败'
   } finally {
+    userCode.value = ''
     authorizing.value = false
     loginController = undefined
   }
@@ -158,16 +163,16 @@ async function clearCredentials() {
       @input="formError = ''"
       @submit.prevent="saveCredentials"
     >
-      <template v-if="lobster">
+      <template v-if="lobster || minimax">
         <button
-          v-if="task.localLogin"
+          v-if="minimax || task.localLogin"
           type="button"
           class="admin-button primary"
           :disabled="saving || authorizing"
           @click="authorize"
         >
           <LogIn :size="16" aria-hidden="true" />
-          {{ authorizing ? '等待有道授权…' : '有道一键登录' }}
+          {{ authorizing ? '等待授权…' : minimax ? 'MiniMax 一键登录' : '有道一键登录' }}
         </button>
         <div v-else class="admin-field">
           <span>本机登录 · VueChestServer</span>
@@ -176,8 +181,15 @@ async function clearCredentials() {
             <CopyButton :text="loginCommand" :icon="false" variant="mini" label="复制命令" />
           </div>
         </div>
+        <div v-if="userCode" class="admin-field" role="status">
+          <span>设备确认码</span>
+          <div class="login-command">
+            <code>{{ userCode }}</code>
+            <CopyButton :text="userCode" :icon="false" variant="mini" label="复制确认码" />
+          </div>
+        </div>
         <button
-          v-if="!authorizing"
+          v-if="lobster && !authorizing"
           class="admin-button quiet small"
           type="button"
           :disabled="saving"
