@@ -8,6 +8,7 @@ import {
   ChartNoAxesCombined,
   ChevronDown,
   Cloud,
+  CloudRain,
   CodeXml,
   ExternalLink,
   FileText,
@@ -16,6 +17,7 @@ import {
   KeyRound,
   Layers,
   LoaderCircle,
+  Music2,
   Orbit,
   Wallet,
   type LucideIcon,
@@ -44,6 +46,8 @@ const icons: Record<string, LucideIcon> = {
   'wps-lingxi': FileText,
   lobsterai: Bot,
   teleagent: Cloud,
+  'netease-music': Music2,
+  rainyun: CloudRain,
   juejin: Layers,
 }
 const siteHref = computed(() => (props.task.site ?? taskSites[props.task.id])?.href)

@@ -371,6 +371,30 @@ describe('每日任务', () => {
     expect(root.textContent).not.toContain('web-session')
   })
 
+  it('网易云音乐保存前在浏览器去除无关 Cookie', async () => {
+    const id = 'netease-music'
+    const cookie = 'MUSIC_U=test==; __csrf=csrf'
+    const rows = await mount(true, [
+      {
+        ...base,
+        id,
+        name: id,
+        configured: false,
+        todayCompleted: false,
+        credentialFields: [{ key: 'cookie', label: 'Cookie', type: 'password', required: true }],
+      },
+    ])
+    button(rows.at(-1)!, '配置凭据').click()
+    await flush()
+    const input = document.querySelector<HTMLInputElement>('[role=dialog] input[type=password]')!
+    input.value = 'Cookie: unrelated=private; ' + cookie + '; another=private'
+    input.dispatchEvent(new Event('input'))
+    input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await flush()
+    expect(api.put).toHaveBeenCalledWith('/api/daily/admin/credentials/' + id, { cookie })
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it('New API 从站点安全页获取令牌，仅向当前任务保存，标题链接到钱包', async () => {
     const rows = await mount(true, [
       {

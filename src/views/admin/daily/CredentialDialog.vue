@@ -74,6 +74,19 @@ async function authorize() {
   }
 }
 
+// 只向后台提交网易云音乐签到所需的 Cookie。
+function musicCookie(value: string) {
+  if (!/[;:\s]/.test(value) && !/^[\w-]+=/.test(value)) return 'MUSIC_U=' + value
+  const pairs = value
+    .replace(/^Cookie:\s*/i, '')
+    .split(';')
+    .map((pair) => pair.trim())
+    .filter((pair) => pair.startsWith('MUSIC_U=') || pair.startsWith('__csrf='))
+  if (!pairs.some((pair) => pair.startsWith('MUSIC_U=')))
+    throw new Error('请检查 MUSIC_U 登录 Cookie')
+  return pairs.join('; ')
+}
+
 function buildPayload(): Record<string, unknown> {
   if (!props.task.credentialFields.length) {
     let parsed: unknown
@@ -94,7 +107,10 @@ function buildPayload(): Record<string, unknown> {
       document.getElementById(fieldId(field))?.focus()
       throw new Error(`请填写${field.label}`)
     }
-    if (value) payload[field.key] = value
+    if (value) {
+      payload[field.key] =
+        props.task.id === 'netease-music' && field.key === 'cookie' ? musicCookie(value) : value
+    }
   }
   if (!Object.keys(payload).length) throw new Error('请至少填写一个凭据字段')
   return payload
@@ -258,6 +274,18 @@ async function clearCredentials() {
             >{{ site.credentialTitle }}<ExternalLink :size="13" aria-hidden="true"
           /></a>
         </div>
+        <details v-if="task.id === 'rainyun'" class="credential-help">
+          <summary>需要哪些权限？</summary>
+          <p>创建独立密钥，勾选积分任务读取权限（user:reward:read）。领取受限时可去官网签到。</p>
+        </details>
+        <details v-else-if="task.id === 'netease-music'" class="credential-help">
+          <summary>如何获取登录信息？</summary>
+          <p>
+            登录官网，打开浏览器开发者工具的「网络」页并刷新。选中本站请求，复制请求标头中的
+            Cookie。
+          </p>
+          <p>也可以只填写 MUSIC_U 的值。</p>
+        </details>
       </template>
       <label v-else-if="showFields" class="admin-field">
         <span>凭据 JSON</span>
@@ -330,6 +358,18 @@ async function clearCredentials() {
 }
 .token-link:hover {
   text-decoration: underline;
+}
+.credential-help {
+  font-size: var(--font-size-small);
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+.credential-help summary {
+  cursor: pointer;
+  color: var(--accent-text);
+}
+.credential-help p {
+  margin: 6px 0 0;
 }
 .secret-input {
   position: relative;
