@@ -4178,7 +4178,7 @@ canvas {
   align-items: center;
   gap: 5px;
   color: white;
-  font-size: 12px;
+  font-size: var(--font-size-meta);
 }
 .ghost-progress::before {
   content: '';
@@ -4200,7 +4200,7 @@ canvas {
     display: none;
   }
   .hud-top .ghost-label {
-    font-size: 12px;
+    font-size: var(--font-size-small);
     padding-inline: 4px;
   }
 }

@@ -138,7 +138,7 @@ onUnmounted(() => window.removeEventListener('keydown', keyDown))
   padding: clamp(10px, 2vw, 24px);
   gap: 10px;
   color: #f7fbff;
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-variant-numeric: tabular-nums;
 }
 header,
@@ -168,7 +168,7 @@ button {
 .title span,
 small {
   color: #bbcadc;
-  font-size: 12px;
+  font-size: var(--font-size-meta);
 }
 button {
   justify-content: center;
@@ -207,7 +207,7 @@ button.active small {
   gap: 16px;
 }
 .telemetry b {
-  font-size: 21px;
+  font-size: var(--font-size-heading);
   font-style: italic;
 }
 .telemetry span {
@@ -234,7 +234,7 @@ footer {
   padding: 4px 0;
   flex-direction: column;
   gap: 1px;
-  font-size: 12px;
+  font-size: var(--font-size-small);
 }
 .laps {
   display: flex;
@@ -245,7 +245,7 @@ footer {
   flex: 1;
   padding: 4px;
   min-height: 30px;
-  font-size: 13px;
+  font-size: var(--font-size-control);
 }
 .laps button.active {
   color: #c7f7ff;
@@ -264,24 +264,24 @@ input {
 @media (max-width: 490px) {
   .transport {
     gap: 3px;
-    font-size: 12px;
+    font-size: var(--font-size-small);
   }
   button {
     padding: 4px;
     min-width: 30px;
-    font-size: 12px;
+    font-size: var(--font-size-small);
   }
   header,
   footer {
     padding: 8px;
   }
   .laps button {
-    font-size: 11px;
+    font-size: var(--font-size-small);
     gap: 3px;
   }
   .laps small,
   .sectors small {
-    font-size: 10px;
+    font-size: var(--font-size-caption);
   }
 }
 @media (max-height: 500px) {

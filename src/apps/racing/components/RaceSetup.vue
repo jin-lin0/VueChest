@@ -222,7 +222,7 @@ const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'c
 .replay-btn:disabled { opacity: .58; cursor: default; }
 .replay-btn:enabled:hover { background: #50c2ff28; }
 @media (max-width: 510px) {
-  .replay-btn { padding: 8px; font-size: 13px; gap: 5px; flex-wrap: wrap; }
+  .replay-btn { padding: 8px; font-size: var(--font-size-small); gap: 5px; flex-wrap: wrap; }
   .replay-btn small { flex-basis: 100%; }
 }
 .setup-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; margin-top: 16px; }
