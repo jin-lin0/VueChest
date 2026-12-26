@@ -60,11 +60,15 @@ export function crossedGate(
 }
 
 /** 生成带随机扰动的环形赛道中心线（与原有一致的正弦叠加，限制弯密度）。 */
-export function generateTrackPoints(definition?: TrackDefinition): THREE.Vector3[] {
+export function generateTrackPoints(
+  definition?: TrackDefinition,
+  randomSeed?: number,
+): THREE.Vector3[] {
   const points: THREE.Vector3[] = []
   const segments = definition?.id === 'ridge' ? 72 : RACING_TRACK.SEGMENTS
   const radius = RACING_TRACK.RADIUS
-  const random = definition ? seededRandom(definition.seed) : Math.random
+  const seed = definition?.seed ?? randomSeed
+  const random = seed === undefined ? Math.random : seededRandom(seed)
   const profile =
     definition?.id === 'ridge'
       ? { wave1: 7, wave2: 10, freq1: 5, freq2: 6 }
@@ -284,10 +288,11 @@ function createCheckerTexture(): THREE.CanvasTexture {
 export function buildTrack(
   scene: THREE.Scene,
   definition?: TrackDefinition,
-  options: { itemMode?: boolean } = {},
+  options: { itemMode?: boolean; randomSeed?: number } = {},
 ): TrackBuild {
-  const random = definition ? seededRandom(definition.seed + 91) : Math.random
-  const trackPoints = generateTrackPoints(definition)
+  const seed = definition?.seed ?? options.randomSeed
+  const random = seed === undefined ? Math.random : seededRandom(seed + 91)
+  const trackPoints = generateTrackPoints(definition, seed)
   const trackWidth = definition?.width ?? RACING_TRACK.WIDTH
   const checkpointCount = definition?.checkpoints ?? RACING_TRACK.CHECKPOINTS
   const halfWidth = trackWidth / 2

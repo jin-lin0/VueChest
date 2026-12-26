@@ -1,6 +1,5 @@
 <template>
   <div
-    ref="gameContainer"
     :class="[
       'racing-game',
       {
@@ -11,200 +10,35 @@
     ]"
   >
     <canvas ref="gameCanvas"></canvas>
-    <div v-if="gameState === 'menu'" class="game-menu">
-      <!-- 动态背景：漂移网格 + 漂浮光晕 -->
-      <div class="menu-bg">
-        <div class="menu-grid"></div>
-        <span class="menu-orb orb-a"></span>
-        <span class="menu-orb orb-b"></span>
-        <span class="menu-orb orb-c"></span>
-      </div>
-
-      <!-- 全屏 3D 展厅：真实车模旋转展台 -->
-      <canvas
-        ref="showroomCanvas"
-        class="showroom-canvas"
-        @touchstart.passive="onCarTouchStart($event)"
-        @touchend.passive="onCarTouchEnd($event, 1)"
-      ></canvas>
-      <div class="menu-vignette"></div>
-      <div v-if="showroomLoading" class="showroom-loading" role="status" aria-live="polite">
-        <span></span>
-        <strong>赛车进场中</strong>
-      </div>
-
-      <!-- 顶部条：返回 / 标题 / 模式切换 -->
-      <header class="menu-topbar">
-        <button class="back-btn" @click="goBack">
-          <span>←</span>
-          <span>返回上一页</span>
-        </button>
-        <div class="menu-title">
-          <h1>🏎️ 极速狂飙</h1>
-          <p class="subtitle">3D赛车竞速 · AI对手 · 漂移氮气</p>
-        </div>
-        <div class="mode-seg">
-          <button
-            :class="['seg-btn', { active: gameMode === 'single' }]"
-            @click="gameMode = 'single'"
-          >
-            👤 单人
-          </button>
-          <button
-            :class="['seg-btn', { active: gameMode === 'multi' }]"
-            @click="gameMode = 'multi'"
-          >
-            👥 双人
-          </button>
-        </div>
-      </header>
-
-      <!-- 屏幕两侧换车箭头（单人模式；双人模式用坞站内小箭头） -->
-      <template v-if="gameMode === 'single'">
-        <button class="edge-btn prev" @click="prevCar(1)">‹</button>
-        <button class="edge-btn next" @click="nextCar(1)">›</button>
-      </template>
-
-      <!-- 底部玻璃坞站 -->
-      <div class="menu-dock">
-        <div :class="['dock-grid', { multi: gameMode === 'multi' }]">
-          <div class="dock-car">
-            <div class="dock-car-head">
-              <button v-if="gameMode === 'multi'" class="mini-btn" @click="prevCar(1)">‹</button>
-              <h2 class="car-big-name" :style="{ textShadow: `0 0 26px ${currentCar.color}` }">
-                {{ currentCar.name }}
-              </h2>
-              <span class="car-trait" :style="{ background: currentCar.color }">
-                {{ carTrait(currentCar) }}
-              </span>
-              <button v-if="gameMode === 'multi'" class="mini-btn" @click="nextCar(1)">›</button>
-            </div>
-            <div class="car-stats">
-              <div class="stat">
-                <span>速度</span>
-                <div class="stat-bar">
-                  <div
-                    :style="{ width: currentCar.speed / 2 + '%', background: currentCar.color }"
-                  ></div>
-                </div>
-                <span class="stat-value">{{ currentCar.speed }}</span>
-              </div>
-              <div class="stat">
-                <span>操控</span>
-                <div class="stat-bar">
-                  <div
-                    :style="{ width: currentCar.handling + '%', background: currentCar.color }"
-                  ></div>
-                </div>
-                <span class="stat-value">{{ currentCar.handling }}</span>
-              </div>
-            </div>
-            <p class="car-perk">{{ currentCar.perk }}</p>
-            <div class="car-dots">
-              <span
-                v-for="car in cars"
-                :key="car.id"
-                :class="['dot', { active: selectedCar === car.id }]"
-                :style="
-                  selectedCar === car.id ? { background: car.color, borderColor: car.color } : {}
-                "
-                @click="selectedCar = car.id"
-              ></span>
-            </div>
-          </div>
-
-          <div v-if="gameMode === 'multi'" class="dock-car">
-            <div class="dock-car-head">
-              <button class="mini-btn" @click="prevCar(2)">‹</button>
-              <h2 class="car-big-name" :style="{ textShadow: `0 0 26px ${currentCar2.color}` }">
-                {{ currentCar2.name }}
-              </h2>
-              <span class="car-trait" :style="{ background: currentCar2.color }">
-                {{ carTrait(currentCar2) }}
-              </span>
-              <button class="mini-btn" @click="nextCar(2)">›</button>
-            </div>
-            <div class="car-stats">
-              <div class="stat">
-                <span>速度</span>
-                <div class="stat-bar">
-                  <div
-                    :style="{ width: currentCar2.speed / 2 + '%', background: currentCar2.color }"
-                  ></div>
-                </div>
-                <span class="stat-value">{{ currentCar2.speed }}</span>
-              </div>
-              <div class="stat">
-                <span>操控</span>
-                <div class="stat-bar">
-                  <div
-                    :style="{ width: currentCar2.handling + '%', background: currentCar2.color }"
-                  ></div>
-                </div>
-                <span class="stat-value">{{ currentCar2.handling }}</span>
-              </div>
-            </div>
-            <p class="car-perk">{{ currentCar2.perk }}</p>
-            <div class="car-dots">
-              <span
-                v-for="car in cars"
-                :key="car.id"
-                :class="['dot', { active: selectedCar2 === car.id }]"
-                :style="
-                  selectedCar2 === car.id ? { background: car.color, borderColor: car.color } : {}
-                "
-                @click="selectedCar2 = car.id"
-              ></span>
-            </div>
-          </div>
-        </div>
-
-        <div class="livery-strip" aria-label="车漆选择">
-          <span>车漆</span>
-          <button
-            v-for="livery in liveryOptions"
-            :key="livery.id"
-            type="button"
-            :class="[
-              'livery-chip',
-              { active: racingSave.selectedLivery === livery.id, locked: !livery.unlocked },
-            ]"
-            :disabled="!livery.unlocked"
-            :aria-label="
-              livery.unlocked
-                ? `使用${livery.label}`
-                : `${livery.label}未解锁，${livery.unlockHint}`
-            "
-            :title="livery.unlocked ? `使用${livery.label}` : livery.unlockHint"
-            @click="selectLivery(livery.id)"
-          >
-            <Lock v-if="!livery.unlocked" :size="12" />
-            <span :style="{ background: livery.paint }"></span>
-            {{ livery.label }}
-          </button>
-        </div>
-        <button class="start-btn" @click="openRaceSetup">配置比赛</button>
-        <p class="controls-hint">
-          {{
-            gameMode === 'single'
-              ? 'WASD 驾驶 · S+转向漂移 · Space 氮气/道具 · R 重置 · 支持手柄'
-              : '玩家1: WASD · 玩家2: 方向键 · Space/右 Shift 使用技能 · 支持双手柄'
-          }}
-        </p>
-      </div>
-    </div>
-
-    <div v-if="showRaceSetup" class="race-setup-overlay">
-      <RaceSetup
-        :config="raceConfig"
-        :recording="personal"
-        @update:config="applyRaceConfig"
-        @start="startConfiguredRace"
-        @replay="openReplay()"
-        @back="showRaceSetup = false"
-        @settings="settingsOpen = true"
-      />
-    </div>
+    <RaceGarage
+      v-if="gameState === 'menu'"
+      :inert="menuCovered"
+      :first="currentCar"
+      :second="currentCar2"
+      :mode="gameMode"
+      :livery="racingSave.selectedLivery"
+      :unlocked="racingSave.unlockedLiveries"
+      :loading="showroomLoading"
+      @back="goBack"
+      @mode="gameMode = $event"
+      @settings="openSettings"
+      @setup="openRaceSetup"
+      @choose="chooseCar"
+      @cycle="changeCar"
+      @paint="selectLivery"
+    >
+      <canvas ref="showroomCanvas" class="showroom-canvas"></canvas>
+    </RaceGarage>
+    <RaceSetup
+      v-if="showRaceSetup"
+      :config="raceConfig"
+      :recording="personal"
+      @select="selectRace"
+      @start="startConfiguredRace"
+      @replay="openReplay()"
+      @back="showRaceSetup = false"
+      @settings="openSettings(false)"
+    />
 
     <div v-if="assetLoading" class="asset-loading" role="status" aria-live="polite">
       <div class="loading-card">
@@ -218,6 +52,8 @@
     <ReplayControls
       v-if="gameState === 'replay' && replay"
       :run="replay"
+      :from-result="replayFromResult"
+      :comparison="replay !== personal"
       :time="replayTime"
       :playing="replayPlaying"
       v-model:rate="replayRate"
@@ -227,62 +63,65 @@
       @challenge="challengeGhost"
     />
 
-    <div v-if="gameState === 'paused'" class="pause-menu">
-      <div class="pause-content">
-        <h2>⏸️ 游戏暂停</h2>
-        <div class="pause-buttons">
-          <button @click="resumeGame">继续游戏</button>
-          <button @click="restartGame">重新开始</button>
-          <button @click="quitGame">退出游戏</button>
-          <button @click="goBack">返回上一页</button>
-        </div>
+    <RacePanel
+      v-if="gameState === 'paused'"
+      title="比赛暂停"
+      close-label="返回比赛"
+      class="pause-menu"
+      @close="resumeGame"
+    >
+      <div class="race-info">{{ raceLabel }}</div>
+      <div class="pause-buttons">
+        <button class="race-primary" autofocus @click="resumeGame">
+          <Play :size="18" fill="currentColor" />继续游戏
+        </button>
+        <button class="race-btn" @click="startGame"><RotateCcw :size="17" />重新开始</button>
+        <button class="race-btn" @click="openSettings(false)">
+          <Settings :size="17" />赛车设置
+        </button>
+        <button class="race-btn" @click="quitGame"><Warehouse :size="17" />返回车库</button>
+        <button class="race-btn" @click="goBack"><LogOut :size="17" />返回上一页</button>
       </div>
-    </div>
+    </RacePanel>
 
-    <div v-if="gameState === 'playing'" class="game-hud">
-      <button
-        class="pause-btn"
-        type="button"
-        title="暂停比赛"
-        aria-label="暂停比赛"
-        @click="pauseGame"
-      >
-        <Pause :size="18" />
-        <span>暂停</span>
+    <div
+      v-if="gameState === 'playing' || gameState === 'countdown'"
+      class="game-hud"
+      :class="{ split: gameMode === 'multi', touch: showTouchControls }"
+    >
+      <button class="pause-btn race-icon" title="暂停比赛" aria-label="暂停比赛" @click="pauseGame">
+        <Pause :size="18" fill="currentColor" />
       </button>
-
-      <template v-if="gameMode === 'single'">
+      <template v-if="gameMode === 'single' && gameState === 'playing'">
         <div class="hud-top">
           <div v-if="raceConfig.mode === 'time-trial'" class="rank-display ghost-label">
-            {{ ghostLap ? '个人最佳' : '计时' }}
+            {{ ghostLap ? '个人最佳' : '计时挑战' }}
             <span v-if="ghostLap" class="ghost-progress">{{
               ghostFinished ? '已完赛' : ghostLap + '/' + totalLaps
             }}</span>
           </div>
           <div v-else class="rank-display">
-            <span class="rank-value">{{ rank }}</span>
-            <span class="rank-total">/{{ totalRacers }} 名</span>
-          </div>
-          <div :class="['speed-display', { boosting }]">
-            <span class="speed-value">{{ Math.floor(speed * 5) }}</span>
-            <span class="speed-unit">KM/H</span>
-          </div>
-          <div class="score-display">
-            <span class="score-value">{{ score }}</span>
-            <span v-if="combo > 1" class="combo-value">x{{ combo }}</span>
+            <b>{{ rank }}</b> / {{ totalRacers }} 名
           </div>
           <div class="lap-info">
-            <span>圈数: {{ currentLap }}/{{ totalLaps }}</span>
+            <b>{{ currentLap }}</b> / {{ totalLaps }} 圈
           </div>
           <div class="time-info">
-            <div class="lap-time-current">{{ formatLap(lapTime) }}</div>
-            <div v-if="player1Data.lastLapTime > 0" class="lap-time-last">
-              上圈 {{ formatLap(player1Data.lastLapTime) }}
-            </div>
+            <strong>{{ formatLap(gameTime + player1Data.penaltyTime, 2) }}</strong>
+            <small>本圈 {{ formatLap(lapTime) }}</small>
           </div>
+          <div v-if="raceConfig.mode !== 'time-trial'" class="score-display">
+            {{ score }} 分 <i v-if="combo > 1">×{{ combo }}</i>
+          </div>
+        </div>
+        <div v-if="player1Data.lastLapTime > 0" class="last-lap">
+          上圈 {{ formatLap(player1Data.lastLapTime, 2) }}
         </div>
 
         <div class="race-tech-bar">
+          <div class="speed-display" :class="{ boosting }">
+            <b>{{ Math.floor(speed * 5) }}</b> KM/H
+          </div>
           <div
             v-if="raceConfig.mode !== 'item-battle'"
             class="tech-meter nitro-meter"
@@ -305,7 +144,7 @@
           >
             <PackageOpen :size="22" />
             <span>{{ heldItemLabel }}</span>
-            <kbd>Space</kbd>
+            <kbd>{{ displayKey(racingSettings.keyBindings.p1Action) }}</kbd>
           </button>
         </div>
         <div
@@ -319,46 +158,27 @@
         <div v-if="player1Data.jammedUntil > gameTime" class="jammer-warning">干扰器生效中</div>
       </template>
 
-      <template v-else>
+      <template v-else-if="gameMode === 'multi' && gameState === 'playing'">
         <div class="split-hud">
-          <div class="player-hud player1-hud">
-            <div class="hud-label">玩家1</div>
-            <div class="speed-display small">
-              <span class="speed-value">{{ Math.floor(player1Data.speed * 5) }}</span>
-              <span class="speed-unit">KM/H</span>
+          <div v-for="(data, index) in [player1Data, player2Data]" :key="index" class="player-hud">
+            <div>
+              <b>P{{ index + 1 }}</b> ·
+              {{ data.finished ? '已完赛' : data.currentLap + ' / ' + totalLaps + ' 圈' }}
             </div>
-            <div class="lap-info small">圈数: {{ player1Data.currentLap }}/{{ totalLaps }}</div>
+            <div class="speed-display">
+              <b>{{ Math.floor(Math.abs(data.speed) * 5) }}</b> KM/H
+            </div>
             <div v-if="raceConfig.mode !== 'item-battle'" class="split-meter">
-              <i :style="{ width: `${playerNitroPercent(player1Data, 1)}%` }"></i>
+              <i :style="{ width: playerNitroPercent(data, index + 1) + '%' }"></i>
             </div>
             <button
-              v-if="raceConfig.mode === 'item-battle'"
-              class="split-item-slot"
-              :disabled="!player1Data.heldItem"
-              aria-label="玩家1使用道具"
-              @click="useHeldItem(1)"
+              v-else
+              class="item-slot"
+              :disabled="!data.heldItem"
+              :aria-label="'玩家' + (index + 1) + '使用道具'"
+              @click="useHeldItem(index + 1)"
             >
-              <PackageOpen :size="16" /> {{ itemLabel(player1Data.heldItem) }}
-            </button>
-          </div>
-          <div class="player-hud player2-hud">
-            <div class="hud-label">玩家2</div>
-            <div class="speed-display small">
-              <span class="speed-value">{{ Math.floor(player2Data.speed * 5) }}</span>
-              <span class="speed-unit">KM/H</span>
-            </div>
-            <div class="lap-info small">圈数: {{ player2Data.currentLap }}/{{ totalLaps }}</div>
-            <div v-if="raceConfig.mode !== 'item-battle'" class="split-meter">
-              <i :style="{ width: `${playerNitroPercent(player2Data, 2)}%` }"></i>
-            </div>
-            <button
-              v-if="raceConfig.mode === 'item-battle'"
-              class="split-item-slot"
-              :disabled="!player2Data.heldItem"
-              aria-label="玩家2使用道具"
-              @click="useHeldItem(2)"
-            >
-              <PackageOpen :size="16" /> {{ itemLabel(player2Data.heldItem) }}
+              <PackageOpen :size="16" />{{ itemLabel(data.heldItem) }}
             </button>
           </div>
         </div>
@@ -367,7 +187,14 @@
         </div>
       </template>
 
-      <div class="minimap">
+      <div
+        v-if="gameState === 'playing' && countdownValue !== 0 && startFeedback"
+        class="start-feedback"
+        role="status"
+      >
+        {{ startFeedback }}
+      </div>
+      <div v-if="gameState === 'playing'" class="minimap">
         <canvas ref="minimapCanvas" width="150" height="150"></canvas>
       </div>
     </div>
@@ -394,7 +221,11 @@
     </div>
 
     <div
-      v-if="showTouchControls && (gameState === 'playing' || gameState === 'countdown')"
+      v-if="
+        gameMode === 'single' &&
+        showTouchControls &&
+        (gameState === 'playing' || gameState === 'countdown')
+      "
       class="mobile-controls"
     >
       <div class="control-left">
@@ -479,110 +310,160 @@
       </div>
     </div>
 
-    <div v-if="gameState === 'result'" class="game-result">
-      <h2>🏆 比赛结束</h2>
-      <div v-if="gameMode === 'multi'" class="winner-announce">
-        <span>{{ winner === 1 ? '玩家1' : '玩家2' }} 获胜!</span>
-      </div>
-      <div class="result-stats">
-        <div v-if="gameMode === 'single'">
-          <div class="result-item">
-            <span>名次</span>
-            <span class="final-rank">第 {{ rank }}/{{ totalRacers }} 名</span>
+    <RacePanel
+      v-if="gameState === 'result' && !assetLoading"
+      title="比赛结束"
+      class="game-result"
+      close-label="返回车库"
+      @close="quitGame"
+    >
+      <template #tools>
+        <button class="race-icon" aria-label="返回上一页" title="返回上一页" @click="goBack">
+          <LogOut :size="18" />
+        </button>
+      </template>
+      <div class="race-info">{{ raceLabel }}</div>
+      <template v-if="gameMode === 'single'">
+        <div class="finish">
+          <div>
+            <span>总用时</span
+            ><strong>{{ formatLap(gameTime + player1Data.penaltyTime, 2) }}</strong>
           </div>
-          <div class="result-item">
-            <span>总用时</span>
-            <span>{{ formatClock(gameTime + player1Data.penaltyTime) }}</span>
-          </div>
-          <div class="result-item">
-            <span>最佳圈速</span>
-            <span>{{
-              player1Data.bestLapTime > 0 ? formatLap(player1Data.bestLapTime) : '--'
-            }}</span>
-          </div>
-          <div class="result-item">
-            <span>最高时速</span>
-            <span>{{ Math.floor(maxSpeed * 5) }} KM/H</span>
-          </div>
-          <div class="result-item">
-            <span>技能使用</span>
-            <span>{{ skillsUsed }} 次</span>
-          </div>
-          <div class="result-item">
-            <span>总分</span>
-            <span class="final-score">{{ score }}</span>
-          </div>
-          <div v-if="player1Data.penaltyTime > 0" class="result-item">
-            <span>重置罚时</span>
-            <span>+{{ player1Data.penaltyTime.toFixed(1) }} 秒</span>
-          </div>
-          <div
-            v-if="ghostLap && raceConfig.mode === 'time-trial' && checkpointDelta !== null"
-            class="result-item"
-          >
-            <span>全程差距</span>
-            <span
-              >{{ checkpointDelta > 0 ? '+' : checkpointDelta < 0 ? '−' : ''
-              }}{{ formatDelta(checkpointDelta) }}</span
+          <div v-if="review">
+            <span>{{ ghostLap && checkpointDelta !== null ? '全程差距' : '奖牌' }}</span>
+            <strong
+              v-if="ghostLap && checkpointDelta !== null"
+              :class="{ slower: checkpointDelta > 0 }"
+              >{{ signedDelta(checkpointDelta) }}</strong
             >
+            <strong v-else>{{ medalLabel }}</strong>
           </div>
-          <div
-            v-if="raceConfig.mode === 'time-trial' && raceConfig.trackId !== 'random'"
-            class="result-item"
+          <div v-else>
+            <span>{{ player1Data.eliminated ? '已淘汰' : '名次' }}</span
+            ><strong>{{ rank }} / {{ totalRacers }}</strong>
+          </div>
+        </div>
+        <div v-if="review" class="review">
+          <div v-if="player1Data.penaltyTime > 0" class="warning">重置后本场不更新最佳录像</div>
+          <div v-else-if="bestReplayImproved" class="record-banner">
+            <Trophy :size="17" />刷新个人最佳全程
+          </div>
+          <div v-else-if="recordImproved" class="record-banner">刷新本车纪录</div>
+          <div class="review-row review-head">
+            <span>圈次</span><span>本次用时</span><span>较赛前最佳</span>
+          </div>
+          <div v-for="(lap, index) in review.laps" :key="index" class="review-row">
+            <b>第 {{ index + 1 }} 圈</b>
+            <span>{{ formatLap(lap.duration, 2) }}</span>
+            <span
+              :class="{
+                slower: lap.delta !== null && lap.delta > 0,
+                faster: lap.delta !== null && lap.delta < 0,
+              }"
+            >
+              {{ lap.delta === null ? '—' : signedDelta(lap.delta) }}
+            </span>
+          </div>
+          <button
+            v-if="review.loss && !player1Data.penaltyTime"
+            class="loss"
+            @click="openComparison(review.loss.index)"
           >
-            <span>奖牌</span>
-            <span class="final-medal">{{ medalLabel }}</span>
+            <span
+              >失时最多 · 第 {{ review.loss.lap }} 圈 S{{ review.loss.sector }}
+              <b>+{{ formatDelta(review.loss.delta) }}</b></span
+            >
+            <span><Play :size="14" fill="currentColor" />看赛前走线</span>
+          </button>
+        </div>
+        <div v-if="newUnlocks.length" class="record-banner unlock">
+          新外观 · {{ newUnlocks.join('、') }}
+        </div>
+        <div class="result-stats">
+          <div>
+            最佳圈速<b>{{
+              player1Data.bestLapTime > 0 ? formatLap(player1Data.bestLapTime, 2) : '—'
+            }}</b>
           </div>
-          <div v-if="bestReplayImproved" class="record-banner">刷新个人最佳全程</div>
-          <div v-else-if="recordImproved" class="record-banner">刷新个人纪录</div>
-          <div v-if="newUnlocks.length" class="unlock-banner">
-            新外观：{{ newUnlocks.join('、') }}
+          <div>
+            最高时速<b>{{ Math.floor(maxSpeed * 5) }} km/h</b>
           </div>
-          <div v-if="raceConfig.mode === 'championship'" class="championship-board">
-            <div v-for="(standing, index) in championshipStandings" :key="standing.racerId">
-              <b>{{ index + 1 }}</b>
-              <span>{{
-                standing.racerId === 'player' ? currentCar.name : `AI ${standing.racerId.slice(-1)}`
-              }}</span>
-              <strong>{{ standing.points }} 分</strong>
-            </div>
+          <div>
+            技能使用<b>{{ skillsUsed }} 次</b>
+          </div>
+          <div>
+            总分<b>{{ score }}</b>
+          </div>
+          <div v-if="player1Data.penaltyTime > 0">
+            重置罚时<b>+{{ player1Data.penaltyTime.toFixed(1) }} 秒</b>
+          </div>
+          <div v-if="review && ghostLap">
+            奖牌<b>{{ medalLabel }}</b>
           </div>
         </div>
-        <div v-else>
-          <div class="result-item">
-            <span>玩家1用时</span>
-            <span>{{ player1Data.finished ? formatClock(player1Data.finishTime) : '未完赛' }}</span>
-          </div>
-          <div class="result-item">
-            <span>玩家2用时</span>
-            <span>{{ player2Data.finished ? formatClock(player2Data.finishTime) : '未完赛' }}</span>
+        <div v-if="raceConfig.mode === 'championship'" class="championship-board">
+          <div
+            v-for="(standing, index) in championshipStandings"
+            :key="standing.racerId"
+            :class="{ faster: standing.racerId === 'player' }"
+          >
+            <b>{{ index + 1 }}</b>
+            <span>{{
+              standing.racerId === 'player' ? currentCar.name : 'AI ' + standing.racerId.slice(-1)
+            }}</span>
+            <strong>{{ standing.points }} 分</strong>
           </div>
         </div>
+      </template>
+      <div v-else class="finish">
+        <div v-for="(data, index) in [player1Data, player2Data]" :key="index">
+          <span>玩家 {{ index + 1 }} {{ winner === index + 1 ? ' · 获胜' : '' }}</span>
+          <strong :class="{ faster: winner === index + 1 }">{{
+            data.finished ? formatLap(data.finishTime, 2) : '未完赛'
+          }}</strong>
+        </div>
       </div>
-      <div class="result-buttons">
-        <button
-          v-if="raceConfig.mode === 'championship' && championshipRound < 2"
-          @click="advanceChampionship"
-        >
-          下一站
-        </button>
-        <button v-else-if="raceConfig.mode === 'championship'" @click="restartChampionship">
-          重跑锦标赛
-        </button>
-        <button v-else @click="startGame">
-          {{ raceConfig.mode === 'time-trial' && personal ? '挑战幽灵' : '同赛道重试' }}
-        </button>
-        <button v-if="raceConfig.mode === 'time-trial' && personal" @click="openReplay()">
-          个人最佳录像
-        </button>
-        <button @click="quitGame">返回菜单</button>
-        <button @click="goBack">返回上一页</button>
-      </div>
-    </div>
+
+      <template #footer>
+        <div class="result-buttons">
+          <button class="race-icon" aria-label="回到车库" title="返回车库" @click="quitGame">
+            <Warehouse :size="18" />
+          </button>
+          <button class="race-btn" @click="openRaceSetup">配置比赛</button>
+          <button v-if="review && personal" class="race-btn" @click="openReplay()">
+            <Play :size="15" />个人最佳录像
+          </button>
+          <button
+            v-if="
+              raceConfig.mode === 'championship' &&
+              championshipRound < CHAMPIONSHIP_TRACKS.length - 1
+            "
+            autofocus
+            class="race-primary"
+            @click="advanceChampionship"
+          >
+            下一站<ChevronsRight :size="20" />
+          </button>
+          <button
+            v-else-if="raceConfig.mode === 'championship'"
+            autofocus
+            class="race-primary"
+            @click="restartChampionship"
+          >
+            重跑锦标赛
+          </button>
+          <button v-else autofocus class="race-primary" @click="startGame">
+            <RotateCcw :size="17" />{{ review && personal ? '挑战幽灵' : '同赛道重试' }}
+          </button>
+        </div>
+      </template>
+    </RacePanel>
 
     <RacingSettingsPanel
-      v-model:open="settingsOpen"
+      v-if="settingsOpen"
+      :show-keys="showKeys"
       :settings="racingSettings"
+      @close="settingsOpen = false"
       @save="applySettings"
     />
   </div>
@@ -591,9 +472,25 @@
 <script setup lang="ts">
 import { shallowRef, ref, onMounted, onUnmounted, reactive, computed, watch } from 'vue'
 import * as THREE from 'three'
-import { ArrowLeft, ArrowRight, Gauge, Lock, Octagon, PackageOpen, Pause, Zap } from '@lucide/vue'
-import { formatClock } from '@/utils/common'
-import { useTrackedEffects } from '@/composables/useTrackedEffects'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Gauge,
+  Octagon,
+  PackageOpen,
+  Pause,
+  Zap,
+  ChevronsRight,
+  LogOut,
+  Play,
+  RotateCcw,
+  Settings,
+  Trophy,
+  Warehouse,
+} from '@lucide/vue'
+import { reviewTrial } from './trialReview'
+import { createRaceEffects } from './raceEffects'
+import { useRaceSelection } from './composables/useRaceSelection'
 import { useGameBack } from '@/apps/game-center/useGameBack'
 import {
   RACING_CARS,
@@ -637,16 +534,20 @@ import {
 } from './driving'
 import { usePersonalBests } from './composables/usePersonalBests'
 import ReplayControls from './components/ReplayControls.vue'
+import './racing-ui.css'
+import RacePanel from './components/RacePanel.vue'
+import RaceGarage from './components/RaceGarage.vue'
 import RaceSetup from './components/RaceSetup.vue'
 import RacingSettingsPanel from './components/RacingSettingsPanel.vue'
 import {
   TRACKS,
   getMedal,
-  normalizeRaceConfig,
+  CHAMPIONSHIP_TRACKS,
+  TIME_TRIAL_LAPS,
+  MODE_LABELS,
   type FixedTrackId,
   type LiveryId,
   type Medal,
-  type RaceConfig,
   type RacingSettings,
 } from './game'
 import {
@@ -687,25 +588,34 @@ import {
   ITEM_LABELS,
   LIVERY_LABELS,
   MEDAL_LABELS,
-  carTrait,
   formatLap,
+  displayKey,
   formatRaceDelta as formatDelta,
   itemLabel,
-  liveryOptionsFor,
 } from './presentation'
 
 const goBack = useGameBack()
-const gameContainer = ref<HTMLDivElement>()
 const gameCanvas = ref<HTMLCanvasElement>()
 const minimapCanvas = ref<HTMLCanvasElement>()
 
 const showRaceSetup = ref(false)
 const settingsOpen = ref(false)
+const showKeys = ref(false)
+function openSettings(keys: boolean) {
+  showKeys.value = keys
+  settingsOpen.value = true
+}
+
+function signedDelta(time: number) {
+  return (time >= 0.005 ? '+' : time <= -0.005 ? '−' : '') + formatDelta(time)
+}
+
 const assetLoading = ref(false)
 const assetLoadingProgress = ref(0)
 const assetLoadingLabel = ref('准备赛车资源')
 const showroomLoading = ref(true)
-const raceConfig = reactive<RaceConfig>(loadRaceConfig())
+const { config: raceConfig, select: selectRace, gameMode } = useRaceSelection(loadRaceConfig())
+let randomTrackSeed: number | undefined
 const racingSettings = reactive<RacingSettings>(loadRacingSettings())
 const racingSave = ref(loadRacingSave())
 const championshipRound = ref(0)
@@ -714,14 +624,14 @@ const recordImproved = ref(false)
 const bestReplayImproved = ref(false)
 const bests = usePersonalBests()
 const replay = shallowRef<GhostRace | null>(null)
+const replayFromResult = ref(false)
 const earnedMedal = ref<Medal>('none')
 const checkpointDelta = ref<number | null>(null)
 const incomingWarningUntil = ref(0)
 const startFeedback = ref('')
 const newUnlocks = ref<string[]>([])
 const activeTrackId = computed<FixedTrackId | 'random'>(() => {
-  if (raceConfig.mode === 'championship')
-    return (['forest', 'desert', 'snow'] as const)[championshipRound.value]
+  if (raceConfig.mode === 'championship') return CHAMPIONSHIP_TRACKS[championshipRound.value]
   return raceConfig.trackId
 })
 const personal = computed(() =>
@@ -733,6 +643,13 @@ watch([showRaceSetup, () => raceConfig.mode, activeTrackId], ([open, mode, track
 const activeTrack = computed(() =>
   activeTrackId.value === 'random' ? undefined : TRACKS[activeTrackId.value],
 )
+const raceLabel = computed(() =>
+  [
+    MODE_LABELS[raceConfig.mode].label,
+    activeTrack.value?.name ?? '无限赛道',
+    totalLaps.value + ' 圈',
+  ].join(' · '),
+)
 const activeTrackWidth = computed(() => activeTrack.value?.width ?? RACING_TRACK.WIDTH)
 const activeCheckpointCount = computed(
   () => activeTrack.value?.checkpoints ?? RACING_TRACK.CHECKPOINTS,
@@ -740,7 +657,6 @@ const activeCheckpointCount = computed(
 
 // 游戏状态
 const gameState = ref<'menu' | 'countdown' | 'playing' | 'paused' | 'result' | 'replay'>('menu')
-const gameMode = ref<'single' | 'multi'>('single')
 const selectedCar = ref(1)
 const selectedCar2 = ref(2)
 const speed = ref(0)
@@ -768,9 +684,6 @@ const nitroPercent = computed(() => {
 const driftLevelName = computed<DriftLevel>(() => driftLevel(player1Data.driftCharge))
 const driftLevelLabel = computed(() => DRIFT_LEVEL_LABELS[driftLevelName.value])
 const medalLabel = computed(() => MEDAL_LABELS[earnedMedal.value])
-const liveryOptions = computed(() =>
-  liveryOptionsFor(currentCar.value, racingSave.value.unlockedLiveries),
-)
 const heldItemLabel = computed(() =>
   player1Data.heldItem ? ITEM_LABELS[player1Data.heldItem] : '等待拾取',
 )
@@ -789,22 +702,15 @@ const currentCar = computed(() => getCarById(selectedCar.value) || cars[0])
 const currentCar2 = computed(() => getCarById(selectedCar2.value) || cars[1])
 
 function openRaceSetup() {
-  raceConfig.localPlayers = gameMode.value === 'multi' ? 2 : 1
-  if (raceConfig.localPlayers === 2 && !['quick', 'item-battle'].includes(raceConfig.mode)) {
-    raceConfig.mode = 'quick'
-  }
+  if (gameState.value !== 'menu') quitGame()
   showRaceSetup.value = true
-}
-
-function applyRaceConfig(value: RaceConfig) {
-  Object.assign(raceConfig, normalizeRaceConfig(value))
 }
 
 async function startConfiguredRace() {
   if (assetLoading.value) return
-  Object.assign(raceConfig, normalizeRaceConfig(raceConfig))
+  randomTrackSeed =
+    raceConfig.trackId === 'random' ? Math.floor(Math.random() * 2 ** 32) : undefined
   saveRaceConfig(raceConfig)
-  gameMode.value = raceConfig.localPlayers === 2 ? 'multi' : 'single'
   totalLaps.value = raceConfig.laps
   if (raceConfig.mode === 'championship') {
     championshipRound.value = 0
@@ -899,12 +805,18 @@ function createRaceCar(config: RacingCar, livery: LiveryId): CarMeshes {
 }
 
 // 选车 3D 展厅（仅菜单界面渲染，独立 renderer/场景，详见 ./showroom）
-// 注意：.game-menu 是 v-if，离开菜单时 showroomCanvas DOM 元素会被销毁，旧的
+// 注意：RaceGarage 是 v-if，离开菜单时 showroomCanvas DOM 元素会被销毁，旧的
 // renderer 还绑在那个已被卸载的 canvas 上，导致返回菜单后新 canvas 空白。
 // 所以 showroom 的生命周期跟 gameState==='menu' 绑定：进 menu 用当前 canvas 新建，
 // 离开 menu 立即 dispose 释放 WebGL 上下文（顺带也避免比赛期间双上下文共存）。
 const showroomCanvas = ref<HTMLCanvasElement>()
 let showroom: CarShowroom | null = null
+
+const menuCovered = computed(() => showRaceSetup.value || settingsOpen.value || assetLoading.value)
+watch(menuCovered, (covered) => {
+  if (covered) showroom?.stop()
+  else showroom?.start()
+})
 
 function ensureShowroom(): void {
   if (showroom || !showroomCanvas.value) return
@@ -914,7 +826,7 @@ function ensureShowroom(): void {
   showroom.setSlots(gameMode.value === 'multi' ? 2 : 1)
   showroom.setCar(0, currentCar.value)
   showroom.setCar(1, currentCar2.value)
-  showroom.start()
+  if (!menuCovered.value) showroom.start()
   void preloadCarModels(RACING_CARS.map((car) => car.id)).finally(() => {
     if (!racingDisposed && gameState.value === 'menu') showroomLoading.value = false
   })
@@ -947,9 +859,6 @@ watch(
 )
 watch(gameMode, (mode) => {
   showroom?.setSlots(mode === 'multi' ? 2 : 1)
-  raceConfig.localPlayers = mode === 'multi' ? 2 : 1
-  if (mode === 'multi' && !['quick', 'item-battle'].includes(raceConfig.mode))
-    raceConfig.mode = 'quick'
 })
 // 展厅只在菜单渲染：进 menu 用新 canvas 重建，离开 menu 释放。
 // flush: 'post' 让 watcher 在 Vue DOM 更新（v-if 挂载新 showroomCanvas）之后跑，
@@ -966,29 +875,13 @@ watch(
   { flush: 'post' },
 )
 
-// 切换车辆
-function prevCar(player: number) {
-  cycleCar(player === 1 ? selectedCar : selectedCar2, -1)
+function chooseCar(player: number, id: number) {
+  if (player === 1) selectedCar.value = id
+  else selectedCar2.value = id
 }
 
-function nextCar(player: number) {
-  cycleCar(player === 1 ? selectedCar : selectedCar2, 1)
-}
-
-// 触摸滑动选择赛车
-let touchStartX = 0
-function onCarTouchStart(e: TouchEvent) {
-  touchStartX = e.touches[0].clientX
-}
-function onCarTouchEnd(e: TouchEvent, player: number) {
-  const deltaX = e.changedTouches[0].clientX - touchStartX
-  if (Math.abs(deltaX) > 40) {
-    if (deltaX < 0) {
-      nextCar(player)
-    } else {
-      prevCar(player)
-    }
-  }
+function changeCar(player: number, direction: 1 | -1) {
+  cycleCar(player === 1 ? selectedCar : selectedCar2, direction)
 }
 
 // 玩家数据（PlayerData 类型与工厂已抽到 ./types）
@@ -1035,8 +928,9 @@ const { gamepadControls, pollGamepads } = useRacingGamepads({
     resetRacer(player === 1 ? player1Data : player2Data, player === 1 ? car1 : car2)
   },
   onPauseToggle() {
-    if (gameState.value === 'playing') pauseGame()
-    else if (gameState.value === 'paused') resumeGame()
+    if (settingsOpen.value || document.hidden) return
+    if (gameState.value === 'paused') resumeGame()
+    else pauseGame()
   },
   onGasStart: captureThrottle,
 })
@@ -1056,6 +950,8 @@ let animationId: number
 let ghostMesh: THREE.Group | null = null
 let activeGhost: GhostRace | null = null
 let raceLaps: GhostLap[] = []
+const trialSplits: number[] = []
+const review = shallowRef<ReturnType<typeof reviewTrial>>(null)
 const ghostLap = ref(0)
 const ghostFinished = ref(false)
 const ghostRecorder = new GhostRecorder()
@@ -1094,44 +990,52 @@ let lastCrashSoundAt = -10
 let cleanSegment = true
 const nearMissCooldown = new WeakMap<PlayerData, number>()
 
-const { trackInterval, trackTimeout, trackRaf, clearTrackedEffects } = useTrackedEffects()
-let magnetActive = false
-let magnetPlayerData: PlayerData | null = null
-let shieldActive = false
-let shieldMesh: THREE.Mesh | null = null
-let shieldPlayerData: PlayerData | null = null
+const effects = createRaceEffects()
+const shields = new Map<PlayerData, THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>>()
+const magnets = new Map<PlayerData, number>()
+let pausedAt = 0
 // 漂移相关常量见 RACING_DRIFT（config.ts）
 // 漂移痕迹
 const tireMarks: { mesh: THREE.Mesh; opacity: number; createdAt: number }[] = []
 let lastTireMarkTime = 0
 
-// 暂停游戏
+function clearInputs() {
+  Object.assign(keyboardControls, createRacingKeyboardControls())
+  for (const key of Object.keys(mobileControls) as MobileControl[]) mobileControls[key] = false
+}
+
 function pauseGame() {
-  if (gameState.value !== 'playing') return
+  if (gameState.value !== 'playing' && gameState.value !== 'countdown') return
+  pausedAt = performance.now()
+  clearInputs()
   gameState.value = 'paused'
   racingAudio.stopEngine()
-  if (animationId) {
-    cancelAnimationFrame(animationId)
-  }
 }
 
-// 继续游戏
 function resumeGame() {
-  if (gameState.value !== 'paused') return
-  gameState.value = 'playing'
-  if (gameMode.value === 'single') racingAudio.startEngine()
-  lastTime = performance.now()
-  gameLoop()
+  if (gameState.value !== 'paused' || settingsOpen.value || document.hidden) return
+  const now = performance.now()
+  const pausedFor = now - pausedAt
+  raceGoAt += pausedFor
+  for (const state of drives) {
+    if (state.throttleAt !== null) state.throttleAt += pausedFor
+  }
+  gameState.value = countdownValue.value > 0 ? 'countdown' : 'playing'
+  if (gameState.value === 'playing' && gameMode.value === 'single') racingAudio.startEngine()
+  lastTime = now
 }
 
-// 重新开始
-function restartGame() {
-  startGame()
+function onVisibilityChange() {
+  if (!document.hidden) return
+  if (gameState.value === 'replay') replayPlaying.value = false
+  else pauseGame()
 }
 
 // 退出游戏
 function quitGame() {
-  clearTrackedEffects()
+  effects.clear()
+  activeGhost = null
+  raceLaps = []
   gameState.value = 'menu'
   countdownValue.value = -1
   racingAudio.stopEngine()
@@ -1214,7 +1118,10 @@ function initScene() {
   scene.add(directionalLight)
 
   // 赛道 + 环境（路面 ribbon / 路缘石 / 门楼 / 收集物 / 装饰，见 ./track）
-  const trackBuild = buildTrack(scene, trackTheme, { itemMode: raceConfig.mode === 'item-battle' })
+  const trackBuild = buildTrack(scene, trackTheme, {
+    itemMode: raceConfig.mode === 'item-battle',
+    randomSeed: randomTrackSeed,
+  })
   trackPoints = trackBuild.trackPoints
   checkpoints = trackBuild.checkpoints
   gates = trackBuild.gates
@@ -1253,10 +1160,6 @@ function initScene() {
   ghostMesh = null
   ghostFlame = null
   ghostMaterials.length = 0
-  activeGhost = null
-  ghostLap.value = 0
-  ghostFinished.value = false
-  raceLaps = []
   if (replay.value) {
     aiCars = []
     for (const item of collectibles) item.mesh.visible = false
@@ -1358,10 +1261,12 @@ function resetRacer(data: PlayerData, mesh?: THREE.Group) {
   mesh.rotation.y = data.rotation
   combo.value = 0
   comboIdle.value = 0
-  if (data === player1Data) startFeedback.value = '已重置 · +2.5 秒'
-  trackTimeout(() => {
+  if (data === player1Data)
+    startFeedback.value =
+      raceConfig.mode === 'time-trial' ? '已重置 · +2.5 秒 · 本场不更新录像' : '已重置 · +2.5 秒'
+  effects.after(1.8, () => {
     if (startFeedback.value.startsWith('已重置')) startFeedback.value = ''
-  }, 1800)
+  })
 }
 
 function prepareGhost() {
@@ -1464,7 +1369,7 @@ function applyHit(target: PlayerData, multiplier: number): boolean {
   target.speed = result.speed
   target.shieldHits = result.shieldHits
   if (result.blocked) {
-    if (shieldPlayerData === target) deactivateShield()
+    deactivateShield(target)
     racingAudio.collect(4)
     return false
   }
@@ -1588,10 +1493,10 @@ function updateAIItems(delta: number) {
     ai.itemCooldown = 5 + Math.random() * 4
     if (ai.data.heldItem === 'missile') {
       incomingWarningUntil.value = Math.max(incomingWarningUntil.value, gameTime.value + 1.35)
-      trackTimeout(() => {
-        if (gameState.value !== 'playing' || !isRacerActive(ai.data)) return
+      effects.after(1.2, () => {
+        if (!isRacerActive(ai.data)) return
         launchMissileFrom(ai.mesh, player1Data)
-      }, 1200)
+      })
     } else if (ai.data.heldItem === 'jammer') {
       player1Data.jammedUntil = gameTime.value + 4
       player1Data.speed *= 0.86
@@ -1670,11 +1575,7 @@ function launchMissileFrom(
   const direction = new THREE.Vector3(0, 0, 1).applyQuaternion(sourceCar.quaternion)
   const missileSpeed = 96 // 赛道单位/秒，比赛车快
   let traveled = 0
-  let lastMissileFrame = performance.now()
-
-  const animateMissile = (now: number) => {
-    const missileDelta = Math.min((now - lastMissileFrame) / 1000, 0.05)
-    lastMissileFrame = now
+  effects.add((missileDelta) => {
     if (targetData && !isRacerActive(targetData)) targetData = null
     // 轻微追踪：每帧把方向朝目标修正 8%
     if (targetData) {
@@ -1706,62 +1607,54 @@ function launchMissileFrom(
         missileGeometry.dispose()
         missileMaterial.dispose()
         onResolved?.(hit)
-        return
+        return true
       }
     }
-    if (traveled < 120) {
-      trackRaf(animateMissile)
-    } else {
-      scene.remove(missile)
-      missileGeometry.dispose()
-      missileMaterial.dispose()
-      onResolved?.(false)
-    }
-  }
-  animateMissile(performance.now())
+    if (traveled < 120) return false
+    scene.remove(missile)
+    missileGeometry.dispose()
+    missileMaterial.dispose()
+    onResolved?.(false)
+    return true
+  })
 }
 
 function activateMagnet(playerData: PlayerData, duration: number) {
-  magnetActive = true
-  magnetPlayerData = playerData
+  magnets.set(playerData, gameTime.value + duration)
+}
 
-  const magnetInterval = trackInterval(() => {
-    if (!magnetActive || !magnetPlayerData) {
-      clearInterval(magnetInterval)
-      return
+function updatePowerups(delta: number) {
+  for (const [data, shield] of shields) {
+    if (gameTime.value >= data.shieldUntil) {
+      deactivateShield(data)
+      continue
     }
-    collectibles.forEach((item) => {
-      if (!item.collected) {
-        const distance = Math.sqrt(
-          Math.pow(magnetPlayerData!.position.x - item.mesh.position.x, 2) +
-            Math.pow(magnetPlayerData!.position.z - item.mesh.position.z, 2),
-        )
-        if (distance < 20) {
-          const speed = 0.5
-          const dx = magnetPlayerData!.position.x - item.mesh.position.x
-          const dz = magnetPlayerData!.position.z - item.mesh.position.z
-          item.mesh.position.x += (dx / distance) * speed
-          item.mesh.position.z += (dz / distance) * speed
-          if (distance < 3) {
-            const playerNum = magnetPlayerData === player1Data ? 1 : 2
-            const racerRank = racerRankFor(magnetPlayerData!)
-            collectTrackItem(item, magnetPlayerData!, playerNum, racerRank)
-          }
-        }
+    shield.position.set(data.position.x, 1.5, data.position.z)
+    shield.rotation.y += delta
+  }
+  for (const [data, until] of magnets) {
+    if (gameTime.value >= until || !isRacerActive(data)) {
+      magnets.delete(data)
+      continue
+    }
+    for (const item of collectibles) {
+      if (item.collected) continue
+      const dx = data.position.x - item.mesh.position.x
+      const dz = data.position.z - item.mesh.position.z
+      const distance = Math.hypot(dx, dz)
+      if (distance >= 20) continue
+      if (distance < 3) {
+        collectTrackItem(item, data, data === player1Data ? 1 : 2, racerRankFor(data))
+      } else {
+        item.mesh.position.x += (dx / distance) * 10 * delta
+        item.mesh.position.z += (dz / distance) * 10 * delta
       }
-    })
-  }, 50)
-
-  trackTimeout(() => {
-    magnetActive = false
-    magnetPlayerData = null
-    clearInterval(magnetInterval)
-  }, duration * 1000)
+    }
+  }
 }
 
 function activateShield(playerData: PlayerData, duration: number) {
-  shieldActive = true
-  shieldPlayerData = playerData
+  deactivateShield(playerData)
   playerData.shieldHits = 1
   playerData.shieldUntil = gameTime.value + duration
 
@@ -1774,38 +1667,21 @@ function activateShield(playerData: PlayerData, duration: number) {
     emissiveIntensity: 0.5,
     side: THREE.DoubleSide,
   })
-  shieldMesh = new THREE.Mesh(shieldGeometry, shieldMaterial)
-  scene.add(shieldMesh)
-
-  const shieldInterval = trackInterval(() => {
-    if (!shieldActive || !shieldMesh) {
-      clearInterval(shieldInterval)
-      return
-    }
-    shieldMesh.position.set(playerData.position.x, 1.5, playerData.position.z)
-    shieldMesh.rotation.y += 0.05
-  }, 50)
-
-  trackTimeout(() => {
-    if (shieldPlayerData === playerData) deactivateShield()
-    clearInterval(shieldInterval)
-  }, duration * 1000)
+  const shield = new THREE.Mesh(shieldGeometry, shieldMaterial)
+  shield.position.set(playerData.position.x, 1.5, playerData.position.z)
+  shields.set(playerData, shield)
+  scene.add(shield)
 }
 
-function deactivateShield() {
-  if (shieldPlayerData) {
-    shieldPlayerData.shieldHits = 0
-    shieldPlayerData.shieldUntil = 0
-  }
-  shieldActive = false
-  shieldPlayerData = null
-  if (shieldMesh) {
-    scene.remove(shieldMesh)
-    const material = shieldMesh.material as THREE.Material
-    shieldMesh.geometry.dispose()
-    material.dispose()
-    shieldMesh = null
-  }
+function deactivateShield(data: PlayerData) {
+  data.shieldHits = 0
+  data.shieldUntil = 0
+  const shield = shields.get(data)
+  if (!shield) return
+  shield.removeFromParent()
+  shield.geometry.dispose()
+  shield.material.dispose()
+  shields.delete(data)
 }
 
 function getSelectedCarData(player: number): RacingCar | undefined {
@@ -1823,8 +1699,8 @@ function updateMinimap() {
   if (!ctx) return
 
   ctx.clearRect(0, 0, 150, 150)
-  ctx.strokeStyle = '#666'
-  ctx.lineWidth = 2
+  ctx.strokeStyle = '#b6c4d9'
+  ctx.lineWidth = 4
   ctx.beginPath()
   trackPoints.forEach((point, index) => {
     const x = (point.x / 200) * 150 + 75
@@ -1897,7 +1773,7 @@ function updateMinimap() {
 // 创建漂移痕迹（几何体全局共享；材质每条独立——淡出需要各自 opacity，移除时必须 dispose）
 let tireMarkGeometry: THREE.PlaneGeometry | null = null
 function createTireMark(x: number, z: number, rotation: number) {
-  const now = performance.now() / 1000
+  const now = gameTime.value
   if (now - lastTireMarkTime < RACING_DRIFT.TIRE_MARK_INTERVAL) return
   lastTireMarkTime = now
 
@@ -1935,7 +1811,7 @@ function removeTireMark(index: number) {
 
 // 更新漂移痕迹（淡出效果）
 function updateTireMarks() {
-  const now = performance.now() / 1000
+  const now = gameTime.value
   for (let i = tireMarks.length - 1; i >= 0; i--) {
     const mark = tireMarks[i]
     const age = now - mark.createdAt
@@ -1977,17 +1853,6 @@ function updatePlayer(
   delta: number,
 ) {
   if (playerData.eliminated || playerData.finished) return
-  if (
-    playerData.shieldHits > 0 &&
-    playerData.shieldUntil > 0 &&
-    gameTime.value >= playerData.shieldUntil
-  ) {
-    if (shieldPlayerData === playerData) deactivateShield()
-    else {
-      playerData.shieldHits = 0
-      playerData.shieldUntil = 0
-    }
-  }
   const carData = getSelectedCarData(playerNum) || RACING_CARS[0]
   const state = drives[playerNum - 1]
   const {
@@ -2071,6 +1936,7 @@ function updatePlayer(
       if (cleanSegment && checkpointIndex > 0) awardTechnique(120, 5)
       cleanSegment = true
     }
+    if (timed) trialSplits.push(gameTime.value + playerData.penaltyTime)
     if (timed && activeGhost) {
       const split = (playerData.currentLap - 1) * checkpoints.length + checkpointIndex
       checkpointDelta.value = gameTime.value + playerData.penaltyTime - activeGhost.splits[split]
@@ -2183,6 +2049,9 @@ function finishSingleRace() {
         (a) => !a.data.eliminated && a.data.finished && a.data.finishTime < player1Data.finishTime,
       ).length
   }
+  if (raceConfig.mode === 'time-trial') {
+    review.value = reviewTrial(trialSplits, checkpoints.length, activeGhost?.splits)
+  }
   finalizeProgress()
   racingAudio.stopEngine()
   racingAudio.finish(rank.value === 1)
@@ -2204,7 +2073,7 @@ function finalizeProgress() {
       trackId: activeTrackId.value,
       carId: selectedCar.value,
       bestLap: player1Data.bestLapTime,
-      bestTotal: gameTime.value + player1Data.penaltyTime,
+      bestTotal: raceLaps.length === TIME_TRIAL_LAPS ? gameTime.value : 0,
       medal: earnedMedal.value,
     })
     racingSave.value = result.save
@@ -2228,7 +2097,10 @@ function finalizeProgress() {
       if (index === 0) standing.wins++
     })
     championshipStandings.value = sortChampionship(championshipStandings.value)
-    if (championshipRound.value === 2 && championshipStandings.value[0]?.racerId === 'player') {
+    if (
+      championshipRound.value === CHAMPIONSHIP_TRACKS.length - 1 &&
+      championshipStandings.value[0]?.racerId === 'player'
+    ) {
       racingSave.value.championshipWins++
       racingSave.value = applyUnlocks(racingSave.value)
     }
@@ -2267,22 +2139,24 @@ function restartChampionship() {
   startGame()
 }
 
-async function openReplay() {
-  if (raceConfig.mode !== 'time-trial' || !personal.value || assetLoading.value) return
-  replay.value = personal.value
+function openComparison(index: number) {
+  if (activeGhost) void openReplay(activeGhost, activeGhost.splits[index - 1] ?? 0)
+}
+
+async function openReplay(run = personal.value, at = 0) {
+  if (raceConfig.mode !== 'time-trial' || !run || assetLoading.value) return
+  replayFromResult.value = gameState.value === 'result'
+  replay.value = run
   if (!(await prepareAssets())) return
-  clearTrackedEffects()
+  effects.clear()
   cancelAnimationFrame(animationId)
   cameraShake = 0
   boosting.value = false
-  gameTime.value = 0
-  player1Data.jammedUntil = 0
   initScene()
-  placeRacersOnGrid()
   gameState.value = 'replay'
   replayRate.value = 1
   replayPlaying.value = true
-  seekReplay(0)
+  seekReplay(at)
   animationId = requestAnimationFrame(replayLoop)
 }
 
@@ -2304,8 +2178,12 @@ function toggleReplay() {
 function exitReplay() {
   replayPlaying.value = false
   replay.value = null
-  quitGame()
-  showRaceSetup.value = true
+  if (replayFromResult.value) {
+    cancelAnimationFrame(animationId)
+    gameState.value = 'result'
+  } else {
+    openRaceSetup()
+  }
 }
 
 function replayLoop(now: number) {
@@ -2319,10 +2197,6 @@ function replayLoop(now: number) {
     if (replayTime.value >= run.duration) replayPlaying.value = false
   }
   const frame = interpolateGhost(run.frames, replayTime.value)!
-  player1Data.position.x = frame.x
-  player1Data.position.z = frame.z
-  player1Data.rotation = frame.rotation
-  player1Data.speed = frame.speed
   car1.position.set(frame.x, 0, frame.z)
   car1.rotation.y = frame.rotation
   if (nitroFlame1) nitroFlame1.visible = Boolean(frame.boosting)
@@ -2333,7 +2207,11 @@ function replayLoop(now: number) {
     gate.barMaterial.emissiveIntensity = i === sector ? 1 : 0.2
     gate.pillarMaterial.emissiveIntensity = i === sector ? 1 : 0.2
   })
-  updateCameraSingle(delta * replayRate.value)
+  updateCameraSingle(delta * replayRate.value, {
+    position: frame,
+    rotation: frame.rotation,
+    speed: frame.speed,
+  })
   renderer.render(scene, camera)
   animationId = requestAnimationFrame(replayLoop)
 }
@@ -2369,8 +2247,10 @@ function finishMultiRace() {
 }
 
 /** 平滑跟随相机：滞后跟随 + FOV 随速度拉伸 + 碰撞震动。 */
-function updateCameraSingle(delta: number) {
-  const p = player1Data
+function updateCameraSingle(
+  delta: number,
+  p: Pick<PlayerData, 'position' | 'rotation' | 'speed'> = player1Data,
+) {
   const desired = new THREE.Vector3(
     p.position.x - Math.sin(p.rotation) * RACING_CAMERA.OFFSET_BACK,
     RACING_CAMERA.OFFSET_Y,
@@ -2483,7 +2363,14 @@ function startGame() {
     animationId = 0
   }
 
+  activeGhost = null
+  ghostLap.value = 0
+  ghostFinished.value = false
+  raceLaps = []
+  trialSplits.length = 0
+  review.value = null
   gameTime.value = 0
+  speed.value = 0
   multiFinishDeadline.value = 0
   totalLaps.value = raceConfig.laps
   currentLap.value = 1
@@ -2496,12 +2383,9 @@ function startGame() {
   rank.value = 1
   previousRank.value = 1
   boosting.value = false
-  magnetActive = false
-  magnetPlayerData = null
-  shieldActive = false
-  shieldPlayerData = null
-  // 护盾网格仍挂在旧场景里，由 initScene 的 disposeObject 统一释放
-  shieldMesh = null
+  magnets.clear()
+  shields.clear()
+  clearInputs()
   carCollisionCooldown = 0
   cameraShake = 0
   lastCrashSoundAt = -10
@@ -2532,7 +2416,7 @@ function startGame() {
   }
   tireMarks.length = 0
   lastTireMarkTime = 0
-  clearTrackedEffects()
+  effects.clear()
 
   initScene()
   placeRacersOnGrid()
@@ -2555,54 +2439,44 @@ function startGame() {
     racingSettings.effectsVolume,
   )
   racingAudio.countBeep(false)
-  raceGoAt = performance.now() + 3000
-
+  // 首次编译着色器可能很耗时，首帧完成后再计满三秒。
+  raceGoAt = 0
   lastTime = performance.now()
   gameLoop()
+  raceGoAt = performance.now() + 3000
+}
 
-  let count = 3
-  const countdownInterval = trackInterval(() => {
-    // 倒计时中退出/重开则作废
-    if (gameState.value !== 'countdown') {
-      clearInterval(countdownInterval)
-      return
-    }
-    count--
-    if (count > 0) {
-      countdownValue.value = count
-      racingAudio.countBeep(false)
-    } else {
-      clearInterval(countdownInterval)
-      countdownValue.value = 0
-      racingAudio.countBeep(true)
-      gameState.value = 'playing'
-      if (gameMode.value === 'single') racingAudio.startEngine()
-      const labels = ['', '']
-      const cars =
-        gameMode.value === 'multi' ? [currentCar.value, currentCar2.value] : [currentCar.value]
-      cars.forEach((car, index) => {
-        trackTimeout(() => {
-          const result = resolveStart(
-            index ? player2Data : player1Data,
-            car,
-            drives[index],
-            raceGoAt,
-            gameTime.value,
-          )
-          if (result === 'normal') return
-          labels[index] =
-            (cars.length === 2 ? 'P' + (index + 1) + ' ' : '') +
-            (result === 'perfect' ? '完美起步' : '起步过早')
-          startFeedback.value = labels.filter(Boolean).join(' · ')
-        }, car.perfectStartWindow * 1000)
-      })
-      // GO 显示 0.9 秒后隐藏
-      trackTimeout(() => {
-        if (countdownValue.value === 0) countdownValue.value = -1
-        startFeedback.value = ''
-      }, 900)
-    }
-  }, 1000)
+function updateCountdown(now: number) {
+  const count = Math.max(0, Math.ceil((raceGoAt - now) / 1000))
+  if (count === countdownValue.value) return
+  countdownValue.value = count
+  racingAudio.countBeep(count === 0)
+  if (count > 0) return
+  gameState.value = 'playing'
+  if (gameMode.value === 'single') racingAudio.startEngine()
+  const labels = ['', '']
+  const cars =
+    gameMode.value === 'multi' ? [currentCar.value, currentCar2.value] : [currentCar.value]
+  cars.forEach((car, index) => {
+    effects.after(car.perfectStartWindow, () => {
+      const result = resolveStart(
+        index ? player2Data : player1Data,
+        car,
+        drives[index],
+        raceGoAt,
+        gameTime.value,
+      )
+      if (result === 'normal') return
+      labels[index] =
+        (cars.length === 2 ? 'P' + (index + 1) + ' ' : '') +
+        (result === 'perfect' ? '完美起步' : '起步过早')
+      startFeedback.value = labels.filter(Boolean).join(' · ')
+    })
+  })
+  effects.after(0.9, () => {
+    countdownValue.value = -1
+    if (!startFeedback.value.startsWith('已重置')) startFeedback.value = ''
+  })
 }
 
 let lastTime = 0
@@ -2622,18 +2496,21 @@ function readControls(player: 1 | 2): DriveInput {
 }
 
 function gameLoop() {
-  if (gameState.value !== 'playing' && gameState.value !== 'countdown') return
-
+  if (!['playing', 'countdown', 'paused'].includes(gameState.value)) return
   animationId = requestAnimationFrame(gameLoop)
+  // 暂停时只轮询手柄的继续操作，场景、道具和比赛时间都冻结。
+  pollGamepads()
+  if (gameState.value === 'paused') return
   const now = performance.now()
-  // clamp 大步长，防止切后台回来一帧飞出赛道
   const delta = Math.min((now - lastTime) / 1000, 0.05)
   lastTime = now
   const running = gameState.value === 'playing'
-  pollGamepads()
+  if (!running && raceGoAt) updateCountdown(now)
 
   if (running) {
     gameTime.value += delta
+    effects.tick(delta)
+    if (raceConfig.mode === 'item-battle') updatePowerups(delta)
     lapTime.value = gameTime.value - player1Data.lapStartTime
 
     const comboState = tickCombo({ value: combo.value, idle: comboIdle.value }, delta)
@@ -2753,9 +2630,10 @@ const { onKeyDown: handleKeyDown, onKeyUp: handleKeyUp } = createRacingKeyboardH
   settings: racingSettings,
   controls: keyboardControls,
   getGameState: () => gameState.value,
+  isPanelOpen: () => menuCovered.value,
   getGameMode: () => gameMode.value,
-  onMenuPreviousCar: () => prevCar(1),
-  onMenuNextCar: () => nextCar(1),
+  onMenuPreviousCar: () => changeCar(1, -1),
+  onMenuNextCar: () => changeCar(1, 1),
   onGasStart: captureThrottle,
   onAction: onActionPress,
   onReset(player) {
@@ -2777,6 +2655,8 @@ onMounted(() => {
   racingDisposed = false
   window.addEventListener('keydown', handleKeyDown)
   window.addEventListener('keyup', handleKeyUp)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('blur', clearInputs)
   window.addEventListener('resize', handleResize)
   // 初始就是菜单界面，直接搭建展厅并开始渲染
   ensureShowroom()
@@ -2786,13 +2666,15 @@ onUnmounted(() => {
   racingDisposed = true
   window.removeEventListener('keydown', handleKeyDown)
   window.removeEventListener('keyup', handleKeyUp)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('blur', clearInputs)
   window.removeEventListener('resize', handleResize)
   disposeShowroom()
   if (animationId) {
     cancelAnimationFrame(animationId)
   }
   // 清理所有被跟踪的定时器 / 动画帧（磁铁、护盾、氮气、连击、导弹、倒计时等）
-  clearTrackedEffects()
+  effects.clear()
   racingAudio.dispose()
   particles?.dispose()
   if (scene) {
@@ -2811,1015 +2693,453 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* 局部设计 token：集中重复颜色字面量，不改观感 */
 .racing-game {
-  --racing-accent: #ff6b6b;
-  --racing-accent-rgb: 255, 107, 107;
-  --racing-accent-2: #ff8e53;
-  --racing-gold: #ffd700;
-
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  inset: 0;
   overflow: hidden;
-  background: #000;
+  background: #070e19;
 }
-
 canvas {
-  width: 100%;
-  height: 100%;
-}
-
-/* 返回按钮（位于顶部条内，随文档流，不悬浮压内容） */
-.back-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 18px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
-  color: var(--text-inverse);
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.3s;
-  backdrop-filter: blur(8px);
-  flex-shrink: 0;
-}
-
-.back-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: var(--racing-accent);
-  box-shadow: 0 0 14px rgba(var(--racing-accent-rgb), 0.3);
-}
-
-/* 游戏菜单：全屏 3D 展厅 + 悬浮 UI（顶部条 / 底部坞站） */
-.game-menu {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background:
-    radial-gradient(ellipse at 50% -10%, rgba(90, 120, 255, 0.18) 0%, transparent 55%),
-    linear-gradient(135deg, #101223 0%, #141a35 55%, #0b0d1f 100%);
-  z-index: 10;
-  overflow: hidden;
-}
-
-/* 顶部条：返回 + 标题 + 模式切换，三栏布局 */
-.menu-topbar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 16px 20px;
-}
-
-.menu-title {
-  flex: 1;
-  text-align: center;
-  min-width: 0;
-}
-
-.menu-title h1 {
-  font-size: var(--font-size-5xl);
-  letter-spacing: 4px;
-  background: linear-gradient(90deg, #ff6b6b, #ffd700, #7f9dff, #ff6b6b);
-  background-size: 300% auto;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: title-shine 5s linear infinite;
-  filter: drop-shadow(0 0 16px rgba(255, 107, 107, 0.35));
-}
-
-.menu-title .subtitle {
-  color: var(--text-muted);
-  font-size: var(--font-size-small);
-  letter-spacing: 1px;
-  margin-top: 2px;
-}
-
-/* 模式切换：分段控件 */
-.mode-seg {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(10px);
-  flex-shrink: 0;
-}
-
-.seg-btn {
-  padding: 8px 18px;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: all 0.25s;
-}
-
-.seg-btn:hover {
-  color: var(--text-inverse);
-}
-
-.seg-btn.active {
-  background: linear-gradient(135deg, var(--racing-accent), var(--racing-accent-2));
-  color: var(--text-inverse);
-  box-shadow: 0 0 14px rgba(var(--racing-accent-rgb), 0.45);
-}
-
-/* 屏幕两侧换车大箭头 */
-.edge-btn {
-  position: absolute;
-  top: 42%;
-  z-index: 3;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(8px);
-  color: var(--text-inverse);
-  font-size: var(--font-size-5xl);
-  line-height: 1;
-  cursor: pointer;
-  transition: all 0.25s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.edge-btn.prev {
-  left: 22px;
-}
-
-.edge-btn.next {
-  right: 22px;
-}
-
-.edge-btn:hover {
-  background: rgba(var(--racing-accent-rgb), 0.25);
-  border-color: var(--racing-accent);
-  box-shadow: 0 0 18px rgba(var(--racing-accent-rgb), 0.45);
-  transform: scale(1.08);
-}
-
-/* 暗角：视线聚焦中央展台 */
-.menu-vignette {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background: radial-gradient(ellipse at 50% 42%, transparent 42%, rgba(5, 7, 18, 0.72) 100%);
-}
-
-/* 底部玻璃坞站 */
-.menu-dock {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  padding: 18px 20px 16px;
-  background: linear-gradient(180deg, rgba(12, 15, 32, 0.55), rgba(8, 10, 24, 0.88));
-  border-top: 1px solid rgba(130, 160, 255, 0.18);
-  backdrop-filter: blur(18px);
-}
-
-.dock-grid {
-  display: flex;
-  justify-content: center;
-  gap: 32px;
-  width: 100%;
-  max-width: 680px;
-}
-
-.dock-grid.multi .dock-car {
-  flex: 1;
-  min-width: 0;
-}
-
-.dock-car {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-
-.dock-car-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.car-big-name {
-  font-size: var(--font-size-4xl);
-  letter-spacing: 3px;
-  color: var(--text-inverse);
-}
-
-.mini-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-inverse);
-  font-size: var(--font-size-title-lg);
-  line-height: 1;
-  cursor: pointer;
-  transition: all 0.25s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.mini-btn:hover {
-  background: rgba(var(--racing-accent-rgb), 0.25);
-  border-color: var(--racing-accent);
-}
-
-/* 动态背景层：网格漂移 + 光晕漂浮，全部纯 CSS 合成 */
-.menu-bg {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.menu-grid {
-  position: absolute;
-  inset: -60px;
-  background-image:
-    linear-gradient(rgba(100, 140, 255, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(100, 140, 255, 0.08) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: radial-gradient(ellipse at 50% 45%, black 25%, transparent 72%);
-  -webkit-mask-image: radial-gradient(ellipse at 50% 45%, black 25%, transparent 72%);
-  animation: grid-drift 16s linear infinite;
-}
-
-@keyframes grid-drift {
-  from {
-    transform: translate(0, 0);
-  }
-  to {
-    transform: translate(44px, 44px);
-  }
-}
-
-.menu-orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(70px);
-  opacity: 0.5;
-}
-
-.orb-a {
-  width: 340px;
-  height: 340px;
-  left: -80px;
-  top: -60px;
-  background: rgba(255, 107, 107, 0.35);
-  animation: orb-float-a 13s ease-in-out infinite;
-}
-
-.orb-b {
-  width: 420px;
-  height: 420px;
-  right: -120px;
-  top: 20%;
-  background: rgba(80, 120, 255, 0.32);
-  animation: orb-float-b 17s ease-in-out infinite;
-}
-
-.orb-c {
-  width: 260px;
-  height: 260px;
-  left: 30%;
-  bottom: -100px;
-  background: rgba(255, 215, 0, 0.16);
-  animation: orb-float-c 15s ease-in-out infinite;
-}
-
-@keyframes orb-float-a {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(60px, 40px) scale(1.15);
-  }
-}
-
-@keyframes orb-float-b {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(-70px, -30px) scale(1.1);
-  }
-}
-
-@keyframes orb-float-c {
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-  50% {
-    transform: translate(-40px, -50px) scale(1.2);
-  }
-}
-
-@keyframes title-shine {
-  to {
-    background-position: 300% center;
-  }
-}
-
-/* 全屏 3D 展厅画布 */
-.showroom-canvas {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
   display: block;
-}
-
-.showroom-loading {
-  position: absolute;
-  top: 42%;
-  left: 50%;
-  z-index: 4;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-  color: rgba(244, 247, 255, 0.84);
-  background: rgba(10, 12, 28, 0.58);
-  backdrop-filter: blur(10px);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-}
-
-.showroom-loading span {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.22);
-  border-top-color: #ff9277;
-  border-radius: 50%;
-  animation: showroom-spin 0.75s linear infinite;
-}
-
-.showroom-loading strong {
-  font-size: var(--font-size-control);
-  letter-spacing: 0.08em;
-}
-
-@keyframes showroom-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.car-trait {
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-size: var(--font-size-small);
-  font-weight: 600;
-  color: var(--text-inverse);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-}
-
-.car-stats {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 250px;
-}
-
-.car-perk {
-  width: min(330px, 90vw);
-  margin: 7px 0 0;
-  color: #aeb6ca;
-  font-size: var(--font-size-small);
-  text-align: center;
-}
-
-.stat {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.stat span {
-  color: var(--text-muted);
-  font-size: var(--font-size-body);
-  min-width: 35px;
-}
-
-.stat-value {
-  color: var(--racing-accent) !important;
-  font-weight: bold;
-}
-
-.stat-bar {
-  flex: 1;
-  height: 8px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.stat-bar div {
+  width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, var(--racing-accent), var(--racing-accent-2));
-  border-radius: 4px;
-  transition: width 0.3s;
 }
-
-.car-dots {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  margin-top: 15px;
-}
-
-.dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.3);
-  border: 1px solid transparent;
-  cursor: pointer;
-  transition: all 0.3s;
-}
-
-.dot.active {
-  background: var(--racing-accent);
-  transform: scale(1.2);
-}
-
-.start-btn {
-  padding: 14px 50px;
-  font-size: var(--font-size-heading);
-  font-weight: 600;
-  letter-spacing: 2px;
-  background: linear-gradient(
-    135deg,
-    var(--racing-accent) 0%,
-    var(--racing-accent-2) 50%,
-    var(--racing-accent) 100%
-  );
-  background-size: 200% auto;
-  color: var(--text-inverse);
-  border: none;
-  border-radius: 50px;
-  cursor: pointer;
-  transition:
-    transform 0.3s,
-    box-shadow 0.3s;
-  margin-bottom: 0;
-  animation:
-    start-btn-flow 3s linear infinite,
-    start-btn-pulse 2.2s ease-in-out infinite;
-}
-
-@keyframes start-btn-flow {
-  to {
-    background-position: 200% center;
-  }
-}
-
-@keyframes start-btn-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 16px rgba(var(--racing-accent-rgb), 0.35);
-  }
-  50% {
-    box-shadow: 0 0 32px rgba(var(--racing-accent-rgb), 0.6);
-  }
-}
-
-.start-btn:hover {
-  transform: scale(1.05);
-  box-shadow: 0 0 40px rgba(var(--racing-accent-rgb), 0.7);
-}
-
-.controls-hint {
-  color: var(--text-dim);
-  font-size: var(--font-size-body);
-  text-align: center;
-}
-
-/* 暂停菜单 */
 .pause-menu {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  --panel-width: 406px;
+}
+.game-result {
+  --panel-width: 680px;
+}
+.race-info {
+  color: var(--race-muted);
+  font-weight: 600;
+  font-size: var(--font-size-control);
+  text-align: center;
+}
+.pause-buttons {
+  display: grid;
+  gap: 9px;
+  margin-top: 20px;
+}
+.pause-buttons button {
+  min-height: 46px;
+}
+.finish {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  text-align: center;
+  margin: 18px 0;
+  gap: 12px;
+}
+.finish span,
+.result-stats {
+  font-size: var(--font-size-small);
+  color: var(--race-muted);
+}
+.finish strong {
+  display: block;
+  font-style: italic;
+  font-size: clamp(var(--font-size-heading), 5vw, var(--font-size-6xl));
+  font-weight: 900;
+}
+.finish strong:not(.slower),
+.faster,
+.record-banner {
+  color: var(--race-lime);
+}
+.slower,
+.warning,
+.loss b {
+  color: #ff997c;
+}
+.warning,
+.record-banner {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.8);
-  z-index: 20;
+  gap: 8px;
+  padding: 8px 0;
+  background: var(--race-surface);
+  border-radius: 7px;
+  margin-bottom: 12px;
+  font-weight: 700;
 }
-
-.pause-content {
-  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
-  border-radius: 20px;
-  padding: 40px;
-  text-align: center;
-  border: 2px solid rgba(255, 255, 255, 0.1);
+.review-row,
+.championship-board > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  padding: 7px 12px;
+  text-align: right;
+  border-bottom: 1px solid var(--race-line);
 }
-
-.pause-content h2 {
-  color: var(--text-inverse);
-  font-size: var(--font-size-6xl);
-  margin-bottom: 30px;
+.review-row > :first-child,
+.championship-board > div {
+  text-align: left;
 }
-
-.pause-buttons {
+.championship-board > div {
+  grid-template-columns: 36px 1fr auto;
+}
+.review-head {
+  font-size: var(--font-size-small);
+  color: var(--race-muted);
+}
+.loss {
   display: flex;
-  flex-direction: column;
-  gap: 15px;
-}
-
-.pause-buttons button {
-  padding: 15px 40px;
-  font-size: var(--font-size-title-lg);
-  border: none;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.3s;
-}
-
-.pause-buttons button:first-child {
-  background: linear-gradient(135deg, var(--racing-accent) 0%, var(--racing-accent-2) 100%);
-  color: var(--text-inverse);
-}
-
-.pause-buttons button:nth-child(2) {
-  background: rgba(255, 255, 255, 0.15);
-  color: var(--text-inverse);
-}
-
-.pause-buttons button:nth-child(3) {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--text-secondary);
-}
-
-.pause-buttons button:last-child {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-muted);
-}
-
-.pause-buttons button:hover {
-  transform: scale(1.05);
-}
-
-/* 游戏HUD */
-.game-hud {
-  position: absolute;
-  top: 0;
-  left: 0;
   width: 100%;
-  height: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #83ddff0e;
+  color: var(--race-blue);
+  padding: 12px;
+  border-radius: 8px;
+  font-weight: 700;
+  margin-top: 12px;
+}
+.loss span:last-child {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.loss:hover {
+  background: #83ddff20;
+}
+.unlock {
+  margin: 12px 0 0;
+}
+.result-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  padding: 14px 0 0;
+  text-align: center;
+}
+.result-stats:has(> div:nth-child(5)) {
+  grid-template-columns: repeat(3, 1fr);
+}
+.result-stats b {
+  display: block;
+  color: white;
+  font-size: var(--font-size-control);
+}
+.result-buttons {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+.result-buttons .race-primary {
+  margin-left: auto;
+}
+@media (max-width: 620px) {
+  .result-buttons {
+    display: grid;
+    grid-template-columns: auto 1fr 1.4fr;
+  }
+  .result-buttons .race-primary {
+    grid-column: 1/-1;
+    width: 100%;
+  }
+  .result-buttons .race-btn:nth-last-child(2):nth-child(2) {
+    grid-column: 2/-1;
+  }
+  .result-buttons .race-btn,
+  .loss,
+  .review-row {
+    font-size: var(--font-size-small);
+    padding-inline: 5px;
+  }
+  .result-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .result-stats b {
+    font-size: var(--font-size-small);
+  }
+}
+@media (max-height: 500px) {
+  .pause-menu {
+    --panel-width: 500px;
+  }
+  .pause-buttons {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .pause-buttons button {
+    min-height: 40px;
+  }
+  .pause-buttons .race-primary {
+    grid-column: 1/-1;
+  }
+  .finish {
+    margin-block: 8px;
+  }
+}
+
+.game-hud {
+  --pad: clamp(12px, 2vw, 28px);
+  position: absolute;
+  inset: 0;
   pointer-events: none;
   z-index: 5;
+  color: var(--race-text);
+  font-size: var(--font-size-body);
+  font-weight: 700;
 }
-
-/* 暂停按钮 */
+.large-text .game-hud {
+  font-size: var(--font-size-title);
+}
+.pause-btn,
+.hud-top,
+.race-tech-bar,
+.player-hud,
+.minimap,
+.last-lap {
+  background: var(--race-glass);
+  border: 1px solid #ffffff33;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px #0002;
+}
 .pause-btn {
   position: absolute;
-  top: 15px;
-  left: 15px;
-  width: auto;
-  min-width: 44px;
-  height: 44px;
-  padding: 0 10px;
-  gap: 5px;
-  border-radius: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  background: rgba(0, 0, 0, 0.5);
-  color: var(--text-inverse);
-  font-size: var(--font-size-heading);
-  cursor: pointer;
+  left: var(--pad);
+  top: var(--pad);
   pointer-events: auto;
-  transition: all 0.3s;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  min-height: 50px;
+  width: 46px;
 }
-
-.pause-btn span {
-  font-size: var(--font-size-meta);
-  font-weight: 800;
-}
-
 .pause-btn:hover {
-  background: rgba(0, 0, 0, 0.7);
-  border-color: var(--racing-accent);
+  background: #18232e;
+  color: var(--race-lime);
 }
-
+.hud-top,
+.last-lap {
+  position: absolute;
+  left: calc(var(--pad) + 56px);
+  top: var(--pad);
+}
 .hud-top {
   display: flex;
-  justify-content: space-between;
-  align-items: stretch;
-  padding: 15px 24px 0 100px;
-  gap: 10px;
-}
-
-.speed-display {
-  background: rgba(0, 0, 0, 0.7);
-  padding: 8px 16px;
-  border-radius: 12px;
-  border: 2px solid var(--racing-accent);
-  min-width: 100px;
-  display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
+  min-height: 50px;
 }
-
-.speed-display.small {
-  padding: 6px 12px;
-}
-
-.speed-value {
-  font-size: var(--font-size-5xl);
-  font-weight: bold;
-  color: var(--racing-accent);
+.hud-top > div {
+  padding-inline: 15px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
 }
-
-.speed-display.small .speed-value {
-  font-size: var(--font-size-heading);
+.hud-top > div + div {
+  border-left: 1px solid var(--race-line);
 }
-
-.speed-unit {
-  font-size: var(--font-size-small);
-  color: var(--text-muted);
-  margin-left: 4px;
+.rank-display b,
+.lap-info b,
+.speed-display b {
+  font-size: 1.7em;
+  font-weight: 950;
+  font-style: italic;
+  margin-right: 2px;
 }
-
-.score-display {
-  background: rgba(0, 0, 0, 0.7);
-  padding: 8px 14px;
-  border-radius: 12px;
-  border: 2px solid var(--racing-gold);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 80px;
+.rank-display b,
+.score-display i,
+.player-hud:first-child > div:first-child b {
+  color: var(--race-lime);
 }
-
-.score-value {
-  font-size: var(--font-size-heading);
-  font-weight: bold;
-  color: var(--racing-gold);
-}
-
-.combo-value {
-  font-size: var(--font-size-title-lg);
-  color: var(--racing-accent);
-  animation: pulse 0.5s ease-in-out;
-}
-
-@keyframes pulse {
-  0% {
-    transform: scale(1);
-  }
-  50% {
-    transform: scale(1.3);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-.lap-info,
+.ghost-label,
 .time-info {
-  background: rgba(0, 0, 0, 0.7);
-  padding: 8px 14px;
-  border-radius: 12px;
-  border: 2px solid var(--border-light);
-  color: var(--text-inverse);
-  font-size: var(--font-size-title);
-  min-width: 80px;
+  display: grid;
+}
+.ghost-label {
+  color: var(--race-blue);
+  text-align: center;
+}
+.ghost-progress {
+  color: white;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
+  font-size: 0.85em;
 }
-
-.lap-info.small {
-  font-size: var(--font-size-body);
-  padding: 6px 10px;
+.ghost-progress::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 100%;
+  background: #ff334d;
+  border: 1px solid white;
 }
-
-.split-hud {
+.time-info strong {
+  line-height: 1.15;
+  font-size: 1.3em;
+}
+.time-info small,
+.last-lap {
+  color: var(--race-muted);
+  font-size: 0.85em;
+}
+.score-display {
+  color: #ffda78;
+}
+.last-lap {
+  top: calc(var(--pad) + 56px);
+  padding: 6px 9px;
+}
+.minimap {
+  width: clamp(105px, 13vw, 170px);
+  aspect-ratio: 1;
+  position: absolute;
+  right: var(--pad);
+  top: var(--pad);
+  padding: 7px;
+  background: #0a1224c9;
+  border-radius: 18px;
+}
+.race-tech-bar {
+  position: absolute;
+  bottom: var(--pad);
+  right: var(--pad);
+  padding: 12px 18px;
+}
+.speed-display {
   display: flex;
-  justify-content: space-between;
-  padding: 15px 68px 15px 15px;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  font-style: italic;
+  color: var(--race-muted);
+  line-height: 1.1;
 }
-
-.player-hud {
+.speed-display b {
+  font-size: 3em;
+  color: var(--race-lime);
+}
+.speed-display.boosting b {
+  color: var(--race-blue);
+  text-shadow: 0 0 12px #83ddff80;
+}
+.tech-meter,
+.item-slot {
+  margin-top: 7px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
+  font-size: 0.9em;
 }
-
-.player1-hud {
-  align-items: flex-start;
-}
-
-.player2-hud {
-  align-items: flex-end;
-}
-
+.tech-meter > div,
 .split-meter {
-  width: 132px;
+  width: 115px;
   height: 7px;
   overflow: hidden;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.16);
+  background: #ffffff29;
+  transform: skewX(-15deg);
 }
-
+.tech-meter i,
 .split-meter i {
   display: block;
   height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #4bd8ff, #9d7bff);
+  background: var(--race-blue);
 }
-
-.split-item-slot {
-  min-height: 34px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 10px;
-  color: #fff;
-  background: rgba(12, 15, 26, 0.8);
+.tech-meter b {
+  min-width: 2em;
+  text-align: right;
 }
-
+.item-slot {
+  pointer-events: auto;
+  padding: 5px 9px;
+  background: #ffffff17;
+  border-radius: 6px;
+}
+.item-slot:disabled {
+  color: var(--race-muted);
+}
+.item-slot kbd {
+  color: var(--race-blue);
+}
+.drift-callout {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  white-space: nowrap;
+  font-weight: 900;
+  font-style: italic;
+  background: var(--race-glass);
+  padding: 6px 12px;
+  border-radius: 6px;
+  color: var(--race-blue);
+}
+.drift-callout.is-great {
+  color: #d8acff;
+}
+.drift-callout.is-perfect {
+  color: #ffda78;
+}
 .finish-grace,
 .danger-warning,
 .jammer-warning,
 .checkpoint-delta,
 .start-feedback {
   position: absolute;
+  top: calc(var(--pad, 16px) + 62px);
   left: 50%;
   transform: translateX(-50%);
-  padding: 8px 14px;
-  border-radius: 999px;
-  color: #fff;
-  font-size: var(--font-size-control);
+  padding: 7px 12px;
+  border: 1px solid var(--race-line);
+  border-radius: 8px;
+  background: var(--race-glass);
+  white-space: nowrap;
   font-weight: 800;
-  letter-spacing: 0.02em;
-  background: rgba(12, 15, 26, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(12px);
 }
-
-.finish-grace {
-  top: 112px;
-}
-.checkpoint-delta {
-  top: 102px;
-  color: #ff8f76;
+.checkpoint-delta,
+.danger-warning {
+  color: #ffad8f;
 }
 .checkpoint-delta.faster {
-  color: #52eba0;
-}
-.danger-warning {
-  top: 142px;
-  color: #ffbf47;
-  border-color: rgba(255, 191, 71, 0.5);
-  animation: warning-pulse 0.55s ease-in-out infinite alternate;
+  color: #65ffb8;
 }
 .jammer-warning {
-  top: 182px;
-  color: #d9a4ff;
+  color: #d8acff;
+  top: 140px;
 }
 .start-feedback {
-  top: calc(50% + 100px);
-  font-size: var(--font-size-title);
+  top: 28%;
 }
-
-.race-tech-bar {
-  position: absolute;
+.split .pause-btn,
+.split .minimap {
   left: 50%;
-  bottom: 38px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  margin-left: -23px;
+}
+.split .minimap {
+  inset: auto auto var(--pad) 50%;
   transform: translateX(-50%);
-  pointer-events: auto;
+  margin: 0;
 }
-
-.tech-meter,
-.item-slot,
-.drift-callout {
-  min-height: 48px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 15px;
-  color: #f7f9ff;
-  background: rgba(10, 13, 23, 0.82);
-  backdrop-filter: blur(14px);
-}
-
-.tech-meter {
-  min-width: 230px;
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 10px;
-  padding: 0 13px;
-  font-size: var(--font-size-small);
-  font-weight: 800;
-}
-
-.tech-meter > div {
-  width: 120px;
-  height: 8px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.tech-meter i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #36d7ff, #8e70ff);
-  box-shadow: 0 0 12px rgba(77, 203, 255, 0.6);
-}
-
-.drift-callout {
-  display: grid;
-  place-items: center;
-  min-width: 118px;
-  padding: 0 12px;
-  color: #78e4ff;
-  font-size: var(--font-size-small);
-  font-weight: 900;
-}
-.drift-callout.is-great {
-  color: #b993ff;
-}
-.drift-callout.is-perfect {
-  color: #ffc857;
-  box-shadow: 0 0 22px rgba(255, 200, 87, 0.2);
-}
-
-.item-slot {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  cursor: pointer;
-}
-.item-slot:disabled {
-  opacity: 0.56;
-  cursor: default;
-}
-.item-slot kbd {
-  color: #aeb7cc;
-  font-size: var(--font-size-meta);
-}
-
-@keyframes warning-pulse {
-  to {
-    transform: translateX(-50%) scale(1.04);
-  }
-}
-
-.hud-label {
-  background: rgba(0, 0, 0, 0.7);
-  padding: 6px 14px;
-  border-radius: 8px;
-  color: var(--text-inverse);
-  font-weight: bold;
-}
-
-.player1-hud .hud-label {
-  background: rgba(255, 0, 0, 0.5);
-}
-
-.player2-hud .hud-label {
-  background: rgba(0, 0, 255, 0.5);
-}
-
-.skills-bar {
-  position: absolute;
-  bottom: 140px;
-  left: 50%;
-  transform: translateX(-50%);
+.split-hud {
   display: flex;
-  gap: 10px;
-  pointer-events: auto;
+  justify-content: space-between;
+  padding: var(--pad);
 }
-
-.skill-item {
-  position: relative;
-  width: 52px;
-  height: 52px;
-  background: rgba(0, 0, 0, 0.7);
-  border: 2px solid var(--border-light);
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.3s;
+.player-hud {
+  padding: 12px;
 }
-
-.skill-item.active {
-  border-color: var(--racing-accent);
-  box-shadow: 0 0 12px rgba(var(--racing-accent-rgb), 0.5);
+.player-hud:last-child > div:first-child b {
+  color: var(--race-blue);
 }
-
-.skill-item.cooldown {
-  opacity: 0.6;
+.player-hud .speed-display b {
+  font-size: 1.8em;
 }
-
-.skill-icon {
-  font-size: var(--font-size-4xl);
+.player-hud .speed-display {
+  justify-content: start;
+  margin: 6px 0;
 }
-
-.cooldown-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: rgba(0, 0, 0, 0.7);
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-inverse);
-  font-weight: bold;
-  font-size: var(--font-size-body);
-}
-
-.skill-key {
-  position: absolute;
-  bottom: -6px;
-  right: -4px;
-  background: var(--racing-accent);
-  color: var(--text-inverse);
-  font-size: var(--font-size-caption);
-  padding: 2px 5px;
-  border-radius: 4px;
-}
-
-.minimap {
-  position: absolute;
-  bottom: 15px;
-  right: 15px;
-  background: rgba(0, 0, 0, 0.7);
-  border-radius: 12px;
-  border: 2px solid var(--border-light);
-  overflow: hidden;
+.touch .race-tech-bar {
+  right: 50%;
+  transform: translateX(50%);
 }
 
 .mobile-controls {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 180px;
+  inset: 0;
   pointer-events: none;
   z-index: 5;
 }
@@ -3888,8 +3208,8 @@ canvas {
 
 .left-btn,
 .right-btn {
-  background: rgba(255, 255, 255, 0.2);
-  color: var(--text-inverse);
+  background: #122138bf;
+  color: var(--race-text);
 }
 
 .gas-btn {
@@ -3903,59 +3223,6 @@ canvas {
 .action-btn {
   background: linear-gradient(145deg, rgba(77, 211, 255, 0.78), rgba(126, 90, 255, 0.72));
   color: #fff;
-}
-
-.record-banner {
-  margin-top: 12px;
-  padding: 9px 12px;
-  border: 1px solid rgba(82, 235, 160, 0.35);
-  border-radius: 10px;
-  color: #52eba0;
-  text-align: center;
-  font-weight: 800;
-  background: rgba(82, 235, 160, 0.08);
-}
-
-.unlock-banner {
-  margin-top: 8px;
-  padding: 9px 12px;
-  border: 1px solid rgba(255, 200, 87, 0.35);
-  border-radius: 10px;
-  color: #ffc857;
-  text-align: center;
-  font-weight: 800;
-  background: rgba(255, 200, 87, 0.08);
-}
-
-.championship-board {
-  display: grid;
-  gap: 6px;
-  margin-top: 12px;
-}
-.championship-board > div {
-  display: grid;
-  grid-template-columns: 24px 1fr auto;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  color: #dce2f1;
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.final-medal {
-  color: #ffc857;
-  font-weight: 800;
-}
-
-.race-setup-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(5, 7, 13, 0.76);
-  backdrop-filter: blur(12px);
 }
 
 .asset-loading {
@@ -3980,7 +3247,7 @@ canvas {
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
 }
 .loading-card > span {
-  color: #ff8c6f;
+  color: var(--race-lime);
   font-size: var(--font-size-meta);
   font-weight: 900;
   letter-spacing: 0.18em;
@@ -3998,7 +3265,7 @@ canvas {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, #ff765d, #ffc16d);
+  background: var(--race-lime);
   transition: width 0.2s ease;
 }
 .loading-card > b {
@@ -4007,52 +3274,114 @@ canvas {
   font-size: var(--font-size-small);
 }
 
-.livery-strip {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  color: #9ea8bf;
-  font-size: var(--font-size-small);
+@media (max-width: 760px), (max-height: 500px) {
+  .game-hud {
+    --pad: 10px;
+    font-size: var(--font-size-small);
+  }
+  .large-text .game-hud {
+    font-size: var(--font-size-body);
+  }
+  .hud-top > div {
+    padding-inline: 9px;
+  }
+  .race-tech-bar {
+    padding: 8px 10px;
+  }
+  .speed-display b {
+    font-size: 2em;
+  }
+  .minimap {
+    width: 95px;
+    padding: 3px;
+  }
+  .split-meter {
+    width: 90px;
+  }
+  .player-hud {
+    padding: 7px;
+  }
+  .control-btn {
+    width: 54px;
+    height: 54px;
+  }
+  .control-left {
+    left: 12px;
+  }
+  .control-right {
+    left: 78px;
+  }
+  .control-gas {
+    right: 78px;
+  }
+  .control-brake {
+    right: 12px;
+  }
+  .control-action {
+    bottom: 100px;
+    right: 45px;
+  }
+  .tech-meter > div {
+    width: 72px;
+  }
 }
-
-.livery-chip {
-  min-height: 30px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  color: #cbd2e2;
-  background: rgba(255, 255, 255, 0.04);
-  cursor: pointer;
+@media (max-width: 620px) {
+  .hud-top {
+    left: 56px;
+    right: 10px;
+    justify-content: space-evenly;
+  }
+  .hud-top > div {
+    padding-inline: 6px;
+  }
+  .pause-btn {
+    width: 38px;
+  }
+  .score-display {
+    display: none;
+  }
+  .minimap {
+    top: 68px;
+  }
+  .last-lap {
+    left: 10px;
+    top: 68px;
+    padding: 4px;
+  }
+  .checkpoint-delta,
+  .danger-warning,
+  .jammer-warning {
+    top: 110px;
+    left: 10px;
+    transform: none;
+  }
+  .jammer-warning {
+    top: 148px;
+  }
+  .touch .race-tech-bar {
+    bottom: 100px;
+    right: auto;
+    left: 12px;
+    transform: none;
+  }
+  .touch .speed-display {
+    justify-content: start;
+  }
+  .touch .tech-meter {
+    margin-top: 3px;
+  }
 }
-
-.livery-chip > span {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+@media (max-height: 500px) {
+  .minimap {
+    width: 78px;
+  }
+  .last-lap {
+    display: none;
+  }
+  .control-action {
+    bottom: 91px;
+  }
 }
-
-.livery-chip.active {
-  color: #fff;
-  border-color: #ff8c6f;
-  background: rgba(255, 120, 91, 0.13);
-}
-.livery-chip.locked {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-
-.racing-game.large-text .game-hud,
-.racing-game.large-text .race-tech-bar,
-.racing-game.large-text .mobile-controls {
-  font-size: 1.16em;
-}
-
 .racing-game.color-assist .drift-callout::before,
 .racing-game.color-assist .checkpoint-delta::before {
   content: '◆';
@@ -4067,190 +3396,6 @@ canvas {
 .racing-game.jammed .hud-top > :nth-child(2n) {
   opacity: 0.38;
   filter: blur(1px);
-}
-
-.game-result {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.9);
-  z-index: 10;
-}
-
-.game-result h2 {
-  font-size: var(--font-size-8xl);
-  color: var(--racing-gold);
-  margin-bottom: 1rem;
-  text-shadow: 0 0 20px var(--racing-gold);
-}
-
-.winner-announce {
-  font-size: var(--font-size-5xl);
-  color: var(--racing-accent);
-  margin-bottom: 1.5rem;
-  text-shadow: 0 0 15px var(--racing-accent);
-}
-
-.result-stats {
-  background: rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
-  padding: 25px;
-  margin-bottom: 2rem;
-  min-width: 280px;
-}
-
-.result-item {
-  display: flex;
-  justify-content: space-between;
-  gap: 40px;
-  padding: 10px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  color: var(--text-inverse);
-  font-size: var(--font-size-title-lg);
-}
-
-.result-item:last-child {
-  border-bottom: none;
-}
-
-.final-score {
-  color: var(--racing-gold);
-  font-weight: bold;
-  font-size: var(--font-size-heading);
-}
-
-.result-buttons {
-  display: flex;
-  gap: 15px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.result-buttons button {
-  padding: 14px 24px;
-  font-size: var(--font-size-title);
-  border: none;
-  border-radius: 12px;
-  cursor: pointer;
-  transition: transform 0.3s;
-}
-
-.result-buttons button:first-child {
-  background: linear-gradient(135deg, var(--racing-accent) 0%, var(--racing-accent-2) 100%);
-  color: var(--text-inverse);
-}
-
-.result-buttons button:nth-child(2) {
-  background: rgba(255, 255, 255, 0.2);
-  color: var(--text-inverse);
-}
-
-.result-buttons button:last-child {
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-muted);
-}
-
-.result-buttons button:hover {
-  transform: scale(1.05);
-}
-
-/* 名次显示 */
-.rank-display {
-  background: rgba(0, 0, 0, 0.7);
-  padding: 8px 16px;
-  border-radius: 12px;
-  border: 2px solid var(--racing-gold);
-  min-width: 80px;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 2px;
-}
-
-.ghost-progress {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  color: white;
-  font-size: var(--font-size-meta);
-}
-.ghost-progress::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  background: #ff334d;
-  border: 1px solid white;
-  border-radius: 50%;
-}
-.rank-display.ghost-label {
-  flex-direction: column;
-  align-items: center;
-  color: #baf5ff;
-  font-weight: 800;
-  border-color: #71dfff;
-}
-@media (max-width: 560px) {
-  .hud-top .score-display {
-    display: none;
-  }
-  .hud-top .ghost-label {
-    font-size: var(--font-size-small);
-    padding-inline: 4px;
-  }
-}
-
-.rank-value {
-  font-size: var(--font-size-5xl);
-  font-weight: bold;
-  color: var(--racing-gold);
-}
-
-.rank-total {
-  font-size: var(--font-size-body);
-  color: var(--text-muted);
-}
-
-/* 氮气激活时的速度表光效 */
-.speed-display.boosting {
-  border-color: #66ccff;
-  box-shadow: 0 0 18px rgba(102, 204, 255, 0.8);
-  animation: boostGlow 0.4s ease-in-out infinite alternate;
-}
-
-.speed-display.boosting .speed-value {
-  color: #66ccff;
-}
-
-@keyframes boostGlow {
-  from {
-    box-shadow: 0 0 10px rgba(102, 204, 255, 0.5);
-  }
-  to {
-    box-shadow: 0 0 24px rgba(102, 204, 255, 0.95);
-  }
-}
-
-/* 圈速 */
-.time-info {
-  flex-direction: column;
-  gap: 2px;
-}
-
-.lap-time-current {
-  font-size: var(--font-size-title-lg);
-  font-weight: bold;
-  color: var(--text-inverse);
-}
-
-.lap-time-last {
-  font-size: var(--font-size-small);
-  color: var(--text-muted);
 }
 
 /* 倒计时覆盖层 */
@@ -4301,8 +3446,8 @@ canvas {
 .countdown-number {
   font-size: var(--font-size-display-lg);
   font-weight: 900;
-  color: var(--text-inverse);
-  text-shadow: 0 0 30px var(--racing-accent);
+  color: var(--race-text);
+  text-shadow: 0 4px 20px #0009;
   animation: countPop 0.9s ease-out;
 }
 
@@ -4323,418 +3468,6 @@ canvas {
   100% {
     transform: scale(0.95);
     opacity: 1;
-  }
-}
-
-.final-rank {
-  color: var(--racing-gold);
-  font-weight: bold;
-}
-
-/* 响应式设计 - 移动端优化 */
-@media (max-width: 768px) {
-  .menu-topbar {
-    flex-wrap: wrap;
-    justify-content: center;
-    padding: max(12px, env(safe-area-inset-top)) 14px 12px;
-    gap: 10px;
-  }
-
-  .menu-title {
-    order: 3;
-    flex-basis: 100%;
-  }
-
-  .menu-title h1 {
-    font-size: var(--font-size-heading);
-    letter-spacing: 2px;
-  }
-
-  .seg-btn {
-    padding: 6px 14px;
-    font-size: var(--font-size-control);
-  }
-
-  .edge-btn {
-    width: 42px;
-    height: 42px;
-    font-size: var(--font-size-heading);
-    top: 31%;
-  }
-
-  .edge-btn.prev {
-    left: 10px;
-  }
-
-  .edge-btn.next {
-    right: 10px;
-  }
-
-  .menu-dock {
-    max-height: 56%;
-    overflow-y: auto;
-    padding: 14px 14px max(12px, env(safe-area-inset-bottom));
-    gap: 10px;
-  }
-
-  .showroom-canvas {
-    top: clamp(86px, 13svh, 112px);
-    bottom: auto;
-    height: clamp(220px, 38svh, 330px);
-  }
-
-  .showroom-loading {
-    top: 31%;
-  }
-
-  .dock-grid {
-    gap: 18px;
-  }
-
-  .dock-grid.multi {
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .car-big-name {
-    font-size: var(--font-size-heading);
-    letter-spacing: 2px;
-  }
-
-  .start-btn {
-    padding: 12px 40px;
-    font-size: var(--font-size-title);
-  }
-
-  .controls-hint {
-    font-size: var(--font-size-small);
-  }
-
-  .hud-top {
-    padding: 10px 8px 0 60px;
-    gap: 6px;
-  }
-
-  .speed-display {
-    padding: 6px 10px;
-    min-width: 70px;
-  }
-
-  .speed-value {
-    font-size: var(--font-size-heading);
-  }
-
-  .score-display {
-    padding: 6px 10px;
-    min-width: 60px;
-  }
-
-  .score-value {
-    font-size: var(--font-size-title);
-  }
-
-  .lap-info,
-  .time-info {
-    padding: 6px 10px;
-    min-width: 60px;
-    font-size: var(--font-size-body);
-  }
-
-  .skills-bar {
-    bottom: 190px;
-    gap: 8px;
-  }
-
-  .skill-item {
-    width: 44px;
-    height: 44px;
-  }
-
-  .skill-icon {
-    font-size: var(--font-size-title-lg);
-  }
-
-  .minimap {
-    bottom: 190px;
-    right: 10px;
-  }
-
-  .minimap canvas {
-    width: 100px;
-    height: 100px;
-  }
-
-  .mobile-controls {
-    height: 160px;
-  }
-
-  .race-tech-bar {
-    bottom: 170px;
-    width: calc(100% - 126px);
-    justify-content: center;
-  }
-
-  .tech-meter {
-    min-width: 0;
-    width: min(220px, 100%);
-  }
-
-  .tech-meter > div {
-    width: auto;
-  }
-  .drift-callout {
-    min-width: 88px;
-  }
-  .item-slot span,
-  .item-slot kbd {
-    display: none;
-  }
-
-  .control-btn {
-    width: 58px;
-    height: 58px;
-    font-size: var(--font-size-heading);
-  }
-
-  .control-left {
-    left: 15px;
-    bottom: 20px;
-  }
-
-  .control-right {
-    left: 85px;
-    bottom: 20px;
-  }
-
-  .control-gas {
-    right: 85px;
-    bottom: 20px;
-  }
-
-  .control-brake {
-    right: 15px;
-    bottom: 20px;
-  }
-
-  .control-action {
-    right: 50px;
-    bottom: 88px;
-  }
-
-  .back-btn {
-    top: 15px;
-    left: 15px;
-    padding: 8px 14px;
-    font-size: var(--font-size-body);
-  }
-
-  .pause-btn {
-    top: 10px;
-    left: 10px;
-    width: auto;
-    height: 38px;
-    font-size: var(--font-size-title);
-  }
-  .pause-btn span {
-    display: none;
-  }
-
-  .pause-content {
-    padding: 25px;
-  }
-
-  .pause-content h2 {
-    font-size: var(--font-size-4xl);
-    margin-bottom: 20px;
-  }
-
-  .pause-buttons button {
-    padding: 12px 30px;
-    font-size: var(--font-size-body-lg);
-  }
-
-  .game-result h2 {
-    font-size: var(--font-size-4xl);
-  }
-
-  .result-stats {
-    padding: 18px;
-    min-width: 240px;
-  }
-
-  .result-item {
-    font-size: var(--font-size-body-lg);
-    gap: 20px;
-  }
-
-  .result-buttons button {
-    padding: 12px 24px;
-    font-size: var(--font-size-body);
-  }
-
-  .car-carousel {
-    touch-action: pan-y;
-  }
-
-  .car-display {
-    touch-action: pan-y;
-    user-select: none;
-  }
-
-  .rank-display {
-    padding: 6px 10px;
-    min-width: 60px;
-  }
-
-  .rank-value {
-    font-size: var(--font-size-heading);
-  }
-
-  .countdown-number {
-    font-size: var(--font-size-display-md);
-  }
-
-  .cd-light {
-    width: 26px;
-    height: 26px;
-  }
-
-  .lap-time-last {
-    display: none;
-  }
-}
-
-/* 手机横屏和其他低矮窗口：展示舞台与坞站严格分区，避免坞站覆盖车辆。 */
-@media (max-height: 600px) {
-  .menu-topbar {
-    flex-wrap: nowrap;
-    padding: max(6px, env(safe-area-inset-top)) 12px 6px;
-    gap: 8px;
-  }
-
-  .menu-title {
-    order: initial;
-    flex-basis: auto;
-  }
-
-  .menu-title h1 {
-    margin: 0;
-    font-size: var(--font-size-title);
-    letter-spacing: 2px;
-  }
-
-  .menu-title .subtitle,
-  .car-perk,
-  .car-dots,
-  .livery-strip,
-  .controls-hint {
-    display: none;
-  }
-
-  .back-btn {
-    padding: 6px 11px;
-    font-size: var(--font-size-small);
-  }
-
-  .mode-seg {
-    padding: 3px;
-  }
-
-  .seg-btn {
-    padding: 5px 11px;
-    font-size: var(--font-size-small);
-  }
-
-  .showroom-canvas {
-    top: 50px;
-    bottom: auto;
-    height: calc(100% - 184px);
-    min-height: 130px;
-  }
-
-  .showroom-loading {
-    top: 36%;
-  }
-
-  .edge-btn {
-    top: 38%;
-    width: 38px;
-    height: 38px;
-  }
-
-  .menu-dock {
-    height: 134px;
-    max-height: none;
-    flex-direction: row;
-    justify-content: center;
-    overflow: hidden;
-    gap: 14px;
-    padding: 8px max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
-      max(12px, env(safe-area-inset-left));
-  }
-
-  .dock-grid,
-  .dock-grid.multi {
-    width: min(66vw, 560px);
-    max-width: 560px;
-    flex-direction: row;
-    gap: 14px;
-  }
-
-  .dock-car {
-    flex: 1;
-    min-width: 0;
-    gap: 4px;
-  }
-
-  .dock-car-head {
-    gap: 7px;
-  }
-
-  .car-big-name {
-    font-size: var(--font-size-title);
-    letter-spacing: 1px;
-  }
-
-  .car-trait {
-    padding: 2px 7px;
-    font-size: var(--font-size-caption);
-  }
-
-  .car-stats {
-    width: min(220px, 31vw);
-    gap: 3px;
-  }
-
-  .stat {
-    gap: 6px;
-  }
-
-  .stat span {
-    min-width: 28px;
-    font-size: var(--font-size-small);
-  }
-
-  .stat-bar {
-    height: 6px;
-  }
-
-  .start-btn {
-    width: auto;
-    flex-shrink: 0;
-    padding: 10px 24px;
-    font-size: var(--font-size-body);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .racing-game *,
-  .racing-game *::before,
-  .racing-game *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }
 </style>

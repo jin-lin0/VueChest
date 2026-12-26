@@ -70,7 +70,7 @@ onUnmounted(() => {
 const QueueSelection = defineAsyncComponent(() => import('@/apps/music/components/SongList.vue'))
 const selecting = ref(false)
 const NowPlaying = defineAsyncComponent(() => import('@/apps/music/components/NowPlaying.vue'))
-// 沉浸式游戏页（全屏 canvas）隐藏播放条，避免遮挡游戏画面
+// 沉浸式游戏页隐藏播放条，并把空格和方向键等快捷键留给游戏。
 const route = useRoute()
 const GAME_ROUTE_PREFIXES = ['/snake', '/racing', '/rhythm', '/neon-survivor']
 const isGameRoute = computed(() => GAME_ROUTE_PREFIXES.some((p) => route.path.startsWith(p)))
@@ -342,7 +342,7 @@ const onDocumentPointerDown = (event: PointerEvent) => {
 
 // --- Keyboard shortcuts ---
 const onKeydown = (e: KeyboardEvent) => {
-  if (e.defaultPrevented || e.isComposing) return
+  if (isGameRoute.value || e.defaultPrevented || e.isComposing) return
   if (e.code === 'Escape' && showSleepMenu.value) {
     showSleepMenu.value = false
     return

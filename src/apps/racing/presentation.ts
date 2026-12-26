@@ -43,11 +43,27 @@ export const LIVERY_UNLOCK_HINTS: Record<LiveryId, string> = {
   'champion-stripe': '赢得一次三站锦标赛后解锁',
 }
 
-export function formatLap(time: number): string {
-  if (time <= 0) return '00:00.0'
-  const minutes = Math.floor(time / 60)
-  const seconds = time % 60
-  return `${String(minutes).padStart(2, '0')}:${seconds < 10 ? '0' : ''}${seconds.toFixed(1)}`
+export function formatLap(time: number, precision: 1 | 2 = 1): string {
+  const scale = 10 ** precision
+  const ticks = Math.round(Math.max(0, time) * scale)
+  const minutes = Math.floor(ticks / (60 * scale))
+  const seconds = Math.floor(ticks / scale) % 60
+  return (
+    [minutes, seconds].map((n) => String(n).padStart(2, '0')).join(':') +
+    '.' +
+    String(ticks % scale).padStart(precision, '0')
+  )
+}
+
+export function displayKey(key: string): string {
+  const names: Record<string, string> = {
+    ' ': 'Space',
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+  }
+  return names[key] ?? (key.length === 1 ? key.toUpperCase() : key)
 }
 
 export function formatRaceDelta(value: number): string {

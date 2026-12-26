@@ -1,117 +1,124 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import type { SelectOption } from '@/components/common/CustomSelect.vue'
-import CustomSelect from '@/components/common/CustomSelect.vue'
-import SettingsModal from '@/components/common/SettingsModal.vue'
+import { reactive, ref } from 'vue'
+import { Check, Gamepad2, Keyboard, Monitor, RotateCcw, Volume2 } from '@lucide/vue'
 import SettingRow from '@/components/common/SettingRow.vue'
 import { DEFAULT_KEY_BINDINGS, type RacingSettings } from '../game'
+import { displayKey } from '../presentation'
+import RacePanel from './RacePanel.vue'
 
-const props = defineProps<{ open: boolean; settings: RacingSettings }>()
-const emit = defineEmits<{
-  'update:open': [value: boolean]
-  save: [value: RacingSettings]
-}>()
+const props = defineProps<{ settings: RacingSettings; showKeys: boolean }>()
+const emit = defineEmits<{ close: []; save: [value: RacingSettings] }>()
 
-function cloneSettings(settings: RacingSettings): RacingSettings {
-  return { ...settings, keyBindings: { ...settings.keyBindings } }
+const tabs = [
+  { id: 'controls', label: '操控', icon: Gamepad2 },
+  { id: 'graphics', label: '画面', icon: Monitor },
+  { id: 'sound', label: '声音', icon: Volume2 },
+  { id: 'keys', label: '按键', icon: Keyboard },
+] as const
+const tab = ref<(typeof tabs)[number]['id']>(props.showKeys ? 'keys' : 'controls')
+const draft = reactive({ ...props.settings, keyBindings: { ...props.settings.keyBindings } })
+const quality = { low: '低', medium: '中', high: '高' }
+const touch = [
+  { id: 'auto', label: '自动' },
+  { id: true, label: '显示' },
+  { id: false, label: '隐藏' },
+] as const
+const volumes = { masterVolume: '总音量', engineVolume: '引擎音量', effectsVolume: '效果音' }
+const graphics = {
+  cameraShake: '碰撞震动',
+  speedFov: '高速视野拉伸',
+  largeText: '放大比赛文字',
+  colorAssist: '色弱辅助标记',
+}
+const keys = {
+  Gas: '油门',
+  Brake: '刹车',
+  Left: '左转',
+  Right: '右转',
+  Action: '氮气 / 道具',
+  Reset: '重置',
+}
+const rebinding = ref('')
+const conflict = ref('')
+
+function listen(key = '') {
+  rebinding.value = key
+  conflict.value = ''
 }
 
-const draft = reactive<RacingSettings>(cloneSettings(props.settings))
-watch(
-  () => props.open,
-  (open) => {
-    if (open) Object.assign(draft, cloneSettings(props.settings))
-  },
-)
-
-const qualityOptions: SelectOption[] = [
-  { value: 'low', label: '低画质' },
-  { value: 'medium', label: '中画质' },
-  { value: 'high', label: '高画质' },
-]
-const touchOptions: SelectOption[] = [
-  { value: 'auto', label: '自动识别' },
-  { value: 'on', label: '始终显示' },
-  { value: 'off', label: '始终隐藏' },
-]
-
-const rebinding = ref<string | null>(null)
-const keyRows = [
-  ['p1Gas', 'P1 油门'],
-  ['p1Brake', 'P1 刹车'],
-  ['p1Left', 'P1 左转'],
-  ['p1Right', 'P1 右转'],
-  ['p1Action', 'P1 氮气/道具'],
-  ['p1Reset', 'P1 重置'],
-  ['p2Gas', 'P2 油门'],
-  ['p2Brake', 'P2 刹车'],
-  ['p2Left', 'P2 左转'],
-  ['p2Right', 'P2 右转'],
-  ['p2Action', 'P2 氮气/道具'],
-  ['p2Reset', 'P2 重置'],
-] as const
-
-function displayKey(key: string): string {
-  if (key === ' ') return 'Space'
-  if (key === 'Shift') return 'Right Shift'
-  return key.replace('Arrow', '方向')
+function selectTab(id: (typeof tabs)[number]['id']) {
+  tab.value = id
+  listen()
 }
 
 function captureKey(event: KeyboardEvent) {
-  if (!props.open || !rebinding.value) return
+  if (!rebinding.value) return
+  if (event.key === 'Tab') {
+    listen()
+    return
+  }
   event.preventDefault()
   event.stopPropagation()
-  draft.keyBindings[rebinding.value] = event.key
-  rebinding.value = null
+  if (event.key === 'Escape') return listen()
+  if (event.repeat || event.isComposing) return
+  const value = event.key.length === 1 ? event.key.toLowerCase() : event.key
+  if (
+    Object.entries(draft.keyBindings).some(
+      ([key, bound]) => key !== rebinding.value && bound === value,
+    )
+  ) {
+    conflict.value = displayKey(value) + ' 已占用'
+    return
+  }
+  draft.keyBindings[rebinding.value] = value
+  listen()
 }
 
 function restoreKeys() {
   draft.keyBindings = { ...DEFAULT_KEY_BINDINGS }
-  rebinding.value = null
+  listen()
 }
 
-onMounted(() => window.addEventListener('keydown', captureKey, true))
-onUnmounted(() => window.removeEventListener('keydown', captureKey, true))
-
 function save() {
-  emit('save', cloneSettings(draft))
-  emit('update:open', false)
+  emit('save', { ...draft, keyBindings: { ...draft.keyBindings } })
+  emit('close')
 }
 </script>
 
 <template>
-  <SettingsModal
-    two-columns
-    :open="open"
+  <RacePanel
     title="赛车设置"
-    width="min(92vw, 680px)"
-    dark
-    @update:open="emit('update:open', $event)"
+    close-label="关闭设置"
+    class="race-settings"
+    @close="emit('close')"
+    @keydown.capture="captureKey"
   >
-    <section>
-      <h3>画面与舒适度</h3>
-      <label class="field">
-        <span>画质档位</span>
-        <CustomSelect v-model="draft.quality" :options="qualityOptions" block />
-      </label>
-      <label class="range-field">
-        <span
-          >粒子数量 <b>{{ draft.particles }}%</b></span
-        >
-        <input v-model.number="draft.particles" type="range" min="0" max="100" />
-      </label>
-      <SettingRow v-model="draft.cameraShake" label="相机碰撞震动" />
-      <SettingRow v-model="draft.speedFov" label="高速视野拉伸" />
-      <SettingRow v-model="draft.largeText" label="放大比赛文字" />
-      <SettingRow v-model="draft.colorAssist" label="色弱辅助标记" />
-    </section>
-
-    <section>
-      <h3>操控与幽灵</h3>
-      <label class="range-field">
-        <span
-          >转向灵敏度 <b>{{ draft.steeringSensitivity.toFixed(1) }}</b></span
-        >
+    <nav class="race-segments" aria-label="设置分类">
+      <button
+        v-for="item in tabs"
+        :key="item.id"
+        :aria-pressed="tab === item.id"
+        @click="selectTab(item.id)"
+      >
+        <component :is="item.icon" :size="16" />{{ item.label }}
+      </button>
+    </nav>
+    <section v-if="tab === 'controls'">
+      <div class="field" role="group" aria-label="触摸按钮">
+        <b>触摸按钮</b>
+        <div class="race-segments">
+          <button
+            v-for="item in touch"
+            :key="String(item.id)"
+            :aria-pressed="draft.touchControls === item.id"
+            @click="draft.touchControls = item.id"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+      </div>
+      <label
+        >转向灵敏度 <b>{{ draft.steeringSensitivity.toFixed(1) }}</b>
         <input
           v-model.number="draft.steeringSensitivity"
           type="range"
@@ -120,140 +127,164 @@ function save() {
           step="0.1"
         />
       </label>
+      <label
+        >幽灵透明度 <b>{{ Math.round(draft.ghostOpacity * 100) }}%</b>
+        <input v-model.number="draft.ghostOpacity" type="range" min="0.1" max="0.7" step="0.01" />
+      </label>
       <SettingRow v-model="draft.autoAccelerate" label="自动加速" />
-      <label class="field">
-        <span>触摸按钮</span>
-        <CustomSelect
-          :model-value="
-            draft.touchControls === true ? 'on' : draft.touchControls === false ? 'off' : 'auto'
-          "
-          :options="touchOptions"
-          block
-          @update:model-value="
-            draft.touchControls = $event === 'on' ? true : $event === 'off' ? false : 'auto'
-          "
-        />
+    </section>
+    <section v-else-if="tab === 'graphics'">
+      <div class="field" role="group" aria-label="画质档位">
+        <b>画质档位</b>
+        <div class="race-segments">
+          <button
+            v-for="(name, id) in quality"
+            :key="id"
+            :aria-pressed="draft.quality === id"
+            @click="draft.quality = id"
+          >
+            {{ name }}
+          </button>
+        </div>
+      </div>
+      <label
+        >粒子数量 <b>{{ draft.particles }}%</b>
+        <input v-model.number="draft.particles" type="range" min="0" max="100" />
       </label>
-      <label class="range-field">
-        <span
-          >幽灵透明度 <b>{{ Math.round(draft.ghostOpacity * 100) }}%</b></span
-        >
-        <input v-model.number="draft.ghostOpacity" type="range" min="0.1" max="0.7" step="0.05" />
+      <SettingRow v-for="(label, key) in graphics" :key="key" v-model="draft[key]" :label="label" />
+    </section>
+    <section v-else-if="tab === 'sound'">
+      <label v-for="(label, key) in volumes" :key="key"
+        >{{ label }}<b>{{ Math.round(draft[key] * 100) }}%</b>
+        <input v-model.number="draft[key]" type="range" min="0" max="1" step="0.05" />
       </label>
     </section>
-
-    <section class="audio-section">
-      <h3>声音</h3>
-      <label class="range-field"
-        ><span
-          >总音量 <b>{{ Math.round(draft.masterVolume * 100) }}%</b></span
-        ><input v-model.number="draft.masterVolume" type="range" min="0" max="1" step="0.05"
-      /></label>
-      <label class="range-field"
-        ><span
-          >引擎音量 <b>{{ Math.round(draft.engineVolume * 100) }}%</b></span
-        ><input v-model.number="draft.engineVolume" type="range" min="0" max="1" step="0.05"
-      /></label>
-      <label class="range-field"
-        ><span
-          >效果音 <b>{{ Math.round(draft.effectsVolume * 100) }}%</b></span
-        ><input v-model.number="draft.effectsVolume" type="range" min="0" max="1" step="0.05"
-      /></label>
-    </section>
-
-    <section class="keys-section">
-      <h3 class="section-heading">
-        按键映射
-        <button type="button" class="text-btn" @click="restoreKeys">恢复默认</button>
-      </h3>
-      <div class="key-grid">
+    <section v-else class="keys">
+      <div class="key-row">
+        <button class="restore" @click="restoreKeys"><RotateCcw :size="14" />恢复默认</button>
+        <b>玩家 1</b><b>玩家 2</b>
+      </div>
+      <div v-for="(label, action) in keys" :key="action" class="key-row">
+        <span>{{ label }}</span>
         <button
-          v-for="[key, label] in keyRows"
-          :key="key"
-          type="button"
-          :class="['key-row', { listening: rebinding === key }]"
-          @click="rebinding = key"
+          v-for="player in [1, 2]"
+          :key="player"
+          :aria-label="'玩家' + player + label"
+          :aria-pressed="rebinding === 'p' + player + action"
+          @click="listen(rebinding === 'p' + player + action ? '' : 'p' + player + action)"
         >
-          <span>{{ label }}</span>
-          <kbd>{{ rebinding === key ? '请按键…' : displayKey(draft.keyBindings[key]) }}</kbd>
+          <kbd>{{
+            rebinding === 'p' + player + action
+              ? '请按键…'
+              : displayKey(draft.keyBindings['p' + player + action])
+          }}</kbd>
         </button>
       </div>
     </section>
     <template #footer>
-      <button type="button" class="vc-modal-action" @click="emit('update:open', false)">
-        取消
-      </button>
-      <button type="button" class="vc-modal-action primary" @click="save">保存设置</button>
+      <span v-if="conflict" class="conflict" role="alert">{{ conflict }}</span>
+      <button class="race-btn" @click="emit('close')">取消</button>
+      <button class="race-primary" @click="save"><Check :size="18" />保存设置</button>
     </template>
-  </SettingsModal>
+  </RacePanel>
 </template>
 
 <style scoped>
-.audio-section,
-.keys-section {
-  grid-column: 1/-1;
+.race-settings {
+  --panel-width: 610px;
+  --text-primary: var(--race-text);
+  --border-color: #465266;
+  --accent: var(--race-lime);
+  --accent-text: var(--race-lime);
+  --accent-contrast: #10151f;
+  --setting-row-divider: 1px solid var(--race-line);
 }
-.section-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.text-btn {
-  border: 0;
-  color: var(--accent-text);
-  background: transparent;
-  cursor: pointer;
-}
-.key-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-block: 12px;
-}
-.key-row {
+nav button {
   min-height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 10px;
-  color: var(--text-primary);
-  background: rgba(255, 255, 255, 0.04);
-  cursor: pointer;
 }
-.key-row.listening {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-light);
-}
-.key-row kbd {
-  color: var(--text-primary);
-  font: 700 var(--font-size-small) / 1 system-ui;
+section {
+  margin-top: 20px;
+  min-height: 300px;
 }
 .field,
-.range-field {
-  display: block;
-  margin-block: 12px;
+label {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  grid-template-columns: 1fr auto;
+  padding-block: 10px;
 }
-.field > span,
-.range-field > span {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 7px;
-  color: var(--text-secondary);
-  font-size: var(--font-size-control);
+.field .race-segments {
+  width: clamp(180px, 40vw, 270px);
 }
-.range-field b {
-  color: var(--accent-text);
+label b {
+  color: var(--race-lime);
 }
-input[type='range'] {
+input {
+  grid-column: 1/-1;
   width: 100%;
-  accent-color: var(--accent);
+  height: 24px;
+  cursor: pointer;
+  accent-color: var(--race-lime);
 }
-@media (max-width: 640px) {
-  .key-grid {
-    grid-template-columns: 1fr;
+.keys {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+.key-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 8px;
+}
+.key-row b {
+  text-align: center;
+  color: var(--race-muted);
+  font-size: var(--font-size-small);
+}
+.key-row button:not(.restore) {
+  min-height: 38px;
+  background: var(--race-surface);
+  border: 1px solid var(--race-line);
+  border-radius: 6px;
+}
+.key-row button[aria-pressed='true'],
+.key-row button:hover {
+  border-color: var(--race-lime);
+  color: var(--race-lime);
+}
+.restore {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  color: var(--race-blue);
+  font-size: var(--font-size-small);
+}
+.conflict {
+  margin-right: auto;
+  color: #ffad8a;
+  font-size: var(--font-size-small);
+}
+kbd {
+  font: 700 var(--font-size-control) system-ui;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 500px) {
+  section {
+    margin-top: 12px;
+  }
+  nav button {
+    padding: 0 2px;
+  }
+  .key-row {
+    font-size: var(--font-size-small);
+  }
+}
+@media (max-height: 600px) {
+  section {
+    min-height: 0;
   }
 }
 </style>

@@ -4,6 +4,7 @@ export type FixedTrackId = Exclude<TrackId, 'random'>
 export type Difficulty = 'casual' | 'standard' | 'expert'
 export type QualityPreset = 'low' | 'medium' | 'high'
 export const TIME_TRIAL_LAPS = 3
+export const CHAMPIONSHIP_TRACKS = ['forest', 'desert', 'snow'] as const
 export type Medal = 'none' | 'bronze' | 'silver' | 'gold'
 export type LiveryId =
   | 'classic'
@@ -184,9 +185,9 @@ export function normalizeRaceConfig(config: RaceConfig): RaceConfig {
     return { ...config, aiCount: config.localPlayers === 2 ? 0 : 3, laps: 3 }
   }
   if (config.mode === 'championship') {
-    return { ...config, localPlayers: 1, aiCount: 3, laps: 3, trackId: 'forest' }
+    return { ...config, localPlayers: 1, aiCount: 3, laps: 3, trackId: CHAMPIONSHIP_TRACKS[0] }
   }
-  return config
+  return config.localPlayers === 2 ? { ...config, aiCount: 0 } : config
 }
 
 export function getMedal(track: TrackDefinition, lapTime: number): Medal {

@@ -1,0 +1,138 @@
+.racing-game {
+  --race-lime: #d2fc41;
+  --race-ink: #101606;
+  --race-text: #f5f7ff;
+  --race-muted: #acb8cc;
+  --race-line: #ffffff21;
+  --race-surface: #ffffff0b;
+  --race-glass: rgba(12, 17, 28, 0.91);
+  --race-blue: #83ddff;
+  color-scheme: dark;
+  color: var(--race-text);
+  font-size: var(--font-size-body);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.racing-game :where(button) {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  touch-action: manipulation;
+}
+.racing-game :where(button:disabled) {
+  cursor: default;
+}
+.racing-game :is(button, input):focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.racing-game .race-mark {
+  display: inline-block;
+  width: 0.27em;
+  height: 0.87em;
+  background: var(--race-lime);
+  transform: skewX(-23deg);
+  box-shadow:
+    -0.4em 0 #d2fc4199,
+    -0.8em 0 #d2fc414d;
+  margin-inline: 0.94em 0.42em;
+}
+.racing-game :where(.race-btn, .race-icon, .race-primary, .race-segments button) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--race-line);
+  border-radius: 8px;
+  background: var(--race-surface);
+  padding: 0 16px;
+  min-height: 42px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.racing-game :where(.race-icon) {
+  padding: 0;
+  width: 42px;
+  flex: none;
+}
+.racing-game :where(.race-primary) {
+  background: var(--race-lime);
+  border: none;
+  color: var(--race-ink);
+  padding: 0 26px;
+  min-height: 48px;
+  font-size: var(--font-size-title);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  box-shadow: 0 5px 24px #bcff180f;
+}
+.racing-game .race-primary:disabled {
+  opacity: 0.55;
+}
+.racing-game :where(.race-segments) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--race-line);
+  border-radius: 9px;
+  background: #060b157a;
+}
+.racing-game :where(.race-segments button) {
+  border-color: transparent;
+  border-radius: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+  background: transparent;
+  color: var(--race-muted);
+}
+.racing-game .race-segments [aria-pressed='true'] {
+  background: #d2fc411a;
+  color: var(--race-lime);
+  border-color: #d2fc4159;
+}
+@media (hover: hover) {
+  .racing-game
+    :where(.race-btn, .race-icon, .race-segments button):enabled:not([aria-pressed='true']):hover {
+    background: #ffffff19;
+    color: white;
+    border-color: #ffffff50;
+  }
+  .racing-game .race-primary:enabled:hover {
+    background: #e0ff77;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .racing-game :where(button) {
+    transition:
+      color 0.14s,
+      background-color 0.14s,
+      border-color 0.14s,
+      transform 0.14s;
+  }
+  .racing-game button:enabled:active {
+    transform: scale(0.97);
+  }
+}
+@media (max-width: 540px), (max-height: 500px) {
+  .racing-game :where(.race-btn, .race-primary) {
+    padding-inline: 12px;
+    min-height: 42px;
+    font-size: var(--font-size-control);
+  }
+  .racing-game :where(.race-icon) {
+    width: 38px;
+    min-height: 38px;
+  }
+  .racing-game :where(.race-segments button) {
+    gap: 4px;
+    padding: 0 6px;
+    font-size: var(--font-size-small);
+  }
+}

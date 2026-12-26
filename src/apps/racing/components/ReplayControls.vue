@@ -9,6 +9,8 @@ const props = defineProps<{
   run: GhostRace
   time: number
   playing: boolean
+  fromResult: boolean
+  comparison: boolean
 }>()
 const rate = defineModel<number>('rate', { required: true })
 const emit = defineEmits<{ toggle: []; seek: [time: number]; exit: []; challenge: [] }>()
@@ -43,8 +45,18 @@ function restart() {
   if (!props.playing) emit('toggle')
 }
 function keyDown(event: KeyboardEvent) {
-  if (event.key === 'Escape') emit('exit')
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    emit('exit')
+    return
+  }
+  if (event.target instanceof HTMLInputElement) return
+  if (
+    event.target instanceof HTMLButtonElement &&
+    event.target.matches(':focus-visible') &&
+    event.code === 'Space'
+  )
+    return
   if (event.code === 'Space') {
     event.preventDefault()
     if (!event.repeat) emit('toggle')
@@ -59,9 +71,11 @@ onUnmounted(() => window.removeEventListener('keydown', keyDown))
 <template>
   <section class="replay" aria-label="个人最佳录像">
     <header>
-      <button aria-label="返回比赛配置" @click="emit('exit')"><ArrowLeft :size="20" /></button>
+      <button :aria-label="fromResult ? '返回比赛结果' : '返回比赛配置'" @click="emit('exit')">
+        <ArrowLeft :size="20" />
+      </button>
       <div class="title">
-        <strong>个人最佳录像</strong>
+        <strong>{{ comparison ? '赛前最佳录像' : '个人最佳录像' }}</strong>
         <span>{{ TRACKS[run.trackId].name }} · {{ getCarById(run.carId)?.name }}</span>
       </div>
       <button class="challenge" @click="emit('challenge')"><Flag :size="16" />挑战幽灵</button>
@@ -144,10 +158,10 @@ onUnmounted(() => window.removeEventListener('keydown', keyDown))
 header,
 footer,
 .telemetry {
-  background: #0a1024e8;
+  background: var(--race-glass);
   box-shadow: 0 6px 24px #04061638;
   border: 1px solid #ffffff26;
-  border-radius: 18px;
+  border-radius: 12px;
   padding: 12px;
   width: min(680px, 100%);
   backdrop-filter: blur(12px);
@@ -186,7 +200,7 @@ button:hover {
   background: #ffffff25;
 }
 button.active {
-  background: #baf5ff;
+  background: var(--race-lime);
   color: #0a1733;
 }
 button.active small {
@@ -194,11 +208,11 @@ button.active small {
 }
 .challenge {
   margin-left: auto;
-  background: #ff835e;
-  color: #1d1020;
+  background: var(--race-lime);
+  color: var(--race-ink);
 }
 .challenge:hover {
-  background: #ffab87;
+  background: #e1ff7e;
 }
 .telemetry {
   width: auto;
@@ -248,14 +262,14 @@ footer {
   font-size: var(--font-size-control);
 }
 .laps button.active {
-  color: #c7f7ff;
-  background: #197f9655;
-  box-shadow: inset 0 0 0 1px #85e3f588;
+  color: var(--race-lime);
+  background: #d2fc411c;
+  box-shadow: inset 0 0 0 1px #d2fc4159;
 }
 input {
   width: 100%;
   margin: 12px 0;
-  accent-color: #74deff;
+  accent-color: var(--race-lime);
   cursor: pointer;
 }
 .transport span {
@@ -283,6 +297,22 @@ input {
   .sectors small {
     font-size: var(--font-size-caption);
   }
+  .sectors button {
+    min-width: 0;
+  }
+  .transport span {
+    white-space: nowrap;
+    font-size: var(--font-size-caption);
+  }
+  .title span {
+    font-size: var(--font-size-caption);
+  }
+  .challenge {
+    gap: 4px;
+  }
+  .title {
+    font-size: var(--font-size-small);
+  }
 }
 @media (max-height: 500px) {
   header,
@@ -303,6 +333,7 @@ input {
   }
   .telemetry {
     align-self: flex-start;
+    padding: 4px 8px;
   }
 }
 </style>

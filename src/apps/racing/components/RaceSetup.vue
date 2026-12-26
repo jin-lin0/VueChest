@@ -1,242 +1,514 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import {
+  Check,
+  ChevronsRight,
+  Flag,
+  Gauge,
+  Play,
+  Settings,
+  Shuffle,
+  Timer,
+  Trophy,
+  UserRoundMinus,
+  Zap,
+} from '@lucide/vue'
 import type { GhostRace } from '../ghost'
 import { getCarById } from '../utils'
-import type { SelectOption } from '@/components/common/CustomSelect.vue'
-import CustomSelect from '@/components/common/CustomSelect.vue'
-import { Flag, Gauge, Gamepad2, Play, Settings, Shuffle, Timer, Trophy, Zap } from '@lucide/vue'
-import {
-  MODE_LABELS,
-  TRACKS,
-  normalizeRaceConfig,
-  type RaceConfig,
-  type RaceMode,
-  type TrackId,
-} from '../game'
+import { generateTrackPoints } from '../track'
+import { CHAMPIONSHIP_TRACKS, MODE_LABELS, TRACKS, type RaceConfig } from '../game'
+import { availableModes } from '../composables/useRaceSelection'
+import RacePanel from './RacePanel.vue'
 
 const props = defineProps<{ config: RaceConfig; recording?: GhostRace | null }>()
 const emit = defineEmits<{
-  'update:config': [value: RaceConfig]
+  select: [value: Partial<RaceConfig>]
   start: []
   replay: []
   back: []
   settings: []
 }>()
 
-const model = computed({
-  get: () => props.config,
-  set: (value: RaceConfig) => emit('update:config', normalizeRaceConfig(value)),
-})
-
-const modeOptions = computed<SelectOption[]>(() => {
-  const all = (Object.keys(MODE_LABELS) as RaceMode[]).map((value) => ({ value, label: MODE_LABELS[value].label }))
-  if (model.value.localPlayers === 2) {
-    return all.filter((option) => option.value === 'quick' || option.value === 'item-battle')
-  }
-  return all
-})
-
-const trackOptions: SelectOption[] = [
-  ...Object.values(TRACKS).map((track) => ({ value: track.id, label: track.name })),
-  { value: 'random', label: '无限赛道' },
-]
-const fixedTrackOptions = trackOptions.filter(option => option.value !== 'random')
-const difficultyOptions: SelectOption[] = [
-  { value: 'casual', label: '休闲' },
-  { value: 'standard', label: '标准' },
-  { value: 'expert', label: '专家' },
-]
-const lapsOptions: SelectOption[] = [1, 3, 5].map((value) => ({ value, label: `${value} 圈` }))
-const aiOptions: SelectOption[] = [0, 1, 2, 3].map((value) => ({ value, label: `${value} 名 AI` }))
-
-function patchConfig(patch: Partial<RaceConfig>) {
-  model.value = { ...model.value, ...patch }
+const modeIcons = {
+  quick: Gauge,
+  'time-trial': Timer,
+  knockout: UserRoundMinus,
+  'item-battle': Zap,
+  championship: Trophy,
 }
+const modes = computed(() => availableModes(props.config.localPlayers))
+const difficulties = { casual: '休闲', standard: '标准', expert: '专家' }
+const trial = computed(() => props.config.mode === 'time-trial')
+const series = computed(() => props.config.mode === 'championship')
+const multi = computed(() => props.config.localPlayers === 2)
 
-const selectedTrack = computed(() =>
-  model.value.trackId === 'random' ? null : TRACKS[model.value.trackId],
+const tracks = Object.values(TRACKS).map((track) => {
+  const points = generateTrackPoints(track)
+  return {
+    ...track,
+    path: points.map((p) => p.x.toFixed(1) + ',' + p.z.toFixed(1)).join(' '),
+    start: points[0],
+  }
+})
+const visibleTracks = computed(() =>
+  series.value ? CHAMPIONSHIP_TRACKS.map((id) => tracks.find((t) => t.id === id)!) : tracks,
+)
+const selected = computed(() =>
+  props.config.trackId === 'random' ? null : TRACKS[props.config.trackId],
 )
 
-const modeDescription = computed(() => MODE_LABELS[model.value.mode].description)
-const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'championship'].includes(model.value.mode))
+function patch(patch: Partial<RaceConfig>) {
+  emit('select', patch)
+}
 </script>
 
 <template>
-  <section class="race-setup" aria-labelledby="race-setup-title">
-    <header class="setup-header">
-      <button type="button" class="icon-btn" aria-label="返回车库" @click="emit('back')">
-        <Flag :size="20" />
-      </button>
-      <div>
-        <p class="eyebrow">RACE CONTROL</p>
-        <h2 id="race-setup-title">配置比赛</h2>
-      </div>
-      <button type="button" class="icon-btn" aria-label="打开赛车设置" @click="emit('settings')">
+  <RacePanel title="配置比赛" close-label="返回车库" @close="emit('back')">
+    <template #tools>
+      <button class="race-icon" aria-label="打开赛车设置" @click="emit('settings')">
         <Settings :size="20" />
       </button>
-    </header>
+    </template>
 
-    <div class="mode-grid" role="list" aria-label="比赛模式">
+    <div class="mode-grid" role="group" aria-label="比赛模式">
       <button
-        v-for="option in modeOptions"
-        :key="option.value"
-        type="button"
-        :class="['mode-card', { active: model.mode === option.value }]"
-        @click="patchConfig({ mode: option.value as RaceMode })"
+        v-for="mode in modes"
+        :key="mode"
+        :aria-pressed="config.mode === mode"
+        @click="patch({ mode })"
       >
-        <Timer v-if="option.value === 'time-trial'" :size="21" />
-        <Trophy v-else-if="option.value === 'championship'" :size="21" />
-        <Zap v-else-if="option.value === 'item-battle'" :size="21" />
-        <Gauge v-else :size="21" />
-        <span>{{ option.label }}</span>
+        <component :is="modeIcons[mode]" :size="20" />
+        {{ MODE_LABELS[mode].label }}
       </button>
     </div>
-    <p class="mode-copy">{{ modeDescription }}</p>
 
-    <div class="track-preview" :style="{ '--track-accent': selectedTrack?.accent || '#ff7456' }">
-      <div class="track-icon">
-        <Shuffle v-if="model.trackId === 'random'" :size="26" />
-        <Flag v-else :size="26" />
-      </div>
-      <div>
-        <strong>{{ selectedTrack?.name || '无限赛道' }}</strong>
-        <span>{{ selectedTrack?.subtitle || '每局生成不同路线，不记录奖牌与幽灵' }}</span>
-      </div>
-      <span v-if="selectedTrack" class="difficulty-chip">{{ selectedTrack.difficulty }}</span>
+    <div class="track-heading">
+      <b>{{ series ? '锦标赛赛程' : '赛道' }}</b>
+      <span v-if="!series">{{ selected?.subtitle || '随机生成路线' }}</span>
+    </div>
+    <div class="tracks" role="group" aria-label="赛道">
+      <component
+        :is="series ? 'div' : 'button'"
+        v-for="(track, index) in visibleTracks"
+        :key="track.id"
+        class="track"
+        :style="{ '--track': track.accent }"
+        :aria-label="track.name"
+        :aria-pressed="series ? undefined : config.trackId === track.id"
+        @click="!series && patch({ trackId: track.id })"
+      >
+        <Check
+          v-if="!series && config.trackId === track.id"
+          class="tick"
+          :size="15"
+          :stroke-width="3"
+        />
+        <svg class="map" viewBox="-112 -112 224 224" aria-hidden="true">
+          <polygon
+            :points="track.path"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="10"
+            stroke-linejoin="round"
+          />
+          <circle
+            :cx="track.start.x"
+            :cy="track.start.z"
+            r="14"
+            fill="white"
+            stroke="#0d1422"
+            stroke-width="5"
+          />
+        </svg>
+        <strong>{{ track.name }}</strong>
+        <small>{{ series ? '第 ' + (index + 1) + ' 站' : track.difficulty }}</small>
+      </component>
+      <button
+        v-if="!series && !trial"
+        class="track"
+        aria-label="无限赛道"
+        :aria-pressed="config.trackId === 'random'"
+        @click="patch({ trackId: 'random' })"
+      >
+        <Check v-if="!selected" class="tick" :size="15" :stroke-width="3" />
+        <div class="map"><Shuffle :size="36" /></div>
+        <strong>无限赛道</strong><small>随机</small>
+      </button>
     </div>
 
-    <button
-      v-if="selectedTrack && model.mode === 'time-trial'"
-      class="replay-btn"
-      type="button"
-      :disabled="!recording"
-      @click="emit('replay')"
-    >
-      <Play :size="15" fill="currentColor" />
-      <span>个人最佳录像</span>
-      <small v-if="recording">{{ getCarById(recording.carId)?.name }} · 全程 {{ recording.duration.toFixed(2) }}s</small>
-      <small v-else>{{ recording === null ? '暂无纪录' : '读取中' }}</small>
+    <button v-if="trial" class="replay-btn" :disabled="!recording" @click="emit('replay')">
+      <Play :size="16" fill="currentColor" />
+      个人最佳录像
+      <strong v-if="recording"
+        >{{ getCarById(recording.carId)?.name }} · {{ recording.duration.toFixed(2) }}s</strong
+      >
+      <span v-else>{{ recording === null ? '暂无纪录' : '读取中' }}</span>
     </button>
-
-    <div class="setup-fields" :class="{ trial: model.mode === 'time-trial' }">
-      <label>
-        <span>赛道</span>
-        <CustomSelect
-          :model-value="model.trackId"
-          :options="model.mode === 'time-trial' ? fixedTrackOptions : trackOptions"
-          block
-          @update:model-value="patchConfig({ trackId: $event as TrackId })"
-        />
-      </label>
-      <label v-if="model.mode !== 'time-trial'">
-        <span>难度</span>
-        <CustomSelect
-          :model-value="model.difficulty"
-          :options="difficultyOptions"
-          block
-          @update:model-value="patchConfig({ difficulty: $event as RaceConfig['difficulty'] })"
-        />
-      </label>
-      <label v-if="model.mode !== 'time-trial'">
-        <span>圈数</span>
-        <CustomSelect
-          :model-value="model.laps"
-          :options="lapsOptions"
-          :disabled="isLockedRace"
-          block
-          @update:model-value="patchConfig({ laps: $event as RaceConfig['laps'] })"
-        />
-      </label>
-      <label v-if="model.mode !== 'time-trial'">
-        <span>AI 对手</span>
-        <CustomSelect
-          :model-value="model.aiCount"
-          :options="aiOptions"
-          :disabled="model.mode !== 'quick' || model.localPlayers === 2"
-          block
-          @update:model-value="patchConfig({ aiCount: $event as RaceConfig['aiCount'] })"
-        />
-      </label>
+    <div v-else class="rules">
+      <div v-if="config.mode === 'quick'" class="field" role="group" aria-label="圈数">
+        <b>圈数</b>
+        <div class="race-segments">
+          <button
+            v-for="n in [1, 3, 5] as const"
+            :key="n"
+            :aria-pressed="config.laps === n"
+            @click="patch({ laps: n })"
+          >
+            {{ n }} 圈
+          </button>
+        </div>
+      </div>
+      <div v-if="!multi && config.mode === 'quick'" class="field" role="group" aria-label="AI 对手">
+        <b>AI 对手</b>
+        <div class="race-segments">
+          <button
+            v-for="n in [0, 1, 2, 3] as const"
+            :key="n"
+            :aria-pressed="config.aiCount === n"
+            @click="patch({ aiCount: n })"
+          >
+            {{ n }}
+          </button>
+        </div>
+      </div>
+      <div v-if="!multi && config.aiCount" class="field" role="group" aria-label="AI 难度">
+        <b>AI 难度</b>
+        <div class="race-segments">
+          <button
+            v-for="(label, value) in difficulties"
+            :key="value"
+            :aria-pressed="config.difficulty === value"
+            @click="patch({ difficulty: value })"
+          >
+            {{ label }}
+          </button>
+        </div>
+      </div>
     </div>
 
-    <div class="setup-summary">
-      <Gamepad2 :size="18" />
-      <span>{{ model.mode === 'time-trial' ? '单人计时' : model.localPlayers === 2 ? '本地双人分屏' : `${model.aiCount} 名 AI 对手` }}</span>
-      <span>·</span>
-      <span>{{ model.laps }} 圈</span>
-    </div>
-    <p v-if="model.aiCount > 0" class="ai-roster">
-      同车辆物理 · AI 性格：进攻 · 稳健 · 漂移 · 极速
-    </p>
-
-    <button type="button" class="launch-btn" @click="emit('start')">
-      <span>{{ model.mode === 'time-trial' && recording ? '挑战幽灵' : '进入赛道' }}</span>
-      <Zap :size="20" fill="currentColor" />
-    </button>
-  </section>
+    <template #footer>
+      <div class="overview">
+        <Flag :size="17" />
+        <span
+          >{{ multi ? '双人分屏' : trial ? '单人计时' : config.aiCount + ' 名 AI' }} ·
+          {{ config.laps }} 圈</span
+        >
+      </div>
+      <button
+        class="race-primary"
+        autofocus
+        :disabled="trial && recording === undefined"
+        @click="emit('start')"
+      >
+        {{ trial && recording ? '挑战幽灵' : '进入赛道' }}
+        <ChevronsRight :size="21" :stroke-width="3" />
+      </button>
+    </template>
+  </RacePanel>
 </template>
 
 <style scoped>
-.race-setup {
-  width: min(760px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-  padding: 24px;
-  color: #f7f8ff;
-  background: rgba(14, 17, 30, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  border-radius: 26px;
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(24px);
+.mode-grid,
+.tracks,
+.rules {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 10px;
 }
-.setup-header { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 14px; }
-.setup-header h2 { margin: 1px 0 0; font-size: var(--font-size-5xl); }
-.eyebrow { margin: 0; color: #ff8a68; font-size: var(--font-size-meta); font-weight: 800; letter-spacing: .2em; }
-.icon-btn { width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.16); border-radius: 14px; color: inherit; background: rgba(255,255,255,.06); cursor: pointer; }
-.mode-grid { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 9px; margin-top: 22px; }
-.mode-card { min-height: 76px; display: grid; place-items: center; align-content: center; gap: 7px; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; color: #aeb5c9; background: rgba(255,255,255,.04); cursor: pointer; }
-.mode-card span { font-size: var(--font-size-small); font-weight: 700; }
-.mode-card.active { color: #fff; border-color: #ff8062; background: linear-gradient(145deg, rgba(255,111,82,.34), rgba(255,111,82,.09)); box-shadow: inset 0 0 0 1px rgba(255,138,104,.2), 0 8px 28px rgba(255,100,70,.13); }
-.mode-copy { min-height: 22px; margin: 10px 0 16px; text-align: center; color: #9fa8be; font-size: var(--font-size-control); }
-.track-preview { display: grid; grid-template-columns: 54px 1fr auto; align-items: center; gap: 14px; padding: 15px; border-radius: 18px; background: linear-gradient(100deg, color-mix(in srgb, var(--track-accent) 19%, transparent), rgba(255,255,255,.04)); border: 1px solid color-mix(in srgb, var(--track-accent) 45%, transparent); }
-.track-icon { width: 48px; height: 48px; display: grid; place-items: center; color: var(--track-accent); border-radius: 15px; background: rgba(0,0,0,.25); }
-.track-preview strong,.track-preview span { display: block; }
-.track-preview span { margin-top: 3px; color: #aab2c4; font-size: var(--font-size-small); }
-.difficulty-chip { padding: 5px 9px; color: #fff !important; border: 1px solid color-mix(in srgb,var(--track-accent) 55%,transparent); border-radius: 999px; background: rgba(0,0,0,.2); }
+.mode-grid button,
+.track,
 .replay-btn {
   display: flex;
-  width: 100%;
   align-items: center;
   justify-content: center;
+  gap: 7px;
+  background: var(--race-surface);
+  border: 1px solid var(--race-line);
+  border-radius: 9px;
+  color: var(--race-muted);
+  font-weight: 700;
+  min-width: 0;
+}
+.mode-grid button {
+  min-height: 54px;
+}
+.mode-grid button[aria-pressed='true'] {
+  background: var(--race-lime);
+  color: var(--race-ink);
+  border-color: transparent;
+}
+.track-heading,
+.overview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.track-heading {
+  margin: 23px 0 10px;
+}
+.track-heading span,
+.track small {
+  font-size: var(--font-size-small);
+  font-weight: 500;
+  color: var(--race-muted);
+}
+.track-heading span {
+  margin-left: auto;
+  text-align: right;
+}
+.track {
+  --track: #c0cce1;
+  flex-direction: column;
+  position: relative;
+  gap: 3px;
+  color: var(--race-text);
+  padding: 12px 0;
+  background:
+    radial-gradient(
+      ellipse at top,
+      color-mix(in srgb, var(--track) 12%, transparent),
+      transparent 80%
+    ),
+    #080e1980;
+}
+.map {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 78px;
+  color: var(--track);
+  margin-bottom: 5px;
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--track) 25%, transparent));
+}
+.tick {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  color: var(--race-lime);
+}
+.track[aria-pressed='true'] {
+  border-color: var(--race-lime);
+  box-shadow: inset 0 0 0 1px var(--race-lime);
+  background-color: #d2fc4109;
+}
+.rules:not(:empty),
+.replay-btn {
+  margin-top: 22px;
+}
+.rules {
+  gap: 16px;
+}
+.field {
+  display: grid;
   gap: 8px;
-  margin-top: 10px;
-  padding: 11px;
-  color: #9de8ff;
-  background: #50c2ff14;
-  border: 1px solid #68cfff4d;
-  border-radius: 12px;
-  cursor: pointer;
+}
+.replay-btn {
+  padding: 0 16px;
+  width: 100%;
+  min-height: 52px;
+  color: var(--race-blue);
+  background: #67cfff0d;
+  border-color: #67cfff55;
+}
+.replay-btn:disabled {
+  color: var(--race-muted);
+  background: var(--race-surface);
+  border-color: var(--race-line);
+}
+.replay-btn :last-child {
+  margin-left: auto;
+  font-size: var(--font-size-small);
+}
+.overview {
+  margin-right: auto;
+  color: var(--race-muted);
   font-weight: 700;
 }
-.replay-btn small { font-variant-numeric: tabular-nums; font-weight: 500; }
-.replay-btn:disabled { opacity: .58; cursor: default; }
-.replay-btn:enabled:hover { background: #50c2ff28; }
-@media (max-width: 510px) {
-  .replay-btn { padding: 8px; font-size: var(--font-size-small); gap: 5px; flex-wrap: wrap; }
-  .replay-btn small { flex-basis: 100%; }
+@media (hover: hover) {
+  .mode-grid button[aria-pressed='false']:hover,
+  .track[aria-pressed='false']:hover,
+  .replay-btn:enabled:hover {
+    border-color: #ffffff70;
+    color: white;
+    background-color: #ffffff10;
+  }
 }
-.setup-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; margin-top: 16px; }
-.setup-fields.trial { grid-template-columns: 1fr; }
-.setup-fields label > span { display: block; margin: 0 0 6px 4px; color: #aeb5c9; font-size: var(--font-size-small); font-weight: 700; }
-.setup-summary { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 17px 0 12px; color: #aeb5c9; font-size: var(--font-size-control); }
-.ai-roster { margin: -4px 0 12px; color: #7f8ba4; text-align: center; font-size: var(--font-size-small); }
-.launch-btn { width: 100%; min-height: 54px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 0; border-radius: 16px; color: #fff; background: linear-gradient(110deg,#ff6b55,#ff9a61); font-size: var(--font-size-title); font-weight: 800; cursor: pointer; box-shadow: 0 14px 34px rgba(255,95,67,.27); }
-button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-@media (max-width: 700px) {
-  .race-setup { padding: 18px; border-radius: 20px; }
-  .mode-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
-  .setup-fields { grid-template-columns: 1fr; }
-  .track-preview { grid-template-columns: 48px 1fr; }
-  .difficulty-chip { display: none !important; }
+@media (max-width: 735px) {
+  .mode-grid button {
+    flex-direction: column;
+    font-size: var(--font-size-small);
+    gap: 4px;
+    min-height: 64px;
+  }
+  .rules {
+    grid-auto-flow: row;
+    gap: 9px;
+  }
+  .field {
+    grid-template-columns: 74px auto;
+    align-items: center;
+  }
+  .map {
+    height: 60px;
+  }
+  .tracks,
+  .mode-grid {
+    gap: 6px;
+  }
+}
+@media (max-width: 540px) {
+  .track-heading {
+    margin: 16px 0 8px;
+  }
+  .track-heading span {
+    font-size: var(--font-size-small);
+  }
+  .tracks {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .track {
+    display: grid;
+    grid-template-columns: 42px 1fr;
+    gap: 0 6px;
+    text-align: left;
+    padding: 10px 8px;
+  }
+  .track:nth-child(odd):last-child {
+    grid-column: 1/-1;
+  }
+  .map {
+    height: 42px;
+    grid-row: 1/3;
+    margin: 0;
+  }
+  .track strong {
+    font-size: var(--font-size-small);
+  }
+  .tick {
+    top: auto;
+    right: 6px;
+    bottom: 6px;
+  }
+  .mode-grid {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .mode-grid button {
+    flex: 1 0 29%;
+    min-height: 44px;
+    flex-direction: row;
+  }
+  .rules:not(:empty),
+  .replay-btn {
+    margin-top: 16px;
+  }
+  .overview,
+  .replay-btn {
+    gap: 5px;
+    font-size: var(--font-size-small);
+  }
+  .replay-btn {
+    padding: 0 10px;
+  }
+}
+@media (max-height: 600px) and (min-width: 541px) {
+  .map {
+    height: 42px;
+    margin: 0;
+  }
+  .mode-grid button {
+    min-height: 40px;
+  }
+  .track {
+    padding: 6px 0;
+  }
+  .track-heading,
+  .rules:not(:empty),
+  .replay-btn {
+    margin-top: 10px;
+  }
+}
+@media (max-height: 440px) and (min-width: 541px) {
+  .mode-grid button {
+    min-height: 36px;
+    flex-direction: row;
+    gap: 4px;
+    font-size: var(--font-size-small);
+  }
+  .track {
+    display: grid;
+    grid-template-columns: 38px auto;
+    gap: 0 6px;
+    justify-content: center;
+    text-align: left;
+  }
+  .map {
+    height: 38px;
+    grid-row: 1/3;
+  }
+  .track strong {
+    font-size: var(--font-size-small);
+  }
+  .track .tick {
+    right: 3px;
+    top: 3px;
+    width: 12px;
+  }
+  .rules {
+    grid-auto-flow: column;
+    gap: 10px;
+  }
+  .field {
+    grid-template-columns: 1fr;
+    gap: 3px;
+    font-size: var(--font-size-small);
+  }
+  .track-heading {
+    margin-block: 6px;
+  }
+  .rules:not(:empty),
+  .replay-btn {
+    margin-top: 8px;
+  }
+  .field button {
+    min-height: 30px;
+  }
+}
+@media (max-width: 540px) and (max-height: 620px) {
+  .mode-grid button {
+    min-height: 36px;
+  }
+  .track-heading {
+    margin: 8px 0;
+  }
+  .track {
+    padding: 5px 6px;
+  }
+  .track .map {
+    height: 34px;
+  }
+  .track .tick {
+    width: 12px;
+  }
+  .rules:not(:empty),
+  .replay-btn {
+    margin-top: 10px;
+  }
+  .rules {
+    gap: 6px;
+  }
+  .field button {
+    min-height: 30px;
+  }
+}
+@media (max-height: 440px) and (min-width: 541px) and (max-width: 680px) {
+  .tick {
+    display: none;
+  }
+  .field button {
+    min-height: 28px;
+  }
 }
 </style>

@@ -369,8 +369,8 @@ export class CarShowroom {
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
     // 按实际展台数量取景：单车不再套用双车宽度，竖屏手机也不会被拉到最远只剩小车。
-    const horizontalFraming = this.slotCount === 2 ? 16.5 : 11.5
-    const minDistance = h < 300 ? 8.2 : 10.2
+    const horizontalFraming = this.slotCount === 2 ? 18 : 10.5
+    const minDistance = this.slotCount === 2 ? 8.6 : 7.6
     this.camera.position.z = THREE.MathUtils.clamp(
       horizontalFraming / this.camera.aspect,
       minDistance,

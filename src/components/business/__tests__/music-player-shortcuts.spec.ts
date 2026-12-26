@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createApp, type App } from 'vue'
+import { createApp, reactive, type App } from 'vue'
 import MusicPlayer from '../MusicPlayer.vue'
 
 const { playNext } = vi.hoisted(() => ({ playNext: vi.fn() }))
@@ -9,14 +9,16 @@ vi.mock('@/stores/music', () => ({
   useMusicStore: () => ({ showPlaylist: false, playerBarVisible: false, playNext }),
 }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ path: '/admin/questions/create' }),
+  useRoute: () => route,
   useRouter: () => ({}),
 }))
 
+const route = reactive({ path: '/admin/questions/create' })
 let app: App
 let root: HTMLElement
 
 beforeEach(() => {
+  route.path = '/admin/questions/create'
   playNext.mockClear()
   root = document.createElement('div')
   document.body.append(root)
@@ -34,6 +36,19 @@ function press(target: HTMLElement, code: string, options: KeyboardEventInit = {
   target.dispatchEvent(event)
   return event
 }
+
+it('赛车页让出氮气和双人驾驶按键，离开游戏后恢复播放器快捷键', () => {
+  route.path = '/racing'
+  expect(press(document.body, 'Space').defaultPrevented).toBe(false)
+  expect(press(document.body, 'ArrowUp').defaultPrevented).toBe(false)
+  press(document.body, 'ArrowRight')
+  expect(playNext).not.toHaveBeenCalled()
+
+  route.path = '/music'
+  expect(press(document.body, 'Space').defaultPrevented).toBe(true)
+  press(document.body, 'ArrowRight')
+  expect(playNext).toHaveBeenCalledOnce()
+})
 
 it('leaves space and arrow keys available inside the editable Markdown editor', () => {
   const editor = document.createElement('div')

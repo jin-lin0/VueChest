@@ -48,6 +48,7 @@ interface RacingKeyboardHandlerOptions {
   controls: RacingKeyboardControls
   getGameState: () => 'menu' | 'countdown' | 'playing' | 'paused' | 'result' | 'replay'
   getGameMode: () => 'single' | 'multi'
+  isPanelOpen: () => boolean
   onMenuPreviousCar: () => void
   onMenuNextCar: () => void
   onGasStart: (player: 1 | 2) => void
@@ -57,53 +58,64 @@ interface RacingKeyboardHandlerOptions {
 }
 
 export function createRacingKeyboardHandlers(options: RacingKeyboardHandlerOptions) {
-  function applyKeyBinding(event: KeyboardEvent, value: boolean) {
+  function keyValue(event: KeyboardEvent) {
+    return event.key.length === 1 ? event.key.toLowerCase() : event.key
+  }
+
+  function applyKeyBinding(key: string, value: boolean) {
     const binding = KEY_BINDINGS.find(
-      (candidate) => options.settings.keyBindings[candidate.binding] === event.key,
+      (candidate) => options.settings.keyBindings[candidate.binding] === key,
     )
     if (binding) options.controls[binding.control] = value
   }
 
   function onKeyDown(event: KeyboardEvent) {
     const gameState = options.getGameState()
-    if (gameState === 'replay') return
+    if ((event.metaKey || event.ctrlKey || event.altKey) && event.key.length === 1) return
+    if (options.isPanelOpen() || event.defaultPrevented || (event.repeat && event.key === 'Escape'))
+      return
     if (gameState === 'menu') {
       if (event.key === 'ArrowLeft') {
         options.onMenuPreviousCar()
         return
       }
-      if (event.key === 'ArrowRight') {
-        options.onMenuNextCar()
-        return
-      }
+      if (event.key === 'ArrowRight') options.onMenuNextCar()
+      return
+    }
+    if (gameState !== 'playing' && gameState !== 'countdown') return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      options.onPause()
+      return
     }
 
-    if (event.key === options.settings.keyBindings.p1Gas) options.onGasStart(1)
-    if (event.key === options.settings.keyBindings.p2Gas && options.getGameMode() === 'multi')
+    const key = keyValue(event)
+    if (Object.values(options.settings.keyBindings).includes(key)) event.preventDefault()
+    if (key === options.settings.keyBindings.p1Gas) options.onGasStart(1)
+    if (key === options.settings.keyBindings.p2Gas && options.getGameMode() === 'multi')
       options.onGasStart(2)
-    applyKeyBinding(event, true)
+    applyKeyBinding(key, true)
 
-    if (!event.repeat && event.key === options.settings.keyBindings.p1Action) options.onAction(1)
-    if (!event.repeat && event.key === options.settings.keyBindings.p2Action) options.onAction(2)
+    if (!event.repeat && key === options.settings.keyBindings.p1Action) options.onAction(1)
     if (
+      options.getGameMode() === 'multi' &&
       !event.repeat &&
-      gameState === 'playing' &&
-      event.key === options.settings.keyBindings.p1Reset
+      key === options.settings.keyBindings.p2Action
     )
+      options.onAction(2)
+    if (!event.repeat && gameState === 'playing' && key === options.settings.keyBindings.p1Reset)
       options.onReset(1)
     if (
       !event.repeat &&
       gameState === 'playing' &&
       options.getGameMode() === 'multi' &&
-      event.key === options.settings.keyBindings.p2Reset
+      key === options.settings.keyBindings.p2Reset
     )
       options.onReset(2)
-
-    if (event.key === 'Escape' && gameState === 'playing') options.onPause()
   }
 
   function onKeyUp(event: KeyboardEvent) {
-    applyKeyBinding(event, false)
+    applyKeyBinding(keyValue(event), false)
   }
 
   return { onKeyDown, onKeyUp }
