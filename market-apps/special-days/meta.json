@@ -4,5 +4,10 @@
   "description": "记录生日、纪念日，支持农历和当天邮件提醒",
   "category": "生活",
   "version": "1.1.2",
-  "permissions": ["cloud"]
+  "permissions": ["cloud"],
+  "preview": {
+    "cloud": {
+      "special_day_reminders": { "revision": 0, "items": [] }
+    }
+  }
 }

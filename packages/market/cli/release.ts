@@ -219,12 +219,17 @@ function configDirectory(cwd: string) {
 }
 
 export async function runMarketCli(cwd: string, args: string[]) {
+  if (args[0] === 'dev') {
+    const { runPreview } = await import('./dev.ts')
+    return runPreview(cwd, args.slice(1))
+  }
   const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,
     options: { 'dry-run': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   })
   if (values.help) {
+    console.log('vuechest-market dev [directory] [--port 5174]')
     console.log('vuechest-market release [--dry-run]')
     return
   }

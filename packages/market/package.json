@@ -1,13 +1,20 @@
 {
   "name": "@vuechest/market",
-  "version": "1.0.0",
-  "description": "VueChest 市场应用构建、发布与沙箱工具",
+  "version": "1.1.0",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "description": "VueChest 市场应用本地预览、构建、发布与沙箱工具",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
   },
   "bin": {
-    "vuechest-market": "./cli/index.mjs"
+    "vuechest-market": "cli/index.mjs"
+  },
+  "scripts": {
+    "prepare": "node ./cli/pack-runtime.mjs"
   },
   "exports": {
     "./bridge": "./sdk/bridge.ts",
@@ -22,6 +29,8 @@
   },
   "files": [
     "cli",
+    "dist",
+    "preview",
     "protocol",
     "sdk"
   ],

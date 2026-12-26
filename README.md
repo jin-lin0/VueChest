@@ -151,23 +151,30 @@ pnpm check     # 完整质量检查：lint、测试、文档校验、主应用�
 没有引入图表库：`viewBox` + `preserveAspectRatio="none"` 做自适应拉伸，
 `vector-effect="non-scaling-stroke"` 保证线宽不被拉伸变形。
 
-## 市场应用构建 / 发布
+## 市场应用预览、构建和发布
 
-主项目和各市场 App 都从 npm 安装 [@vuechest/market](https://www.npmjs.com/package/@vuechest/market)。[packages/market](./packages/market/README.md) 是工具包源码，修改后需发布新版本并更新依赖，应用才会使用新版本。
+各市场 App 通过 [@vuechest/market](./packages/market/README.md) 提供的 `vuechest-market` 命令预览和发布。在本仓库执行 `pnpm install` 时，pnpm 会链接版本匹配的工作区 SDK。独立项目可使用 npm 版本或本地安装包。
+
+### 本地预览
+
+在仓库根目录运行 `pnpm dev:market special-days`，或进入任意市场 App 目录运行 `pnpm dev`。打开终端输出的地址，保存代码会自动重载沙箱。可以切换手机宽度和深浅主题。预览数据与正式账号隔离，不会发送邮件、上传应用或递增版本号。
 
 ### 独立仓库
 
 每个 App 自带 `package.json` 和发布命令，可直接将 `market-apps/<目录名>` 的源码放入独立仓库。也可在 VueChest 根目录执行 `pnpm market:export todo`，从 `market-apps/dist/todo.zip` 获取独立项目。省略名称会分别导出所有 App。
 
+如果 SDK 版本尚未发布到 npm，使用 `pnpm market:export todo --local-sdk`。导出包会内含 SDK 的 npm 安装包，解压后仍用以下命令。
+
 ```sh
 pnpm install
+pnpm dev                 # 本地预览，不需要登录
 pnpm release --dry-run   # 仅本地构建和校验，输出 dist/app.js
 pnpm release             # 发布当前 App
 ```
 
 使用环境变量或项目内的 `.env.local` 配置 `MARKET_PASS` 和 `MARKET_USER`（默认 `admin`）。可用 `MARKET_API_URL` 指定市场服务，默认 `https://server.020201.xyz`。导出包不包含凭据。
 
-已有独立市场 App 可运行 `pnpm add -D @vuechest/market`，在 `package.json` 的 `scripts` 中添加 `"release": "vuechest-market release"`。构建配置见[工具包说明](./packages/market/README.md)。
+已有独立市场 App 使用 1.1.0 或更高版本的 SDK，在 `package.json` 的 `scripts` 中添加 `"dev": "vuechest-market dev"` 和 `"release": "vuechest-market release"`。构建配置见[工具包说明](./packages/market/README.md)。
 
 ### 当前仓库
 
@@ -184,6 +191,10 @@ pnpm release
 pnpm build:market                 # 构建全部应用到 dist/market-apps/
 pnpm publish:market ai-notes todo # 仅构建并发布指定应用
 ```
+
+### 发布 SDK 到 npm
+
+在 `packages/market` 目录确认版本号尚未发布，执行 `npm publish --dry-run` 预演，确认后执行 `npm publish`。SDK 的 `publishConfig` 指定了 npm 官方源和公开访问权限，不影响日常安装源。首次登录或凭据失效时运行 `npm login --registry=https://registry.npmjs.org/`。
 
 ### 版本和审核
 

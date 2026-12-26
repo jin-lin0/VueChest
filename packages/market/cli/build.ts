@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { build, normalizePath } from 'vite'
 import { extractMetaFromBundle } from '../protocol/app-loader.ts'
@@ -15,6 +15,7 @@ interface MarketMeta {
   readme?: string
   version: string
   permissions?: string[]
+  preview?: { cloud?: Record<string, unknown> }
 }
 
 export function readMarketApp(directory: string, outputDir?: string) {
@@ -40,12 +41,13 @@ export function readMarketApp(directory: string, outputDir?: string) {
 
 export type MarketApp = ReturnType<typeof readMarketApp>
 
-export async function buildMarketApp(app: MarketApp, version = app.meta.version) {
-  console.log(`构建 ${app.name} · ${version}`)
+// 预览与发布使用相同的 Vite 配置、元数据和 CSS 内联流程。预览不写入或清空 dist。
+export async function compileMarketApp(app: MarketApp, version = app.meta.version, write = false) {
   const { name, icon, description, permissions } = app.meta
-  await build({
+  const result = await build({
     root: app.dir,
     logLevel: 'warn',
+    build: { write, watch: null },
     plugins: [
       {
         name: 'market-app-meta',
@@ -60,15 +62,21 @@ export async function buildMarketApp(app: MarketApp, version = app.meta.version)
     ],
   })
 
-  const dist = join(app.dir, 'dist')
-  const files = readdirSync(dist)
-  const entries = files.filter((file) => file.endsWith('.js'))
+  const files = (Array.isArray(result) ? result : [result]).flatMap((output) =>
+    'output' in output ? output.output : [],
+  )
+  const entries = files.filter((file) => file.type === 'chunk' && file.fileName.endsWith('.js'))
   if (entries.length !== 1) throw new Error(`${app.name}：市场应用必须构建成单个 JS 文件`)
   const css = files
-    .filter((file) => file.endsWith('.css'))
-    .map((file) => readFileSync(join(dist, file), 'utf8'))
+    .flatMap((file) =>
+      file.type === 'asset' && file.fileName.endsWith('.css')
+        ? [Buffer.from(file.source).toString()]
+        : [],
+    )
     .join('\n')
-  let code = readFileSync(join(dist, entries[0]!), 'utf8')
+  const entry = entries[0]!
+  if (entry.type !== 'chunk') throw new Error('缺少应用入口')
+  let code = entry.code
   if (css) {
     code =
       `(function(){var s=document.createElement('style');s.textContent=${JSON.stringify(css)};document.head.appendChild(s)})();` +
@@ -82,8 +90,15 @@ export async function buildMarketApp(app: MarketApp, version = app.meta.version)
   ) {
     throw new Error(`${app.name}：应用包中的名称、版本或权限与 meta.json 不一致`)
   }
-  const file = new File([code], entries[0]!, { type: 'application/javascript' })
+  const file = new File([code], entry.fileName, { type: 'application/javascript' })
   if (file.size > 10 * 1024 * 1024) throw new Error(`${app.name}：应用包超过 10 MB`)
+  return { file, code, meta }
+}
+
+export async function buildMarketApp(app: MarketApp, version = app.meta.version) {
+  console.log(`构建 ${app.name} · ${version}`)
+  const { file, code } = await compileMarketApp(app, version, true)
+  const dist = join(app.dir, 'dist')
   if (app.outputDir) mkdirSync(app.outputDir, { recursive: true })
   const dest = app.outputDir
     ? join(app.outputDir, `${app.name}-${file.name}`)

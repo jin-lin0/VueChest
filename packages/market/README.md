@@ -1,22 +1,35 @@
 # @vuechest/market
 
-VueChest 市场应用的发布命令和沙箱 SDK。支持 Node.js 20.19+（20.x）或 22.12+、Vue 3.5 和 Vite 6/7。
+VueChest 市场应用的本地预览、发布命令和沙箱 SDK。支持 Node.js 20.19+（20.x）或 22.12+、Vue 3.5 和 Vite 6/7。
 
 ## 在应用中使用
 
 首次接入时执行 `pnpm add -D @vuechest/market`。已有项目在首次检出后执行 `pnpm install` 即可。
 
-在应用的 `package.json` 中添加发布命令。
+在应用的 `package.json` 中添加开发和发布命令。
 
 ```json
 {
   "scripts": {
+    "dev": "vuechest-market dev",
     "release": "vuechest-market release"
   }
 }
 ```
 
 应用根目录的 `meta.json` 需要包含 `name`、`icon` 和 `version`。入口文件应将这份元数据作为 `meta` 导出。使用 Vite 库模式在 `dist/` 生成单个名为 `MarketApp` 的 IIFE，工具会将 CSS 内联到 JS 文件。
+
+## 本地预览
+
+运行 `pnpm dev`，打开终端打印的本机地址。默认从 5174 起选用空闲端口，可用 `pnpm dev --port 5200` 固定端口。也可直接运行 `pnpm exec vuechest-market dev [应用目录]`。按 Ctrl+C 停止。
+
+保存源码、样式或元数据后，工具在内存中重新构建并重载应用。构建出错时，页面显示错误，修正后自动恢复。预览不写入应用的 `dist/`，不需要发布凭据。
+
+本地存储和模拟云存储按浏览器、端口和应用目录隔离，重载时保留，可通过工具栏清空。预览按 `meta.permissions` 开放模拟云存储、模拟账号、临时剪贴板和通知。网络代理、AI 和文件上传调用会返回错误。不会发送真实邮件。
+
+需要为 `cloud.get` 提供缺省值时，可在 `meta.json` 中设置 `preview.cloud`。例如 `"preview": { "cloud": { "notes": [] } }`。这些值在本地预览页可见，发布命令会从应用包中排除它们。
+
+## 发布
 
 ```sh
 pnpm release --dry-run

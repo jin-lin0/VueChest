@@ -1,2 +1,4 @@
 packages:
   - 'market-apps/*'
+  - 'packages/market'
+linkWorkspacePackages: true
