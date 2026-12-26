@@ -28,7 +28,6 @@ function makeDay(overrides: Partial<SpecialDay> = {}): SpecialDay {
     solarDay: 1,
     lunarMonth: 1,
     lunarDay: 1,
-    emoji: '🎉',
     createdAt: '2026-01-01T00:00:00.000Z',
     ...overrides,
   }
@@ -55,6 +54,12 @@ describe('useSpecialDays', () => {
 
     it('当天返回 0，不跳到明年', () => {
       expect(getDaysUntil(makeDay({ solarMonth: 7, solarDay: 28 }))).toBe(0)
+    })
+
+    it('平年顺延至真正的闰日', () => {
+      const day = makeDay({ solarMonth: 2, solarDay: 29 })
+      expect(getNextOccurrenceDate(day)).toBe('2月29日')
+      expect(getDaysUntil(day)).toBe(581)
     })
 
     it('日期已过则顺延到明年', () => {

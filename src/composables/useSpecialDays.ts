@@ -18,7 +18,6 @@ export interface SpecialDay {
   solarDay: number
   lunarMonth: number
   lunarDay: number
-  emoji: string
   createdAt: string
 }
 
@@ -83,14 +82,14 @@ export function getDaysUntil(day: SpecialDay): number {
     return -1
   }
 
-  const targetYear = now.getFullYear()
-  let target = new Date(targetYear, day.solarMonth - 1, day.solarDay)
-  target.setHours(0, 0, 0, 0)
-  if (target < now) {
-    target = new Date(targetYear + 1, day.solarMonth - 1, day.solarDay)
-    target.setHours(0, 0, 0, 0)
+  // 跨过非闰世纪时相邻闰年相隔 8 年，不能让 Date 把 2 月 29 日滚到 3 月。
+  for (let y = now.getFullYear(); y <= now.getFullYear() + 8; y++) {
+    const target = new Date(y, day.solarMonth - 1, day.solarDay)
+    if (target >= now && target.getMonth() === day.solarMonth - 1) {
+      return diffInCalendarDays(now, target)
+    }
   }
-  return diffInCalendarDays(now, target)
+  return -1
 }
 
 export function getNextOccurrenceDate(day: SpecialDay): string {

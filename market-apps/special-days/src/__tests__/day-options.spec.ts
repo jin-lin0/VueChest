@@ -13,9 +13,9 @@ import {
   resolveAnchor,
   type EditForm,
 } from '../store'
+import { distance, occurrence } from '../dates'
 
-
-const NOW = new Date(2026, 9, 15) // 2026-10-15，与当前日期一致
+const NOW = new Date(2026, 9, 15)
 
 function form(partial: Partial<EditForm> = {}): EditForm {
   return {
@@ -27,10 +27,36 @@ function form(partial: Partial<EditForm> = {}): EditForm {
     solarDay: 15,
     lunarMonth: 1,
     lunarDay: 1,
-    emoji: '🎉',
+    emailReminder: false,
+    message: '',
     ...partial,
   }
 }
+
+describe('日历与倒计时', () => {
+  it('每年二月二十九跳过平年和非闰世纪年', () => {
+    const leap = form({ solarMonth: 2, solarDay: 29 })
+    expect(occurrence(leap, new Date(2096, 2, 1))).toEqual(new Date(2104, 1, 29))
+    expect(occurrence(leap, new Date(2028, 1, 29))).toEqual(new Date(2028, 1, 29))
+  })
+  it('跨年按自然日计算，腊月日期仍属于上一个农历年', () => {
+    const day = form({ calendarType: 'lunar', lunarMonth: 12, lunarDay: 25 })
+    const first = new Date(2027, 0, 1)
+    const target = occurrence(day, first)!
+    expect(target).toEqual(new Date(2027, 1, 1))
+    expect(distance(target, first)).toBe(31)
+    expect(occurrence(day, target)).toEqual(target)
+    expect(occurrence(day, new Date(2027, 1, 2))!.getFullYear()).toBe(2028)
+  })
+  it('在闰六月不重复计算当年已过的六月纪念日', () => {
+    const day = form({ calendarType: 'lunar', lunarMonth: 6, lunarDay: 15 })
+    const leap = lunarToSolar(2025, 6, 1, true)
+    const next = lunarToSolar(2026, 6, 15)
+    expect(occurrence(day, new Date(leap.year, leap.month - 1, leap.day))).toEqual(
+      new Date(next.year, next.month - 1, next.day),
+    )
+  })
+})
 
 describe('getMaxLunarDay', () => {
   it('给定年份时按那年该月的真实天数（2026 年七月只有 29 天）', () => {

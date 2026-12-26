@@ -1,8 +1,8 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { useListStore } from '@vuechest/market/useListStore'
-import { findLunarDate, getLunarMonthDays, lunarToSolar } from './lunar'
-import { getStorage } from './utils'
+import { findLunarDate, getLunarMonthDays, lunarToSolar, solarToLunar } from './lunar'
+import { createReminders } from './reminders'
 
 const STORAGE_KEY = 'special_days'
 
@@ -16,22 +16,20 @@ export interface SpecialDay {
   solarDay: number
   lunarMonth: number
   lunarDay: number
-  emoji: string
   createdAt: string
+  emailReminder?: boolean
 }
 
-export interface EditForm {
-  name: string
-  repeatType: 'yearly' | 'once'
-  calendarType: 'solar' | 'lunar'
-  solarYear: number | null
-  solarMonth: number
-  solarDay: number
-  lunarMonth: number
-  lunarDay: number
-  emoji: string
+export interface EditForm extends Omit<SpecialDay, 'id' | 'createdAt'> {
+  emailReminder: boolean
+  message: string
 }
 
+/** 一次性记录保存的是公历落点，编辑腊月日期时需还原成原来的农历年。 */
+export function inputYear(day: SpecialDay) {
+  if (day.calendarType !== 'lunar' || !day.solarYear) return day.solarYear
+  return solarToLunar(day.solarYear, day.solarMonth, day.solarDay).year
+}
 
 /** 阳历每月天数；二月按 28 天，闰年另算。 */
 const SOLAR_MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
@@ -80,10 +78,8 @@ export function resolveAnchor(form: EditForm, now: Date = new Date()): DayAnchor
 
   if (form.calendarType === 'lunar') {
     if (year === null) {
-      const solar = findLunarDate(now.getFullYear(), form.lunarMonth, form.lunarDay)
-      if (!solar) {
-        throw new RangeError(`农历${form.lunarMonth}月${form.lunarDay}日在今后 3 年内都不存在`)
-      }
+      const solar = findLunarDate(now.getFullYear(), form.lunarMonth, form.lunarDay, 12)
+      if (!solar) throw new RangeError('找不到有效的农历日期')
       return { year: null, solarMonth: solar.month, solarDay: solar.day }
     }
     const solar = lunarToSolar(year, form.lunarMonth, form.lunarDay)
@@ -104,30 +100,15 @@ export function resolveAnchor(form: EditForm, now: Date = new Date()): DayAnchor
 export const useSpecialDaysStore = defineStore('special-days', () => {
   const list = useListStore<SpecialDay>({ storageKey: STORAGE_KEY, defaultValue: [] })
   const specialDays = list.items
+  const reminders = createReminders()
+  const loading = ref(false)
+  const saving = ref(false)
+  const reminderError = ref('')
   const showForm = ref(false)
   const editingId = ref<number | null>(null)
 
-  const emojiOptions = [
-    '🎂',
-    '💕',
-    '🎉',
-    '🎄',
-    '🧧',
-    '🌸',
-    '🎓',
-    '💼',
-    '🏠',
-    '✈️',
-    '⭐',
-    '🎯',
-    '📅',
-    '🗓️',
-    '💝',
-    '🎊',
-  ]
   const solarMonthOptions = Array.from({ length: 12 }, (_, i) => i + 1)
   const lunarMonthOptions = Array.from({ length: 12 }, (_, i) => i + 1)
-
 
   const currentYear = new Date().getFullYear()
   const yearOptions = Array.from({ length: 50 }, (_, i) => currentYear - 10 + i)
@@ -141,21 +122,37 @@ export const useSpecialDaysStore = defineStore('special-days', () => {
     solarDay: new Date().getDate(),
     lunarMonth: 1,
     lunarDay: 1,
-    emoji: '🎉',
+    emailReminder: false,
+    message: '',
   })
 
   const form = ref<EditForm>(defaultForm())
 
-  const init = () => {
-    specialDays.value = getStorage<SpecialDay[]>(STORAGE_KEY, []) || []
+  const init = async () => {
+    if (loading.value || saving.value) return
+    loading.value = true
+    try {
+      specialDays.value = await reminders.load(specialDays.value)
+      reminderError.value = ''
+    } catch (error) {
+      reminderError.value = error instanceof Error ? error.message : '邮件提醒读取失败'
+    } finally {
+      loading.value = false
+    }
   }
   const resetForm = () => {
     form.value = defaultForm()
     editingId.value = null
   }
 
-  const openAddForm = () => {
+  const openAddForm = (date?: Date) => {
     resetForm()
+    if (date) {
+      form.value.repeatType = 'once'
+      form.value.solarYear = date.getFullYear()
+      form.value.solarMonth = date.getMonth() + 1
+      form.value.solarDay = date.getDate()
+    }
     showForm.value = true
   }
   const openEditForm = (day: SpecialDay) => {
@@ -164,30 +161,72 @@ export const useSpecialDaysStore = defineStore('special-days', () => {
       name: day.name,
       repeatType: day.repeatType || 'yearly',
       calendarType: day.calendarType,
-      solarYear: day.solarYear || null,
+      solarYear: inputYear(day),
       solarMonth: day.solarMonth,
       solarDay: day.solarDay,
       lunarMonth: day.lunarMonth,
       lunarDay: day.lunarDay,
-      emoji: day.emoji,
+      emailReminder: !!day.emailReminder,
+      message: reminders.message(day.id),
     }
     showForm.value = true
   }
   const closeForm = () => {
+    if (saving.value) return
     showForm.value = false
     resetForm()
   }
 
-  const deleteSpecialDay = (id: number) => {
-    list.remove(id)
+  const saveDay = async (anchor: DayAnchor) => {
+    if (saving.value || loading.value || !form.value.name.trim()) return
+    const { message, ...fields } = form.value
+    const index = specialDays.value.findIndex((item) => item.id === editingId.value)
+    const old = specialDays.value[index]
+    const day: SpecialDay = {
+      ...fields,
+      name: fields.name.trim(),
+      solarYear: anchor.year,
+      solarMonth: anchor.solarMonth,
+      solarDay: anchor.solarDay,
+      id: old?.id ?? Date.now(),
+      createdAt: old?.createdAt ?? new Date().toISOString(),
+    }
+    saving.value = true
+    try {
+      if (day.emailReminder || old?.emailReminder) {
+        if (reminderError.value) throw new Error(reminderError.value)
+        await reminders.update(day.id, day.emailReminder ? day : undefined, message)
+      }
+      if (old) specialDays.value[index] = day
+      else list.add(day)
+    } finally {
+      saving.value = false
+    }
+    return day
+  }
+
+  const deleteSpecialDay = async (day: SpecialDay) => {
+    if (saving.value || loading.value) return
+    saving.value = true
+    try {
+      if (day.emailReminder) {
+        if (reminderError.value) throw new Error(reminderError.value)
+        await reminders.update(day.id)
+      }
+      list.remove(day.id)
+    } finally {
+      saving.value = false
+    }
   }
 
   return {
     specialDays,
+    loading,
+    saving,
+    reminderError,
     showForm,
     editingId,
     form,
-    emojiOptions,
     solarMonthOptions,
     lunarMonthOptions,
     yearOptions,
@@ -195,6 +234,7 @@ export const useSpecialDaysStore = defineStore('special-days', () => {
     openAddForm,
     openEditForm,
     closeForm,
+    saveDay,
     deleteSpecialDay,
   }
 })

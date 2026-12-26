@@ -1,0 +1,398 @@
+/* 市场应用在独立沙箱里运行，跟随宿主的浅色和深色主题。 */
+.special-days {
+  --ink: #5653c7;
+  --soft: color-mix(in srgb, var(--accent) 11%, var(--bg-card));
+  --line: var(--border-light);
+  min-height: 100dvh;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font:
+    14px/1.5 system-ui,
+    'PingFang SC',
+    sans-serif;
+  padding: clamp(16px, 4vw, 46px) clamp(16px, 4vw, 48px);
+}
+.special-days,
+.special-days * {
+  box-sizing: border-box;
+}
+.special-days :is(input, button, select, textarea) {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+.special-days button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    border-color 0.15s;
+}
+.special-days button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.special-days :focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.special-days svg {
+  flex-shrink: 0;
+}
+.special-days .page {
+  max-width: 1050px;
+  margin: auto;
+}
+.special-days .app-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 30px;
+}
+.special-days h1 {
+  margin: 0 auto 0 0;
+  font-size: clamp(21px, 3vw, 28px);
+  letter-spacing: -0.03em;
+}
+.special-days .icon-btn {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--text-secondary);
+  border-radius: 10px;
+}
+.special-days .back-btn {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+}
+.special-days .icon-btn:hover,
+.special-days .icon-btn[aria-expanded='true'] {
+  color: var(--accent-text);
+  background: var(--soft);
+}
+.special-days .primary,
+.special-days .secondary,
+.special-days .danger {
+  min-height: 40px;
+  font-weight: 600;
+  padding: 9px 17px;
+  border-radius: 11px;
+}
+.special-days .primary {
+  background: var(--ink);
+  color: #fff;
+  box-shadow: var(--shadow-brand-sm);
+}
+.special-days .primary:hover:enabled {
+  background: #4944b4;
+}
+.special-days .secondary {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+.special-days .secondary:hover:enabled {
+  background: var(--bg-hover);
+}
+.special-days .danger {
+  background: var(--danger);
+  color: #fff;
+}
+.special-days .calendar-toggle {
+  display: none;
+}
+.special-days .layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 32%, 350px);
+  align-items: start;
+  gap: 26px;
+}
+.special-days .calendar {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  top: 18px;
+}
+.special-days .agenda {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+.special-days .toolbar,
+.special-days .tabs {
+  display: flex;
+  align-items: center;
+}
+.special-days .toolbar {
+  min-height: 42px;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+.special-days .toolbar strong {
+  font-size: 16px;
+}
+.special-days .clear-date {
+  color: var(--accent-text);
+  padding: 8px;
+}
+.special-days .tabs {
+  gap: clamp(14px, 3vw, 28px);
+}
+.special-days .tabs button {
+  position: relative;
+  height: 36px;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+.special-days .tabs span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.special-days .tabs button:is(:hover, [aria-pressed='true']) {
+  color: var(--accent-text);
+}
+.special-days .tabs button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: -9px;
+  height: 3px;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.special-days .search-field {
+  background: var(--bg-card);
+  display: flex;
+  align-items: center;
+  padding: 0 13px;
+  gap: 10px;
+  margin-bottom: 12px;
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.special-days .search-field:focus-within {
+  border-color: var(--accent);
+}
+.special-days .search-field input {
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  height: 42px;
+  color: var(--text-primary);
+}
+.special-days .days-list {
+  display: grid;
+  gap: 12px;
+}
+.special-days .day-card {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 16px;
+  padding: 20px 18px 20px 22px;
+  text-align: left;
+  background: var(--bg-card);
+  border-radius: 17px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-xs);
+}
+.special-days .day-card:disabled {
+  opacity: 1;
+}
+.special-days .featured {
+  padding-block: 26px;
+  background: linear-gradient(
+    110deg,
+    var(--soft),
+    color-mix(in srgb, var(--accent-strong) 9%, var(--bg-card))
+  );
+  border-color: color-mix(in srgb, var(--accent) 25%, var(--line));
+}
+.special-days .day-card:hover:enabled {
+  border-color: var(--accent);
+}
+.special-days .day-info {
+  display: grid;
+  gap: 4px;
+}
+.special-days .day-name {
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.special-days .featured .day-name {
+  font-size: 20px;
+}
+.special-days .day-date,
+.special-days .day-meta,
+.special-days .reminder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.special-days .day-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.special-days .reminder {
+  color: var(--accent-text);
+  gap: 5px;
+  font-size: 12px;
+}
+.special-days .day-countdown {
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.special-days .countdown-number,
+.special-days .near-day {
+  font-variant-numeric: tabular-nums;
+  font-size: 25px;
+  font-weight: 650;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+.special-days .countdown-number {
+  margin-right: 6px;
+  letter-spacing: -0.04em;
+}
+.special-days .near-day {
+  font-size: 20px;
+  color: var(--accent-text);
+}
+.special-days .featured .countdown-number {
+  font-size: 42px;
+  color: var(--accent-text);
+}
+.special-days .featured .near-day {
+  font-size: 30px;
+}
+.special-days .past :is(.day-countdown, .near-day, .countdown-number) {
+  color: var(--text-muted);
+}
+.special-days .row-arrow {
+  color: var(--text-muted);
+}
+.special-days .empty-state {
+  min-height: 268px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  color: var(--text-muted);
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.special-days .empty-state :is(svg, button) {
+  color: var(--accent-text);
+}
+.special-days .empty-state button {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--soft);
+}
+.special-days .sync-error {
+  display: flex;
+  align-items: center;
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  padding: 10px 14px;
+  gap: 8px;
+  border-radius: 10px;
+  margin-bottom: 18px;
+}
+.special-days .sync-error button {
+  margin-left: auto;
+}
+.special-days .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 820px) {
+  .special-days .layout {
+    display: block;
+  }
+  .special-days .calendar-toggle {
+    display: inline-flex;
+  }
+  .special-days .calendar {
+    position: static;
+  }
+  .special-days .app-header {
+    margin-bottom: 18px;
+    gap: 8px;
+  }
+}
+@media (max-width: 560px) {
+  .special-days .day-card {
+    padding: 16px 14px;
+    gap: 10px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .special-days .row-arrow {
+    display: none;
+  }
+  .special-days .day-name {
+    font-size: 16px;
+  }
+  .special-days .featured .day-name {
+    font-size: 17px;
+  }
+  .special-days .day-date {
+    font-size: 12px;
+  }
+  .special-days .featured .near-day {
+    font-size: 22px;
+  }
+  .special-days .countdown-number {
+    font-size: 21px;
+  }
+  .special-days .featured .countdown-number {
+    font-size: 29px;
+  }
+  .special-days .add-button {
+    padding: 8px 12px;
+  }
+  .special-days .tabs {
+    gap: 15px;
+  }
+  .special-days .tabs button {
+    font-size: 13px;
+    gap: 4px;
+  }
+}
+@media (max-width: 365px) {
+  .special-days {
+    padding-inline: 10px;
+  }
+  .special-days .tabs {
+    gap: 10px;
+  }
+  .special-days .day-card {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .special-days * {
+    transition: none !important;
+  }
+}

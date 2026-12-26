@@ -7,8 +7,9 @@
     "release": "vuechest-market release"
   },
   "dependencies": {
-    "vue": "^3.5.0",
-    "pinia": "^3.0.0"
+    "@lucide/vue": "1.33.0",
+    "pinia": "^3.0.0",
+    "vue": "^3.5.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",
