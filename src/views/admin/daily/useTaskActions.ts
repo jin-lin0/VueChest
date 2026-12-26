@@ -38,7 +38,14 @@ export function useTaskActions(refresh: () => Promise<void>, notify: Notify) {
   }
 
   async function run(task: TaskItem) {
-    if (runningId.value || task.running || !task.configured || task.executor === 'worker') return
+    if (
+      batch.value ||
+      runningId.value ||
+      task.running ||
+      !task.configured ||
+      task.executor === 'worker'
+    )
+      return
     const message =
       task.executor === 'global'
         ? task.todayCompleted
@@ -50,7 +57,7 @@ export function useTaskActions(refresh: () => Promise<void>, notify: Notify) {
             ? '确定领取已到站的奖励，并在有名额时派猫出发吗？'
             : ''
     if (message && !(await confirm(message))) return
-    if (disposed || runningId.value) return
+    if (disposed || batch.value || runningId.value) return
     try {
       const result = await execute(task)
       const tone =
@@ -68,21 +75,22 @@ export function useTaskActions(refresh: () => Promise<void>, notify: Notify) {
 
   async function catchUp(tasks: TaskItem[]) {
     const targets = tasks.filter(canCatchUp)
-    if (!targets.length || runningId.value) return
+    if (!targets.length || batch.value || runningId.value) return
     const names = targets.map((t) => t.name + (t.pending ? '（仅检查奖励）' : '')).join('、')
     if (!(await confirm(`确定补跑以下 ${targets.length} 项任务吗？\n${names}`))) return
-    if (disposed || runningId.value) return
+    if (disposed || batch.value || runningId.value) return
     batch.value = true
-    const results: RunResult[] = []
     try {
-      // 同一账号的签到和派猫共用登录凭据，串行执行以便使用最新令牌。
-      for (const task of targets) {
-        if (disposed) return
-        results.push(await execute(task))
-      }
+      const { data } = await api.post<{ data: { results: RunResult[] } }>(
+        '/api/daily/admin/tasks/catch-up',
+        { tasks: targets.map(({ id, pending }) => (pending ? { id, collectOnly: true } : { id })) },
+      )
       if (disposed) return
-      const completed = results.filter((r) => ['already_done', 'success'].includes(r.status)).length
-      const failed = results.filter((r) => r.status === 'failed').length
+      const { results } = data
+      const completed = results.filter(
+        (r) => r.recorded !== false && ['already_done', 'success'].includes(r.status),
+      ).length
+      const failed = results.filter((r) => r.status === 'failed' || r.recorded === false).length
       const other = results.length - failed - completed
       const counts = [
         `完成 ${completed} 项`,
@@ -90,10 +98,11 @@ export function useTaskActions(refresh: () => Promise<void>, notify: Notify) {
         failed && `失败 ${failed} 项`,
       ]
       notify(failed ? 'error' : other ? 'info' : 'success', counts.filter(Boolean).join('，'))
-      await refresh()
+    } catch (error) {
+      if (!disposed) notify('error', error instanceof Error ? error.message : '批量补跑失败')
     } finally {
-      runningId.value = ''
       batch.value = false
+      if (!disposed) await refresh()
     }
   }
 

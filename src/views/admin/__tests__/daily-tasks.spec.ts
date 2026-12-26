@@ -622,7 +622,7 @@ describe('每日任务', () => {
     expect(root.querySelectorAll('.task-row')).toHaveLength(1)
   })
 
-  it('批量补跑可取消，确认后串行处理可补跑任务，失败不阻断后续任务', async () => {
+  it('批量补跑可取消，确认后只提交一次并展示整轮结果', async () => {
     const candidate = { ...base, todayCompleted: false }
     await mount(true, [
       { ...candidate, id: 'new', name: '新站点' },
@@ -639,27 +639,44 @@ describe('每日任务', () => {
       expect.stringContaining('WorkBuddy 派猫旅行（仅检查奖励）、新站点'),
     )
     expect(api.post).not.toHaveBeenCalled()
-    let fail!: (err: Error) => void
-    api.post
-      .mockReturnValueOnce(
-        new Promise((_, reject) => {
-          fail = reject
-        }),
-      )
-      .mockResolvedValueOnce({
-        data: { success: true, results: [{ status: 'success', summary: '已完成' }] },
-      })
+    let finish!: () => void
+    api.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            data: {
+              success: false,
+              results: [
+                { task: 'workbuddy-travel', status: 'failed', summary: '超时' },
+                { task: 'new', status: 'success', summary: '已完成' },
+              ],
+            },
+          })
+      }),
+    )
     button(root, '补跑 2 项').click()
     await flush()
     expect(api.post).toHaveBeenCalledTimes(1)
-    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/workbuddy-travel/run', {
-      collectOnly: true,
+    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/catch-up', {
+      tasks: [{ id: 'workbuddy-travel', collectOnly: true }, { id: 'new' }],
     })
     expect(button(root, '补跑中').disabled).toBe(true)
-    fail(new Error('network'))
+    expect(button(root, '重新执行').disabled).toBe(true)
+    finish()
     await flush()
-    expect(api.post).toHaveBeenCalledTimes(2)
-    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/new/run', { force: false })
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(root.querySelector('.toast.error')?.textContent).toContain('完成 1 项，失败 1 项')
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('批量请求失败后刷新任务状态并解除锁定，不自动重发', async () => {
+    await mount()
+    api.post.mockRejectedValueOnce(new Error('网络超时'))
+    button(root, '补跑 1 项').click()
+    await flush()
+    expect(root.querySelector('.toast.error')?.textContent).toContain('网络超时')
+    expect(button(root, '补跑 1 项').disabled).toBe(false)
+    expect(api.post).toHaveBeenCalledTimes(1)
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 

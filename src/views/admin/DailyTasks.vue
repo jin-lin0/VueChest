@@ -48,7 +48,7 @@ const editing = ref<TaskItem>()
 let requests: AbortController | undefined
 
 const { runningId, togglingId, batch, run, catchUp, toggle } = useTaskActions(loadTasks, showToast)
-const busy = computed(() => Boolean(runningId.value || togglingId.value))
+const busy = computed(() => Boolean(batch.value || runningId.value || togglingId.value))
 const filters = [
   { value: '', label: '全部状态', matches: () => true },
   {
