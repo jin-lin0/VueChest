@@ -197,8 +197,10 @@
     <div v-if="showRaceSetup" class="race-setup-overlay">
       <RaceSetup
         :config="raceConfig"
+        :recording="personal"
         @update:config="applyRaceConfig"
         @start="startConfiguredRace"
+        @replay="openReplay()"
         @back="showRaceSetup = false"
         @settings="settingsOpen = true"
       />
@@ -212,6 +214,18 @@
         <b>{{ assetLoadingProgress }}%</b>
       </div>
     </div>
+
+    <ReplayControls
+      v-if="gameState === 'replay' && replay"
+      :run="replay"
+      :time="replayTime"
+      :playing="replayPlaying"
+      v-model:rate="replayRate"
+      @seek="seekReplay"
+      @toggle="toggleReplay"
+      @exit="exitReplay"
+      @challenge="challengeGhost"
+    />
 
     <div v-if="gameState === 'paused'" class="pause-menu">
       <div class="pause-content">
@@ -239,7 +253,13 @@
 
       <template v-if="gameMode === 'single'">
         <div class="hud-top">
-          <div class="rank-display">
+          <div v-if="raceConfig.mode === 'time-trial'" class="rank-display ghost-label">
+            {{ ghostLap ? '个人最佳' : '计时' }}
+            <span v-if="ghostLap" class="ghost-progress">{{
+              ghostFinished ? '已完赛' : ghostLap + '/' + totalLaps
+            }}</span>
+          </div>
+          <div v-else class="rank-display">
             <span class="rank-value">{{ rank }}</span>
             <span class="rank-total">/{{ totalRacers }} 名</span>
           </div>
@@ -292,7 +312,8 @@
           v-if="checkpointDelta !== null"
           :class="['checkpoint-delta', { faster: checkpointDelta < 0 }]"
         >
-          {{ checkpointDelta < 0 ? '领先' : '落后' }} {{ formatDelta(checkpointDelta) }}
+          {{ checkpointDelta < 0 ? '领先' : checkpointDelta > 0 ? '落后' : '持平' }}
+          {{ formatDelta(checkpointDelta) }}
         </div>
         <div v-if="incomingWarningUntil > gameTime" class="danger-warning">导弹锁定 · 准备护盾</div>
         <div v-if="player1Data.jammedUntil > gameTime" class="jammer-warning">干扰器生效中</div>
@@ -496,11 +517,14 @@
             <span>+{{ player1Data.penaltyTime.toFixed(1) }} 秒</span>
           </div>
           <div
-            v-if="checkpointSplits.length && raceConfig.mode === 'time-trial'"
+            v-if="ghostLap && raceConfig.mode === 'time-trial' && checkpointDelta !== null"
             class="result-item"
           >
-            <span>最终分段差</span>
-            <span>{{ formatDelta(checkpointSplits.at(-1) || 0) }}</span>
+            <span>全程差距</span>
+            <span
+              >{{ checkpointDelta > 0 ? '+' : checkpointDelta < 0 ? '−' : ''
+              }}{{ formatDelta(checkpointDelta) }}</span
+            >
           </div>
           <div
             v-if="raceConfig.mode === 'time-trial' && raceConfig.trackId !== 'random'"
@@ -509,7 +533,8 @@
             <span>奖牌</span>
             <span class="final-medal">{{ medalLabel }}</span>
           </div>
-          <div v-if="recordImproved" class="record-banner">刷新个人最佳</div>
+          <div v-if="bestReplayImproved" class="record-banner">刷新个人最佳全程</div>
+          <div v-else-if="recordImproved" class="record-banner">刷新个人纪录</div>
           <div v-if="newUnlocks.length" class="unlock-banner">
             新外观：{{ newUnlocks.join('、') }}
           </div>
@@ -544,12 +569,11 @@
         <button v-else-if="raceConfig.mode === 'championship'" @click="restartChampionship">
           重跑锦标赛
         </button>
-        <button v-else @click="startGame">同赛道重试</button>
-        <button
-          v-if="raceConfig.trackId !== 'random' && gameMode === 'single'"
-          @click="challengeGhost"
-        >
-          挑战幽灵
+        <button v-else @click="startGame">
+          {{ raceConfig.mode === 'time-trial' && personal ? '挑战幽灵' : '同赛道重试' }}
+        </button>
+        <button v-if="raceConfig.mode === 'time-trial' && personal" @click="openReplay()">
+          个人最佳录像
         </button>
         <button @click="quitGame">返回菜单</button>
         <button @click="goBack">返回上一页</button>
@@ -565,7 +589,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, reactive, computed, watch } from 'vue'
+import { shallowRef, ref, onMounted, onUnmounted, reactive, computed, watch } from 'vue'
 import * as THREE from 'three'
 import { ArrowLeft, ArrowRight, Gauge, Lock, Octagon, PackageOpen, Pause, Zap } from '@lucide/vue'
 import { formatClock } from '@/utils/common'
@@ -585,7 +609,7 @@ import {
   buildTrack,
   buildEnvironment,
   disposeObject,
-  isOutsideTrack,
+  crossedGate,
   queryTrack,
   trackFrameAt,
   type Collectible,
@@ -603,6 +627,16 @@ import { ParticleSystem } from './particles'
 import { racingAudio } from './audio'
 import { updateAI, raceProgress, type AICarState } from './ai'
 import { createPlayerData, isRacerActive, resetPlayerData, type PlayerData } from './types'
+import {
+  createDriveState,
+  drive,
+  moveOnTrack,
+  resolveStart,
+  MINI_BOOST,
+  type DriveInput,
+} from './driving'
+import { usePersonalBests } from './composables/usePersonalBests'
+import ReplayControls from './components/ReplayControls.vue'
 import RaceSetup from './components/RaceSetup.vue'
 import RacingSettingsPanel from './components/RacingSettingsPanel.vue'
 import {
@@ -618,11 +652,9 @@ import {
 import {
   addCombo,
   championshipPoints,
-  driftBoostMultiplier,
   driftLevel,
   driftScore,
   pickItem,
-  perfectStart,
   resolveHit,
   sortChampionship,
   tickCombo,
@@ -639,7 +671,13 @@ import {
   saveRaceConfig,
   updateRecord,
 } from './storage'
-import { GhostRecorder, interpolateGhost, loadGhost, saveGhost, type GhostLap } from './ghost'
+import {
+  GhostRecorder,
+  interpolateGhost,
+  ghostProgress,
+  type GhostLap,
+  type GhostRace,
+} from './ghost'
 import { loadTrackEnvironment, loadTrackProps, preloadRaceAssets } from './assets'
 import { recordGameResult } from '@/apps/game-center/profile'
 import { useRacingGamepads } from './composables/useRacingGamepads'
@@ -673,6 +711,9 @@ const racingSave = ref(loadRacingSave())
 const championshipRound = ref(0)
 const championshipStandings = ref<ChampionshipEntry[]>([])
 const recordImproved = ref(false)
+const bestReplayImproved = ref(false)
+const bests = usePersonalBests()
+const replay = shallowRef<GhostRace | null>(null)
 const earnedMedal = ref<Medal>('none')
 const checkpointDelta = ref<number | null>(null)
 const incomingWarningUntil = ref(0)
@@ -683,6 +724,12 @@ const activeTrackId = computed<FixedTrackId | 'random'>(() => {
     return (['forest', 'desert', 'snow'] as const)[championshipRound.value]
   return raceConfig.trackId
 })
+const personal = computed(() =>
+  activeTrackId.value === 'random' ? undefined : bests.records.get(activeTrackId.value),
+)
+watch([showRaceSetup, () => raceConfig.mode, activeTrackId], ([open, mode, track]) => {
+  if (open && mode === 'time-trial' && track !== 'random') void bests.load(track)
+})
 const activeTrack = computed(() =>
   activeTrackId.value === 'random' ? undefined : TRACKS[activeTrackId.value],
 )
@@ -692,7 +739,7 @@ const activeCheckpointCount = computed(
 )
 
 // 游戏状态
-const gameState = ref<'menu' | 'countdown' | 'playing' | 'paused' | 'result'>('menu')
+const gameState = ref<'menu' | 'countdown' | 'playing' | 'paused' | 'result' | 'replay'>('menu')
 const gameMode = ref<'single' | 'multi'>('single')
 const selectedCar = ref(1)
 const selectedCar2 = ref(2)
@@ -754,6 +801,7 @@ function applyRaceConfig(value: RaceConfig) {
 }
 
 async function startConfiguredRace() {
+  if (assetLoading.value) return
   Object.assign(raceConfig, normalizeRaceConfig(raceConfig))
   saveRaceConfig(raceConfig)
   gameMode.value = raceConfig.localPlayers === 2 ? 'multi' : 'single'
@@ -769,6 +817,15 @@ async function startConfiguredRace() {
   } else {
     championshipStandings.value = []
   }
+  const track = activeTrackId.value
+  const [loaded] = await Promise.all([
+    prepareAssets(),
+    raceConfig.mode === 'time-trial' && track !== 'random' ? bests.load(track) : undefined,
+  ])
+  if (loaded && !racingDisposed) startGame()
+}
+
+async function prepareAssets() {
   showRaceSetup.value = false
   assetLoading.value = true
   assetLoadingProgress.value = 0
@@ -789,7 +846,7 @@ async function startConfiguredRace() {
   } finally {
     assetLoading.value = false
   }
-  startGame()
+  return !racingDisposed
 }
 
 function applySettings(value: RacingSettings) {
@@ -953,9 +1010,7 @@ type MobileControl = keyof typeof mobileControls
 
 function setMobileControl(control: MobileControl, value: boolean) {
   mobileControls[control] = value
-  if (control === 'gas' && value && canCaptureStartThrottle() && firstThrottleAt === null) {
-    firstThrottleAt = performance.now()
-  }
+  if (control === 'gas' && value) captureThrottle(1)
 }
 
 function startMobileAction() {
@@ -967,9 +1022,10 @@ function stopMobileAction() {
   mobileControls.action = false
 }
 
-function canCaptureStartThrottle(): boolean {
-  if (gameState.value !== 'countdown' && gameState.value !== 'playing') return false
-  return raceGoAt > 0 && performance.now() <= raceGoAt + currentCar.value.perfectStartWindow * 1000
+function captureThrottle(player: number) {
+  if (gameState.value !== 'countdown' && gameState.value !== 'playing') return
+  const state = drives[player - 1]
+  if (state.throttleAt === null && gameTime.value < 0.2) state.throttleAt = performance.now()
 }
 
 const { gamepadControls, pollGamepads } = useRacingGamepads({
@@ -982,11 +1038,7 @@ const { gamepadControls, pollGamepads } = useRacingGamepads({
     if (gameState.value === 'playing') pauseGame()
     else if (gameState.value === 'paused') resumeGame()
   },
-  onGasStart(player) {
-    if (player === 1 && canCaptureStartThrottle() && firstThrottleAt === null) {
-      firstThrottleAt = performance.now()
-    }
-  },
+  onGasStart: captureThrottle,
 })
 
 // Three.js 变量
@@ -1002,12 +1054,22 @@ let nitroFlame1: THREE.Mesh | null = null
 let wheels1: THREE.Mesh[] = []
 let animationId: number
 let ghostMesh: THREE.Group | null = null
-let activeGhost: GhostLap | null = null
+let activeGhost: GhostRace | null = null
+let raceLaps: GhostLap[] = []
+const ghostLap = ref(0)
+const ghostFinished = ref(false)
 const ghostRecorder = new GhostRecorder()
 let raceGoAt = 0
-let firstThrottleAt: number | null = null
-let burnoutUntil = 0
-const checkpointSplits: number[] = []
+const drives = [createDriveState(), createDriveState()]
+let ghostFlame: THREE.Mesh | null = null
+const ghostMaterials: THREE.Material[] = []
+let splitUntil = 0
+const replayTime = ref(0)
+const replayPlaying = ref(false)
+const replayRate = ref(1)
+let replayLastTime = 0
+let nitroFlame2: THREE.Mesh | null = null
+let wheels2: THREE.Mesh[] = []
 const deployedObstacles: {
   mesh: THREE.Mesh
   type: 'oil' | 'roadblock'
@@ -1069,6 +1131,7 @@ function restartGame() {
 
 // 退出游戏
 function quitGame() {
+  clearTrackedEffects()
   gameState.value = 'menu'
   countdownValue.value = -1
   racingAudio.stopEngine()
@@ -1180,15 +1243,31 @@ function initScene() {
   particles = new ParticleSystem(scene)
 
   // 玩家赛车（造型见 ./car）
-  const c1 = createRaceCar(currentCar.value, racingSave.value.selectedLivery)
+  const c1 = replay.value
+    ? createRaceCar(getCarById(replay.value.carId)!, 'classic')
+    : createRaceCar(currentCar.value, racingSave.value.selectedLivery)
   car1 = c1.group
   nitroFlame1 = c1.nitroFlame
   wheels1 = c1.wheels
   scene.add(car1)
+  ghostMesh = null
+  ghostFlame = null
+  ghostMaterials.length = 0
+  activeGhost = null
+  ghostLap.value = 0
+  ghostFinished.value = false
+  raceLaps = []
+  if (replay.value) {
+    aiCars = []
+    for (const item of collectibles) item.mesh.visible = false
+    return
+  }
 
   if (gameMode.value === 'multi') {
     const c2 = createRaceCar(currentCar2.value, racingSave.value.selectedLivery)
     car2 = c2.group
+    nitroFlame2 = c2.nitroFlame
+    wheels2 = c2.wheels
     scene.add(car2)
     aiCars = []
   } else {
@@ -1219,8 +1298,6 @@ function initScene() {
       })
     })
   }
-
-  void prepareGhost()
 }
 
 /** 发车格摆位：玩家在起步线旁（杆位），AI/玩家2 错落排布。 */
@@ -1274,6 +1351,9 @@ function resetRacer(data: PlayerData, mesh?: THREE.Group) {
   data.speed = 0
   data.driftCharge = 0
   data.penaltyTime += 2.5
+  const index = data === player1Data ? 0 : 1
+  drives[index] = createDriveState()
+  if (!index && raceConfig.mode === 'time-trial') ghostRecorder.invalidate()
   mesh.position.set(point.x, 0, point.z)
   mesh.rotation.y = data.rotation
   combo.value = 0
@@ -1284,46 +1364,15 @@ function resetRacer(data: PlayerData, mesh?: THREE.Group) {
   }, 1800)
 }
 
-function buildGoldGhost(trackId: FixedTrackId, carId: number): GhostLap {
-  const lapTimeValue = TRACKS[trackId].medalLapTimes.gold
-  const frames = []
-  const sampleCount = Math.max(2, Math.ceil(lapTimeValue * 20))
-  for (let i = 0; i <= sampleCount; i++) {
-    const progress = i / sampleCount
-    const exact = progress * trackPoints.length
-    const index = Math.floor(exact) % trackPoints.length
-    const nextIndex = (index + 1) % trackPoints.length
-    const fraction = exact - Math.floor(exact)
-    const a = trackPoints[index]
-    const b = trackPoints[nextIndex]
-    frames.push({
-      time: progress * lapTimeValue,
-      x: THREE.MathUtils.lerp(a.x, b.x, fraction),
-      z: THREE.MathUtils.lerp(a.z, b.z, fraction),
-      rotation: Math.atan2(b.x - a.x, b.z - a.z),
-      speed: (a.distanceTo(b) * trackPoints.length) / lapTimeValue,
-    })
-  }
-  return { version: 2, trackId, carId, lapTime: lapTimeValue, frames }
-}
-
-async function prepareGhost() {
-  ghostMesh = null
-  activeGhost = null
-  if (
-    raceConfig.mode !== 'time-trial' ||
-    activeTrackId.value === 'random' ||
-    racingSettings.ghostMode === 'off'
-  )
-    return
-  const trackId = activeTrackId.value
-  activeGhost =
-    racingSettings.ghostMode === 'gold'
-      ? buildGoldGhost(trackId, selectedCar.value)
-      : await loadGhost(trackId, selectedCar.value)
-  if (!activeGhost || !scene) return
-  const ghostCar = createRaceCar(currentCar.value, racingSave.value.selectedLivery)
+function prepareGhost() {
+  if (raceConfig.mode !== 'time-trial' || !personal.value) return
+  // 整场使用发车时的个人最佳，冲线后更新的纪录留给下一场。
+  const race = personal.value
+  activeGhost = race
+  const ghostCar = createRaceCar(getCarById(race.carId)!, 'classic')
   ghostMesh = ghostCar.group
+  ghostFlame = ghostCar.nitroFlame
+  ghostMesh.visible = false
   ghostMesh.traverse((object) => {
     const mesh = object as THREE.Mesh
     if (!mesh.material) return
@@ -1332,6 +1381,7 @@ async function prepareGhost() {
       const clone = material.clone()
       clone.transparent = true
       clone.opacity = racingSettings.ghostOpacity
+      ghostMaterials.push(clone)
       clone.depthWrite = false
       return clone
     })
@@ -1339,20 +1389,21 @@ async function prepareGhost() {
     mesh.castShadow = false
   })
   scene.add(ghostMesh)
+  updateGhostPlayback()
 }
 
 function updateGhostPlayback() {
   if (!ghostMesh || !activeGhost) return
-  const frame = interpolateGhost(activeGhost.frames, lapTime.value)
-  if (!frame) return
-  ghostMesh.visible = lapTime.value <= activeGhost.lapTime + 0.2
+  const elapsed = gameTime.value
+  const { frame, lap, finished } = ghostProgress(activeGhost, elapsed)
+  ghostLap.value = lap
+  ghostFinished.value = finished
+  const fade = THREE.MathUtils.clamp(Math.min(elapsed, activeGhost.duration - elapsed) / 0.35, 0, 1)
+  ghostMesh.visible = fade > 0
+  for (const material of ghostMaterials) material.opacity = racingSettings.ghostOpacity * fade
+  if (ghostFlame) ghostFlame.visible = Boolean(frame.boosting)
   ghostMesh.position.set(frame.x, 0.03, frame.z)
   ghostMesh.rotation.y = frame.rotation
-}
-
-// 位置是否越出赛道边界（留出车身半宽余量；几何查询见 ./track 的 queryTrack）
-function isOffTrack(x: number, z: number): boolean {
-  return isOutsideTrack(trackPoints, x, z, activeTrackWidth.value)
 }
 
 function checkCarCollision(
@@ -1766,10 +1817,6 @@ function getCarMaxSpeed(player: number): number {
   return (getSelectedCarData(player)?.speed || 80) / 5
 }
 
-function getCarHandling(player: number): number {
-  return (getSelectedCarData(player)?.handling || 70) / 100
-}
-
 function updateMinimap() {
   if (!minimapCanvas.value) return
   const ctx = minimapCanvas.value.getContext('2d')
@@ -1793,6 +1840,34 @@ function updateMinimap() {
 
   const p1X = (player1Data.position.x / 200) * 150 + 75
   const p1Y = (player1Data.position.z / 200) * 150 + 75
+  if (activeGhost && ghostMesh) {
+    // 两车重叠时箭头尖端与红点都可见。对手完赛后红点留在终点。
+    ctx.save()
+    ctx.translate(p1X, p1Y)
+    ctx.rotate(-player1Data.rotation)
+    ctx.beginPath()
+    ctx.moveTo(0, 10)
+    ctx.lineTo(-6, -6)
+    ctx.lineTo(0, -4)
+    ctx.lineTo(6, -6)
+    ctx.closePath()
+    ctx.fillStyle = '#72ecff'
+    ctx.strokeStyle = '#071829'
+    ctx.lineWidth = 2
+    ctx.stroke()
+    ctx.fill()
+    ctx.restore()
+
+    const { x, z } = ghostMesh.position
+    ctx.beginPath()
+    ctx.arc((x / 200) * 150 + 75, (z / 200) * 150 + 75, 4.5, 0, Math.PI * 2)
+    ctx.fillStyle = '#ff334d'
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = 1.5
+    ctx.fill()
+    ctx.stroke()
+    return
+  }
   ctx.fillStyle = currentCar.value.color
   ctx.beginPath()
   ctx.arc(p1X, p1Y, 4, 0, Math.PI * 2)
@@ -1818,12 +1893,6 @@ function updateMinimap() {
     }
   }
 }
-
-// 漂移状态追踪（driftVisual：车身视觉侧滑角，只做表现层）
-const playerDriftState = new Map<
-  PlayerData,
-  { isDrifting: boolean; driftVisual: number; direction: -1 | 0 | 1 }
->()
 
 // 创建漂移痕迹（几何体全局共享；材质每条独立——淡出需要各自 opacity，移除时必须 dispose）
 let tireMarkGeometry: THREE.PlaneGeometry | null = null
@@ -1883,13 +1952,18 @@ function updateTireMarks() {
 }
 
 /** 蹭墙反馈：火花 + 闷响 + 相机震动（带冷却，防止每帧连发）。 */
-function onWallScrape(playerData: PlayerData, playerNum: number) {
+function onWallScrape(
+  playerData: PlayerData,
+  playerNum: number,
+  speedBefore: number,
+  impact: number,
+) {
   if (playerNum !== 1) return
   if (gameTime.value - lastCrashSoundAt < 0.4) return
-  if (Math.abs(playerData.speed) < RACING_PHYSICS.CRASH_SPEED_THRESHOLD) return
+  if (speedBefore < RACING_PHYSICS.CRASH_SPEED_THRESHOLD) return
   lastCrashSoundAt = gameTime.value
-  racingAudio.crash(0.7)
-  cameraShake = RACING_CAMERA.SHAKE_MAX * 0.7
+  racingAudio.crash(0.35 + 0.65 * impact)
+  cameraShake = RACING_CAMERA.SHAKE_MAX * (0.15 + 0.85 * impact)
   const noseX = playerData.position.x + Math.sin(playerData.rotation) * 2
   const noseZ = playerData.position.z + Math.cos(playerData.rotation) * 2
   particles?.spawnSparks(noseX, 0.8, noseZ, particleCount(8))
@@ -1898,7 +1972,7 @@ function onWallScrape(playerData: PlayerData, playerNum: number) {
 function updatePlayer(
   playerData: PlayerData,
   carMesh: THREE.Group,
-  controls: { left: boolean; right: boolean; gas: boolean; brake: boolean; action: boolean },
+  controls: DriveInput,
   playerNum: number,
   delta: number,
 ) {
@@ -1915,153 +1989,48 @@ function updatePlayer(
     }
   }
   const carData = getSelectedCarData(playerNum) || RACING_CARS[0]
-  const handling = getCarHandling(playerNum)
-  const baseMaxSpeed = getCarMaxSpeed(playerNum)
-  const canUseNitro = raceConfig.mode !== 'item-battle'
-  const tankBoosting =
-    canUseNitro && controls.action && playerData.speed > 1 && playerData.nitro > 0
-  const itemBoosting = playerData.boostUntil > gameTime.value
-  const isBoosting = tankBoosting || itemBoosting
-  const maxSpeedValue = isBoosting
-    ? baseMaxSpeed * RACING_DRIFT.BOOST_MAX_SPEED_MULTIPLIER
-    : baseMaxSpeed
-  const speedRatio = Math.min(Math.abs(playerData.speed) / maxSpeedValue, 1)
-
-  // 获取或初始化漂移状态
-  if (!playerDriftState.has(playerData)) {
-    playerDriftState.set(playerData, { isDrifting: false, driftVisual: 0, direction: 0 })
+  const state = drives[playerNum - 1]
+  const {
+    drifting: isDrifting,
+    boosting: isBoosting,
+    released,
+  } = drive(
+    playerData,
+    state,
+    carData,
+    controls,
+    delta,
+    gameTime.value,
+    racingSettings.steeringSensitivity,
+    raceConfig.mode !== 'item-battle',
+  )
+  if (released !== 'none' && playerNum === 1) {
+    const nextCombo = addCombo({ value: combo.value, idle: comboIdle.value })
+    combo.value = nextCombo.value
+    comboIdle.value = nextCombo.idle
+    score.value += driftScore(released)
   }
-  const driftState = playerDriftState.get(playerData)!
-
-  // 漂移条件：速度够快 + 转向 + 刹车
-  const isDrifting =
-    playerData.speed > RACING_DRIFT.MIN_DRIFT_SPEED &&
-    (controls.left || controls.right) &&
-    controls.brake
-  const driftDirection: -1 | 0 | 1 = controls.left ? -1 : controls.right ? 1 : 0
-  const reversedDrift =
-    isDrifting &&
-    driftState.isDrifting &&
-    driftState.direction !== 0 &&
-    driftDirection !== driftState.direction
-  const driftInterrupted =
-    reversedDrift ||
-    (driftState.isDrifting && !isDrifting && playerData.speed <= RACING_DRIFT.MIN_DRIFT_SPEED)
-  if (driftInterrupted) playerData.driftCharge = 0
-
-  if (isDrifting) {
-    const driftIntensity = carData.driftGain * Math.max(0.35, speedRatio)
-    const chargeRate = RACING_DRIFT.CHARGE_RATE * driftIntensity
-    playerData.driftCharge = Math.min(100, playerData.driftCharge + chargeRate * delta)
-    if (canUseNitro) {
-      playerData.nitro = Math.min(
-        carData.nitroCapacity,
-        playerData.nitro + RACING_DRIFT.NITRO_GAIN_RATE * driftIntensity * delta,
-      )
-    }
+  if (playerNum === 1) boosting.value = isBoosting
+  const flame = playerNum === 1 ? nitroFlame1 : nitroFlame2
+  if (flame) {
+    flame.visible = isBoosting
+    ;(flame.material as THREE.MeshBasicMaterial).color.setHex(MINI_BOOST[state.mini].color)
+    flame.scale.z = 1
+    flame.scale.y = 1 + MINI_BOOST[state.mini].duration
   }
-
-  // 氮气在漂移过程中连续充入；出弯只结算速度倍率与技巧分。
-  if (driftState.isDrifting && !isDrifting && !driftInterrupted) {
-    const level = driftLevel(playerData.driftCharge)
-    playerData.speed = Math.min(playerData.speed * driftBoostMultiplier(level), maxSpeedValue * 1.2)
-    if (level !== 'none') {
-      const nextCombo = addCombo({ value: combo.value, idle: comboIdle.value })
-      combo.value = nextCombo.value
-      comboIdle.value = nextCombo.idle
-      score.value += driftScore(level)
-    }
-    playerData.driftCharge = 0
-  }
-  driftState.isDrifting = isDrifting
-  driftState.direction = isDrifting ? driftDirection : 0
-
-  // 转向：速度越快转向越钝（模拟抓地力），低速禁转（禁止原地陀螺）
-  const steerDirection = playerData.speed >= 0 ? 1 : -1
-  const turnMultiplier = isDrifting ? RACING_DRIFT.TURN_MULTIPLIER : 1
-  const steerRate =
-    RACING_PHYSICS.STEER_RATE *
-    handling *
-    racingSettings.steeringSensitivity *
-    (1 - RACING_PHYSICS.STEER_SPEED_LOSS * speedRatio) *
-    turnMultiplier
-
-  if (Math.abs(playerData.speed) > RACING_PHYSICS.MIN_STEER_SPEED) {
-    if (controls.left) {
-      playerData.rotation += steerRate * delta * steerDirection
-    }
-    if (controls.right) {
-      playerData.rotation -= steerRate * delta * steerDirection
-    }
-  }
-
-  // 油门：接近极速时加速度衰减，形成"加速曲线"而不是瞬间满速
-  if (controls.gas && gameTime.value >= burnoutUntil) {
-    if (playerData.speed >= 0) {
-      const accelFactor = 1 - 0.7 * Math.min(playerData.speed / maxSpeedValue, 1)
-      playerData.speed = Math.min(
-        playerData.speed + carData.acceleration * accelFactor * delta * (isBoosting ? 1.22 : 1),
-        maxSpeedValue,
-      )
-    } else {
-      // 倒车中踩油门 = 刹车
-      playerData.speed = Math.min(playerData.speed + RACING_PHYSICS.BRAKE_DECEL * delta, 0)
-    }
-  } else if (!isDrifting && !controls.brake) {
-    // 滑行：线性回正到 0
-    if (playerData.speed > 0) {
-      playerData.speed = Math.max(playerData.speed - RACING_PHYSICS.COAST_DECEL * delta, 0)
-    } else if (playerData.speed < 0) {
-      playerData.speed = Math.min(playerData.speed + RACING_PHYSICS.COAST_DECEL * delta, 0)
-    }
-  }
-
-  if (tankBoosting) {
-    playerData.nitro = Math.max(
-      0,
-      playerData.nitro - RACING_DRIFT.NITRO_DRAIN_RATE * carData.nitroDrain * delta,
-    )
-  }
-  if (playerNum === 1) {
-    boosting.value = isBoosting
-    if (nitroFlame1) nitroFlame1.visible = isBoosting
-  }
-  if (controls.brake) {
-    if (isDrifting) {
-      // 漂移时保速（帧率无关：按 60fps 基准折算）
-      playerData.speed *= Math.pow(RACING_DRIFT.SPEED_RETENTION, delta * 60)
-    } else {
-      playerData.speed = Math.max(
-        playerData.speed - RACING_PHYSICS.BRAKE_DECEL * delta,
-        -maxSpeedValue * RACING_PHYSICS.REVERSE_MAX_RATIO,
-      )
-    }
-  }
-
-  // 位移 + 撞墙滑行：先试全量移动，再退化到单轴滑动，最后才算正面撞死
-  const moveX = Math.sin(playerData.rotation) * playerData.speed * delta
-  const moveZ = Math.cos(playerData.rotation) * playerData.speed * delta
   const oldX = playerData.position.x
   const oldZ = playerData.position.z
-  if (!isOffTrack(oldX + moveX, oldZ + moveZ)) {
-    playerData.position.x = oldX + moveX
-    playerData.position.z = oldZ + moveZ
-  } else if (!isOffTrack(oldX + moveX, oldZ)) {
-    playerData.position.x = oldX + moveX
-    playerData.speed *= Math.pow(RACING_PHYSICS.WALL_SLIDE_KEEP, delta * 60)
-    onWallScrape(playerData, playerNum)
-  } else if (!isOffTrack(oldX, oldZ + moveZ)) {
-    playerData.position.z = oldZ + moveZ
-    playerData.speed *= Math.pow(RACING_PHYSICS.WALL_SLIDE_KEEP, delta * 60)
-    onWallScrape(playerData, playerNum)
-  } else {
-    // 正面撞死：大减速 + 强反馈
-    if (Math.abs(playerData.speed) > RACING_PHYSICS.CRASH_SPEED_THRESHOLD) {
-      onWallScrape(playerData, playerNum)
-      if (playerNum === 1) cameraShake = RACING_CAMERA.SHAKE_MAX
-    }
-    playerData.speed *= RACING_PHYSICS.WALL_BLOCK_KEEP
-    playerData.driftCharge = 0
+  const beforeImpact = Math.abs(playerData.speed)
+  const impact = moveOnTrack(
+    playerData,
+    trackPoints,
+    activeTrackWidth.value,
+    delta,
+    playerData.rotation - state.slip,
+  )
+  if (impact > 0) {
+    if (playerNum === 1) cleanSegment = false
+    onWallScrape(playerData, playerNum, beforeImpact, impact)
   }
 
   // 漂移表现：轮胎痕迹 + 烟雾 + 车身视觉侧滑
@@ -2072,23 +2041,11 @@ function updatePlayer(
       const rearZ = playerData.position.z - Math.cos(playerData.rotation) * 1.6
       particles.spawnSmoke(rearX, 0.4, rearZ)
     }
-    driftState.driftVisual = THREE.MathUtils.lerp(
-      driftState.driftVisual,
-      controls.left ? -0.35 : 0.35,
-      0.2,
-    )
-  } else {
-    driftState.driftVisual = THREE.MathUtils.lerp(driftState.driftVisual, 0, 0.15)
   }
-
   carMesh.position.set(playerData.position.x, 0, playerData.position.z)
-  carMesh.rotation.y = playerData.rotation + driftState.driftVisual
-
-  // 车轮滚动（仅玩家1，AI 在 ./ai 中处理）
-  if (playerNum === 1) {
-    const wheelSpin = (playerData.speed * delta) / 0.38
-    for (const wheel of wheels1) wheel.rotation.x += wheelSpin
-  }
+  carMesh.rotation.y = playerData.rotation
+  const wheelSpin = (playerData.speed * delta) / 0.38
+  for (const wheel of playerNum === 1 ? wheels1 : wheels2) wheel.rotation.x += wheelSpin
 
   if (playerNum === 1) {
     speed.value = Math.abs(playerData.speed)
@@ -2097,29 +2054,45 @@ function updatePlayer(
   }
 
   const checkpointIndex = playerData.checkpointIndex
-  const checkpoint = checkpoints[checkpointIndex]
-  if (checkpoint) {
-    const distance = Math.hypot(
-      playerData.position.x - checkpoint.x,
-      playerData.position.z - checkpoint.z,
-    )
-    if (distance < 15) {
-      playerData.checkpointsPassed[checkpointIndex] = true
-      playerData.checkpointIndex++
-      if (playerNum === 1) {
-        if (cleanSegment && checkpointIndex > 0) awardTechnique(120, 5)
-        cleanSegment = true
-      }
-      if (playerNum === 1 && raceConfig.mode === 'time-trial' && activeGhost) {
-        const targetSplit =
-          activeGhost.lapTime * (checkpointIndex / Math.max(1, checkpoints.length))
-        checkpointDelta.value = lapTime.value - targetSplit
-        checkpointSplits[checkpointIndex] = checkpointDelta.value
-        trackTimeout(() => {
-          checkpointDelta.value = null
-        }, 2200)
-      }
+  const passed = crossedGate(
+    trackPoints,
+    checkpointIndex,
+    checkpoints.length,
+    activeTrackWidth.value,
+    oldX,
+    oldZ,
+    playerData.position,
+  )
+  const timed = playerNum === 1 && raceConfig.mode === 'time-trial'
+  if (passed) {
+    playerData.checkpointsPassed[checkpointIndex] = true
+    playerData.checkpointIndex++
+    if (playerNum === 1) {
+      if (cleanSegment && checkpointIndex > 0) awardTechnique(120, 5)
+      cleanSegment = true
     }
+    if (timed && activeGhost) {
+      const split = (playerData.currentLap - 1) * checkpoints.length + checkpointIndex
+      checkpointDelta.value = gameTime.value + playerData.penaltyTime - activeGhost.splits[split]
+      splitUntil = gameTime.value + 2.2
+    }
+  }
+
+  const trackId = activeTrackId.value
+  const lapComplete = playerData.checkpointIndex >= checkpoints.length
+  let completedGhost: GhostLap | null = null
+  if (timed && trackId !== 'random') {
+    const frame = {
+      time: lapTime.value,
+      ...playerData.position,
+      rotation: playerData.rotation,
+      speed: playerData.speed,
+      boosting: isBoosting,
+      drifting: isDrifting,
+      braking: controls.brake > 0 && !isDrifting,
+    }
+    if (lapComplete) completedGhost = ghostRecorder.finish(trackId, selectedCar.value, frame)
+    else ghostRecorder.sample(frame, passed)
   }
 
   if (playerData.checkpointIndex >= checkpoints.length) {
@@ -2130,26 +2103,21 @@ function updatePlayer(
     // 圈速统计
     const lapDuration = gameTime.value - playerData.lapStartTime
     playerData.lastLapTime = lapDuration
-    if (!playerData.bestLapTime || lapDuration < playerData.bestLapTime) {
+    if (
+      (!timed || completedGhost) &&
+      (!playerData.bestLapTime || lapDuration < playerData.bestLapTime)
+    ) {
       playerData.bestLapTime = lapDuration
     }
     playerData.lapStartTime = gameTime.value
 
-    if (playerNum === 1 && raceConfig.mode === 'time-trial' && activeTrackId.value !== 'random') {
-      const completedGhost = ghostRecorder.finish(
-        activeTrackId.value,
-        selectedCar.value,
-        lapDuration,
-      )
-      if (
-        !activeGhost ||
-        lapDuration < activeGhost.lapTime ||
-        racingSettings.ghostMode === 'gold'
-      ) {
-        void saveGhost(completedGhost)
-        if (racingSettings.ghostMode === 'personal') activeGhost = completedGhost
+    if (timed) {
+      lapTime.value = 0
+      if (completedGhost) {
+        raceLaps.push(completedGhost)
+        if (raceLaps.length === totalLaps.value)
+          bestReplayImproved.value = bests.recordRace(raceLaps)
       }
-      ghostRecorder.reset()
       playerData.nitro = 40
     }
 
@@ -2163,7 +2131,7 @@ function updatePlayer(
 
     if (playerData.currentLap > totalLaps.value) {
       playerData.finished = true
-      playerData.finishTime = gameTime.value
+      playerData.finishTime = gameTime.value + playerData.penaltyTime
       if (gameMode.value === 'multi') {
         if (multiFinishDeadline.value === 0) {
           winner.value = playerNum
@@ -2208,11 +2176,13 @@ function eliminateLastRacer() {
 
 /** 单人冲线：算名次、奏乐、进结算。 */
 function finishSingleRace() {
-  const playerProg = raceProgress(trackPoints, player1Data)
-  rank.value =
-    1 +
-    aiCars.filter((a) => !a.data.eliminated && raceProgress(trackPoints, a.data) > playerProg)
-      .length
+  if (!player1Data.eliminated) {
+    rank.value =
+      1 +
+      aiCars.filter(
+        (a) => !a.data.eliminated && a.data.finished && a.data.finishTime < player1Data.finishTime,
+      ).length
+  }
   finalizeProgress()
   racingAudio.stopEngine()
   racingAudio.finish(rank.value === 1)
@@ -2223,7 +2193,11 @@ function finalizeProgress() {
   recordImproved.value = false
   earnedMedal.value = 'none'
   const unlocksBefore = new Set(racingSave.value.unlockedLiveries)
-  if (activeTrackId.value !== 'random' && raceConfig.mode === 'time-trial') {
+  if (
+    activeTrackId.value !== 'random' &&
+    raceConfig.mode === 'time-trial' &&
+    player1Data.bestLapTime > 0
+  ) {
     const track = TRACKS[activeTrackId.value]
     earnedMedal.value = getMedal(track, player1Data.bestLapTime)
     const result = updateRecord(racingSave.value, {
@@ -2239,7 +2213,7 @@ function finalizeProgress() {
 
   if (raceConfig.mode === 'championship') {
     const ordered = [
-      { id: 'player', time: gameTime.value, rank: rank.value },
+      { id: 'player', time: player1Data.finishTime, rank: rank.value },
       ...aiCars.map((ai, index) => ({
         id: `ai-${index + 1}`,
         time: ai.data.finishTime || gameTime.value + 15 + index,
@@ -2293,22 +2267,95 @@ function restartChampionship() {
   startGame()
 }
 
+async function openReplay() {
+  if (raceConfig.mode !== 'time-trial' || !personal.value || assetLoading.value) return
+  replay.value = personal.value
+  if (!(await prepareAssets())) return
+  clearTrackedEffects()
+  cancelAnimationFrame(animationId)
+  cameraShake = 0
+  boosting.value = false
+  gameTime.value = 0
+  player1Data.jammedUntil = 0
+  initScene()
+  placeRacersOnGrid()
+  gameState.value = 'replay'
+  replayRate.value = 1
+  replayPlaying.value = true
+  seekReplay(0)
+  animationId = requestAnimationFrame(replayLoop)
+}
+
+function seekReplay(time: number) {
+  const run = replay.value
+  if (!run) return
+  replayTime.value = THREE.MathUtils.clamp(time, 0, run.duration)
+  replayLastTime = performance.now()
+  camInitialized = false
+}
+
+function toggleReplay() {
+  if (!replay.value) return
+  if (replayTime.value >= replay.value.duration) seekReplay(0)
+  replayPlaying.value = !replayPlaying.value
+  replayLastTime = performance.now()
+}
+
+function exitReplay() {
+  replayPlaying.value = false
+  replay.value = null
+  quitGame()
+  showRaceSetup.value = true
+}
+
+function replayLoop(now: number) {
+  const run = replay.value
+  if (!run || gameState.value !== 'replay') return
+  const delta = THREE.MathUtils.clamp((now - replayLastTime) / 1000, 0, 0.1)
+  replayLastTime = now
+  const previous = replayTime.value
+  if (replayPlaying.value) {
+    replayTime.value = Math.min(run.duration, previous + delta * replayRate.value)
+    if (replayTime.value >= run.duration) replayPlaying.value = false
+  }
+  const frame = interpolateGhost(run.frames, replayTime.value)!
+  player1Data.position.x = frame.x
+  player1Data.position.z = frame.z
+  player1Data.rotation = frame.rotation
+  player1Data.speed = frame.speed
+  car1.position.set(frame.x, 0, frame.z)
+  car1.rotation.y = frame.rotation
+  if (nitroFlame1) nitroFlame1.visible = Boolean(frame.boosting)
+  for (const wheel of wheels1)
+    wheel.rotation.x += (frame.speed * (replayTime.value - previous)) / 0.38
+  const sector = run.splits.findIndex((t) => t > frame.time) % gates.length
+  gates.forEach((gate, i) => {
+    gate.barMaterial.emissiveIntensity = i === sector ? 1 : 0.2
+    gate.pillarMaterial.emissiveIntensity = i === sector ? 1 : 0.2
+  })
+  updateCameraSingle(delta * replayRate.value)
+  renderer.render(scene, camera)
+  animationId = requestAnimationFrame(replayLoop)
+}
+
 function challengeGhost() {
-  Object.assign(
-    raceConfig,
-    normalizeRaceConfig({
-      ...raceConfig,
-      mode: 'time-trial',
-      trackId: activeTrackId.value === 'random' ? 'forest' : activeTrackId.value,
-      localPlayers: 1,
-    }),
-  )
+  if (raceConfig.mode !== 'time-trial' || !personal.value || assetLoading.value) return
+  if (replay.value) {
+    cancelAnimationFrame(animationId)
+    replayPlaying.value = false
+    replay.value = null
+  }
   void startConfiguredRace()
 }
 
 function finishMultiRace() {
   if (gameState.value !== 'playing') return
   multiFinishDeadline.value = 0
+  winner.value =
+    player1Data.finished &&
+    (!player2Data.finished || player1Data.finishTime <= player2Data.finishTime)
+      ? 1
+      : 2
   racingAudio.finish(true)
   gameState.value = 'result'
   recordGameResult('racing', {
@@ -2350,7 +2397,8 @@ function updateCameraSingle(delta: number) {
   )
 
   // FOV 随速度拉伸，增强速度感
-  const ratio = Math.abs(p.speed) / getCarMaxSpeed(1)
+  const topSpeed = replay.value ? getCarById(replay.value.carId)!.speed / 5 : getCarMaxSpeed(1)
+  const ratio = Math.abs(p.speed) / topSpeed
   const targetFov = racingSettings.speedFov
     ? RACING_CAMERA.FOV_BASE + RACING_CAMERA.FOV_BOOST * Math.min(ratio, 1.3)
     : RACING_CAMERA.FOV_BASE
@@ -2379,7 +2427,7 @@ function animateScene(t: number) {
   })
 
   if (boosting.value && nitroFlame1 && nitroFlame1.visible) {
-    nitroFlame1.scale.set(1, 0.9 + Math.random() * 0.5, 1)
+    nitroFlame1.scale.y = 0.9 + Math.random() * 0.5 + MINI_BOOST[drives[0].mini].duration
   }
 }
 
@@ -2460,14 +2508,14 @@ function startGame() {
   cleanSegment = true
   checkpointDelta.value = null
   incomingWarningUntil.value = 0
-  checkpointSplits.length = 0
   recordImproved.value = false
+  bestReplayImproved.value = false
   earnedMedal.value = 'none'
   newUnlocks.value = []
   startFeedback.value = ''
-  firstThrottleAt = null
-  burnoutUntil = 0
-  ghostRecorder.reset()
+  drives[0] = createDriveState()
+  drives[1] = createDriveState()
+  splitUntil = 0
   for (const obstacle of deployedObstacles) {
     obstacle.mesh.removeFromParent()
     obstacle.mesh.geometry.dispose()
@@ -2484,10 +2532,17 @@ function startGame() {
   }
   tireMarks.length = 0
   lastTireMarkTime = 0
-  playerDriftState.clear()
+  clearTrackedEffects()
 
   initScene()
   placeRacersOnGrid()
+  ghostRecorder.begin({
+    time: 0,
+    ...player1Data.position,
+    rotation: player1Data.rotation,
+    speed: 0,
+  })
+  prepareGhost()
   totalRacers.value = gameMode.value === 'multi' ? 2 : 1 + aiCars.length
 
   // 进入倒计时：先渲染发车格，3-2-1-GO 后才放开操控
@@ -2522,18 +2577,25 @@ function startGame() {
       racingAudio.countBeep(true)
       gameState.value = 'playing'
       if (gameMode.value === 'single') racingAudio.startEngine()
-      trackTimeout(() => {
-        const offset = firstThrottleAt === null ? Infinity : (firstThrottleAt - raceGoAt) / 1000
-        const startResult = perfectStart(offset, currentCar.value.perfectStartWindow)
-        if (startResult === 'perfect') {
-          player1Data.speed = Math.max(player1Data.speed, 11)
-          player1Data.nitro = Math.min(currentCar.value.nitroCapacity, player1Data.nitro + 15)
-          startFeedback.value = '完美起步'
-        } else if (startResult === 'burnout') {
-          burnoutUntil = gameTime.value + 0.65
-          startFeedback.value = '起步过早'
-        }
-      }, currentCar.value.perfectStartWindow * 1000)
+      const labels = ['', '']
+      const cars =
+        gameMode.value === 'multi' ? [currentCar.value, currentCar2.value] : [currentCar.value]
+      cars.forEach((car, index) => {
+        trackTimeout(() => {
+          const result = resolveStart(
+            index ? player2Data : player1Data,
+            car,
+            drives[index],
+            raceGoAt,
+            gameTime.value,
+          )
+          if (result === 'normal') return
+          labels[index] =
+            (cars.length === 2 ? 'P' + (index + 1) + ' ' : '') +
+            (result === 'perfect' ? '完美起步' : '起步过早')
+          startFeedback.value = labels.filter(Boolean).join(' · ')
+        }, car.perfectStartWindow * 1000)
+      })
       // GO 显示 0.9 秒后隐藏
       trackTimeout(() => {
         if (countdownValue.value === 0) countdownValue.value = -1
@@ -2544,6 +2606,21 @@ function startGame() {
 }
 
 let lastTime = 0
+function readControls(player: 1 | 2): DriveInput {
+  const pad = gamepadControls[player - 1]
+  const touch = gameMode.value === 'single' && player === 1 ? mobileControls : null
+  const left = keyboardControls[`p${player}Left`] || touch?.left
+  const right = keyboardControls[`p${player}Right`] || touch?.right
+  const brake = keyboardControls[`p${player}Brake`] || touch?.brake ? 1 : pad.brake
+  const gas = keyboardControls[`p${player}Gas`] || touch?.gas
+  return {
+    steer: left || right ? Number(Boolean(left)) - Number(Boolean(right)) : pad.steer,
+    throttle: gas || (racingSettings.autoAccelerate && !brake) ? 1 : pad.throttle,
+    brake,
+    action: Boolean(keyboardControls[`p${player}Action`] || touch?.action || pad.action),
+  }
+}
+
 function gameLoop() {
   if (gameState.value !== 'playing' && gameState.value !== 'countdown') return
 
@@ -2569,18 +2646,9 @@ function gameLoop() {
 
   if (gameMode.value === 'single') {
     if (running) {
-      const controls = {
-        left: keyboardControls.p1Left || mobileControls.left || gamepadControls[0].left,
-        right: keyboardControls.p1Right || mobileControls.right || gamepadControls[0].right,
-        gas:
-          racingSettings.autoAccelerate ||
-          keyboardControls.p1Gas ||
-          mobileControls.gas ||
-          gamepadControls[0].gas,
-        brake: keyboardControls.p1Brake || mobileControls.brake || gamepadControls[0].brake,
-        action: keyboardControls.p1Action || mobileControls.action || gamepadControls[0].action,
-      }
-      updatePlayer(player1Data, car1, controls, 1, delta)
+      updatePlayer(player1Data, car1, readControls(1), 1, delta)
+      if (gameState.value !== 'playing') return
+      if (gameTime.value > splitUntil) checkpointDelta.value = null
 
       // AI 对手
       const playerProgress = raceProgress(trackPoints, player1Data)
@@ -2614,13 +2682,6 @@ function gameLoop() {
       racingAudio.setEngine(Math.abs(player1Data.speed) / getCarMaxSpeed(1), boosting.value)
 
       if (raceConfig.mode === 'time-trial' && activeTrackId.value !== 'random') {
-        ghostRecorder.sample({
-          time: lapTime.value,
-          x: player1Data.position.x,
-          z: player1Data.position.z,
-          rotation: player1Data.rotation,
-          speed: player1Data.speed,
-        })
         updateGhostPlayback()
       }
     }
@@ -2630,23 +2691,8 @@ function gameLoop() {
     }
   } else {
     if (running) {
-      const p1Controls = {
-        left: keyboardControls.p1Left || gamepadControls[0].left,
-        right: keyboardControls.p1Right || gamepadControls[0].right,
-        gas: racingSettings.autoAccelerate || keyboardControls.p1Gas || gamepadControls[0].gas,
-        brake: keyboardControls.p1Brake || gamepadControls[0].brake,
-        action: keyboardControls.p1Action || gamepadControls[0].action,
-      }
-      const p2Controls = {
-        left: keyboardControls.p2Left || gamepadControls[1].left,
-        right: keyboardControls.p2Right || gamepadControls[1].right,
-        gas: racingSettings.autoAccelerate || keyboardControls.p2Gas || gamepadControls[1].gas,
-        brake: keyboardControls.p2Brake || gamepadControls[1].brake,
-        action: keyboardControls.p2Action || gamepadControls[1].action,
-      }
-
-      updatePlayer(player1Data, car1, p1Controls, 1, delta)
-      updatePlayer(player2Data, car2, p2Controls, 2, delta)
+      updatePlayer(player1Data, car1, readControls(1), 1, delta)
+      updatePlayer(player2Data, car2, readControls(2), 2, delta)
       if (
         multiFinishDeadline.value > 0 &&
         ((player1Data.finished && player2Data.finished) ||
@@ -2656,9 +2702,17 @@ function gameLoop() {
       }
       if (raceConfig.mode === 'item-battle') updateObstacles()
 
-      if (checkCarCollision(player1Data.position, player2Data.position)) {
-        applyHit(player1Data, RACING_SCORE.CAR_COLLISION_SPEED_MULTIPLIER)
-        applyHit(player2Data, RACING_SCORE.CAR_COLLISION_SPEED_MULTIPLIER)
+      carCollisionCooldown = Math.max(0, carCollisionCooldown - delta)
+      if (
+        isRacerActive(player1Data) &&
+        isRacerActive(player2Data) &&
+        checkCarCollision(player1Data.position, player2Data.position)
+      ) {
+        if (carCollisionCooldown <= 0) {
+          carCollisionCooldown = 0.5
+          applyHit(player1Data, RACING_SCORE.CAR_COLLISION_SPEED_MULTIPLIER)
+          applyHit(player2Data, RACING_SCORE.CAR_COLLISION_SPEED_MULTIPLIER)
+        }
         const angle = Math.atan2(
           player2Data.position.x - player1Data.position.x,
           player2Data.position.z - player1Data.position.z,
@@ -2702,11 +2756,7 @@ const { onKeyDown: handleKeyDown, onKeyUp: handleKeyUp } = createRacingKeyboardH
   getGameMode: () => gameMode.value,
   onMenuPreviousCar: () => prevCar(1),
   onMenuNextCar: () => nextCar(1),
-  onPlayerOneGasStart() {
-    if (canCaptureStartThrottle() && firstThrottleAt === null) {
-      firstThrottleAt = performance.now()
-    }
-  },
+  onGasStart: captureThrottle,
   onAction: onActionPress,
   onReset(player) {
     resetRacer(player === 1 ? player1Data : player2Data, player === 1 ? car1 : car2)
@@ -3399,7 +3449,7 @@ canvas {
   display: flex;
   justify-content: space-between;
   align-items: stretch;
-  padding: 15px 70px 0 70px;
+  padding: 15px 24px 0 100px;
   gap: 10px;
 }
 
@@ -4123,6 +4173,38 @@ canvas {
   gap: 2px;
 }
 
+.ghost-progress {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: white;
+  font-size: 12px;
+}
+.ghost-progress::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: #ff334d;
+  border: 1px solid white;
+  border-radius: 50%;
+}
+.rank-display.ghost-label {
+  flex-direction: column;
+  align-items: center;
+  color: #baf5ff;
+  font-weight: 800;
+  border-color: #71dfff;
+}
+@media (max-width: 560px) {
+  .hud-top .score-display {
+    display: none;
+  }
+  .hud-top .ghost-label {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+}
+
 .rank-value {
   font-size: var(--font-size-5xl);
   font-weight: bold;
@@ -4329,7 +4411,7 @@ canvas {
   }
 
   .hud-top {
-    padding: 10px 15px 0 15px;
+    padding: 10px 8px 0 60px;
     gap: 6px;
   }
 
@@ -4452,6 +4534,9 @@ canvas {
     width: auto;
     height: 38px;
     font-size: var(--font-size-title);
+  }
+  .pause-btn span {
+    display: none;
   }
 
   .pause-content {

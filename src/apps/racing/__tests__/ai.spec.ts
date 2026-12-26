@@ -149,6 +149,34 @@ describe('AI 驾驶规则', () => {
     },
   )
 
+  it.each([30, 60, 120])('极夜回环外侧发车的幻影在 %i 帧下通过第七道门并完赛', (fps) => {
+    const { ai, points, checkpoints } = createAI('ridge')
+    const { dir, perp } = trackFrameAt(points, 0)
+    ai.car = RACING_CARS[3]
+    ai.paceFactor = 1.01
+    ai.laneOffset = 2.5
+    ai.data.position = {
+      x: points[0].x - dir.x * 12 + perp.x * 3.2,
+      z: points[0].z - dir.z * 12 + perp.z * 3.2,
+    }
+    for (let frame = 1; frame <= fps * 90 && !ai.data.finished; frame++) {
+      updateAI(ai, {
+        points,
+        checkpoints,
+        delta: 1 / fps,
+        totalLaps: 3,
+        gameTime: frame / fps,
+        trackWidth: TRACKS.ridge.width,
+        allowTankNitro: true,
+        playerProgress: raceProgress(points, ai.data),
+        difficulty: 'standard',
+        random: () => 1,
+      })
+    }
+    expect(ai.data.finished).toBe(true)
+    expect(ai.data.penaltyTime).toBe(0)
+  })
+
   it('静止玩家的名次只会下降，不会因组合弯跳段获得虚假超车', () => {
     const track = TRACKS.desert
     const first = createAI('desert')

@@ -35,6 +35,30 @@ export function checkpointPointIndices(pointCount: number, checkpointCount: numb
   )
 }
 
+/** 按门楼朝向正向穿线，避免提前计圈或倒车触发。 */
+export function crossedGate(
+  points: THREE.Vector3[],
+  gateIndex: number,
+  gateCount: number,
+  width: number,
+  oldX: number,
+  oldZ: number,
+  position: { x: number; z: number },
+) {
+  const index = Math.floor(((gateIndex + 1) * points.length) / gateCount) % points.length
+  const gate = points[index]
+  const next = points[(index + 1) % points.length]
+  const dx = next.x - gate.x
+  const dz = next.z - gate.z
+  const before = (oldX - gate.x) * dx + (oldZ - gate.z) * dz
+  const after = (position.x - gate.x) * dx + (position.z - gate.z) * dz
+  return (
+    before < 0 &&
+    after >= 0 &&
+    Math.hypot(position.x - gate.x, position.z - gate.z) <= width / 2 + 2
+  )
+}
+
 /** 生成带随机扰动的环形赛道中心线（与原有一致的正弦叠加，限制弯密度）。 */
 export function generateTrackPoints(definition?: TrackDefinition): THREE.Vector3[] {
   const points: THREE.Vector3[] = []

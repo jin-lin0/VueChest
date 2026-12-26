@@ -1,0 +1,308 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted } from 'vue'
+import { ArrowLeft, Flag, Pause, Play, RotateCcw } from '@lucide/vue'
+import { TRACKS, TIME_TRIAL_LAPS } from '../game'
+import { getCarById } from '../utils'
+import { interpolateGhost, type GhostRace } from '../ghost'
+
+const props = defineProps<{
+  run: GhostRace
+  time: number
+  playing: boolean
+}>()
+const rate = defineModel<number>('rate', { required: true })
+const emit = defineEmits<{ toggle: []; seek: [time: number]; exit: []; challenge: [] }>()
+const frame = computed(() => interpolateGhost(props.run.frames, props.time))
+const gates = computed(() => TRACKS[props.run.trackId].checkpoints)
+const laps = computed(() =>
+  Array.from({ length: TIME_TRIAL_LAPS }, (_, index) => {
+    const offset = index * gates.value
+    const start = props.run.splits[offset - 1] ?? 0
+    const end = props.run.splits[offset + gates.value - 1]
+    return { start, end, duration: end - start }
+  }),
+)
+const currentLap = computed(() => {
+  const index = laps.value.findIndex((lap) => props.time < lap.end)
+  return index < 0 ? laps.value.length - 1 : index
+})
+const sectors = computed(() => {
+  const offset = currentLap.value * gates.value
+  return props.run.splits.slice(offset, offset + gates.value).map((end, index) => {
+    const start = props.run.splits[offset + index - 1] ?? 0
+    return { start, end, duration: end - start }
+  })
+})
+const currentSector = computed(() => {
+  const index = sectors.value.findIndex((segment) => props.time < segment.end)
+  return index < 0 ? gates.value - 1 : index
+})
+
+function restart() {
+  emit('seek', 0)
+  if (!props.playing) emit('toggle')
+}
+function keyDown(event: KeyboardEvent) {
+  if (event.key === 'Escape') emit('exit')
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement) return
+  if (event.code === 'Space') {
+    event.preventDefault()
+    if (!event.repeat) emit('toggle')
+  }
+  if (event.key === 'ArrowLeft') emit('seek', props.time - 2)
+  if (event.key === 'ArrowRight') emit('seek', props.time + 2)
+}
+onMounted(() => window.addEventListener('keydown', keyDown))
+onUnmounted(() => window.removeEventListener('keydown', keyDown))
+</script>
+
+<template>
+  <section class="replay" aria-label="个人最佳录像">
+    <header>
+      <button aria-label="返回比赛配置" @click="emit('exit')"><ArrowLeft :size="20" /></button>
+      <div class="title">
+        <strong>个人最佳录像</strong>
+        <span>{{ TRACKS[run.trackId].name }} · {{ getCarById(run.carId)?.name }}</span>
+      </div>
+      <button class="challenge" @click="emit('challenge')"><Flag :size="16" />挑战幽灵</button>
+    </header>
+    <div v-if="frame" class="telemetry">
+      <b>{{ Math.round(Math.abs(frame.speed) * 5) }} <small>KM/H</small></b>
+      <span :class="{ braking: frame.braking, boost: frame.boosting, drift: frame.drifting }">
+        {{ frame.drifting ? '漂移' : frame.boosting ? '氮气' : frame.braking ? '刹车' : '行驶' }}
+      </span>
+    </div>
+    <footer>
+      <div class="laps">
+        <button
+          v-for="(lap, index) in laps"
+          :key="index"
+          :class="{ active: index === currentLap }"
+          :aria-label="'跳至第 ' + (index + 1) + ' 圈'"
+          :aria-pressed="index === currentLap"
+          @click="emit('seek', lap.start)"
+        >
+          第 {{ index + 1 }} 圈 <small>{{ lap.duration.toFixed(2) }}s</small>
+        </button>
+      </div>
+      <div class="sectors">
+        <button
+          v-for="(segment, index) in sectors"
+          :key="index"
+          :class="{ active: index === currentSector }"
+          :aria-label="'跳至第 ' + (index + 1) + ' 段'"
+          :aria-pressed="index === currentSector"
+          @click="emit('seek', segment.start)"
+        >
+          S{{ index + 1 }} <small>{{ segment.duration.toFixed(2) }}s</small>
+        </button>
+      </div>
+      <input
+        type="range"
+        aria-label="录像进度"
+        min="0"
+        :max="run.duration"
+        step="any"
+        :value="time"
+        @input="emit('seek', ($event.target as HTMLInputElement).valueAsNumber)"
+      />
+      <div class="transport">
+        <button :aria-label="playing ? '暂停录像' : '播放录像'" @click="emit('toggle')">
+          <Pause v-if="playing" :size="17" /><Play v-else :size="17" />
+        </button>
+        <button aria-label="从头播放" @click="restart">
+          <RotateCcw :size="17" />
+        </button>
+        <span>{{ time.toFixed(2) }} / {{ run.duration.toFixed(2) }}s</span>
+        <button
+          v-for="speed in [0.5, 1, 2]"
+          :key="speed"
+          :class="{ active: rate === speed }"
+          :aria-pressed="rate === speed"
+          @click="rate = speed"
+        >
+          {{ speed }}×
+        </button>
+      </div>
+    </footer>
+  </section>
+</template>
+
+<style scoped>
+.replay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(10px, 2vw, 24px);
+  gap: 10px;
+  color: #f7fbff;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+header,
+footer,
+.telemetry {
+  background: #0a1024e8;
+  box-shadow: 0 6px 24px #04061638;
+  border: 1px solid #ffffff26;
+  border-radius: 18px;
+  padding: 12px;
+  width: min(680px, 100%);
+  backdrop-filter: blur(12px);
+}
+header,
+.transport,
+.telemetry,
+.sectors,
+button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.title {
+  display: grid;
+  gap: 2px;
+}
+.title span,
+small {
+  color: #bbcadc;
+  font-size: 12px;
+}
+button {
+  justify-content: center;
+  cursor: pointer;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 5px 9px;
+  color: inherit;
+  background: #ffffff12;
+  border: 0;
+  border-radius: 10px;
+  font-weight: 700;
+}
+button:hover {
+  background: #ffffff25;
+}
+button.active {
+  background: #baf5ff;
+  color: #0a1733;
+}
+button.active small {
+  color: inherit;
+}
+.challenge {
+  margin-left: auto;
+  background: #ff835e;
+  color: #1d1020;
+}
+.challenge:hover {
+  background: #ffab87;
+}
+.telemetry {
+  width: auto;
+  align-self: center;
+  padding: 8px 16px;
+  gap: 16px;
+}
+.telemetry b {
+  font-size: 21px;
+  font-style: italic;
+}
+.telemetry span {
+  font-weight: 800;
+  color: #bcf5e1;
+}
+.telemetry .braking {
+  color: #ff9773;
+}
+.telemetry .boost {
+  color: #76e4ff;
+}
+.telemetry .drift {
+  color: #ffcf63;
+}
+footer {
+  margin-top: auto;
+}
+.sectors {
+  gap: 4px;
+}
+.sectors button {
+  flex: 1;
+  padding: 4px 0;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+}
+.laps {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.laps button {
+  flex: 1;
+  padding: 4px;
+  min-height: 30px;
+  font-size: 13px;
+}
+.laps button.active {
+  color: #c7f7ff;
+  background: #197f9655;
+  box-shadow: inset 0 0 0 1px #85e3f588;
+}
+input {
+  width: 100%;
+  margin: 12px 0;
+  accent-color: #74deff;
+  cursor: pointer;
+}
+.transport span {
+  flex: 1;
+}
+@media (max-width: 490px) {
+  .transport {
+    gap: 3px;
+    font-size: 12px;
+  }
+  button {
+    padding: 4px;
+    min-width: 30px;
+    font-size: 12px;
+  }
+  header,
+  footer {
+    padding: 8px;
+  }
+  .laps button {
+    font-size: 11px;
+    gap: 3px;
+  }
+  .laps small,
+  .sectors small {
+    font-size: 10px;
+  }
+}
+@media (max-height: 500px) {
+  header,
+  footer {
+    padding: 5px 10px;
+  }
+  .replay {
+    gap: 3px;
+  }
+  input {
+    margin: 3px 0;
+  }
+  .sectors button {
+    min-height: 24px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .telemetry {
+    align-self: flex-start;
+  }
+}
+</style>

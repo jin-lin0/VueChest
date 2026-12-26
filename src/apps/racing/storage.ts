@@ -67,10 +67,6 @@ export function loadRacingSettings(): RacingSettings {
     masterVolume: finiteNumber(o.masterVolume, d.masterVolume, 0, 1),
     engineVolume: finiteNumber(o.engineVolume, d.engineVolume, 0, 1),
     effectsVolume: finiteNumber(o.effectsVolume, d.effectsVolume, 0, 1),
-    ghostMode:
-      o.ghostMode === 'personal' || o.ghostMode === 'gold' || o.ghostMode === 'off'
-        ? o.ghostMode
-        : d.ghostMode,
     ghostOpacity: finiteNumber(o.ghostOpacity, d.ghostOpacity, 0.1, 0.7),
     largeText: typeof o.largeText === 'boolean' ? o.largeText : d.largeText,
     colorAssist: typeof o.colorAssist === 'boolean' ? o.colorAssist : d.colorAssist,

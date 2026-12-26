@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { GhostRace } from '../ghost'
+import { getCarById } from '../utils'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
-import { Flag, Gauge, Gamepad2, Settings, Shuffle, Timer, Trophy, Zap } from '@lucide/vue'
+import { Flag, Gauge, Gamepad2, Play, Settings, Shuffle, Timer, Trophy, Zap } from '@lucide/vue'
 import {
   MODE_LABELS,
   TRACKS,
@@ -12,10 +14,11 @@ import {
   type TrackId,
 } from '../game'
 
-const props = defineProps<{ config: RaceConfig }>()
+const props = defineProps<{ config: RaceConfig; recording?: GhostRace | null }>()
 const emit = defineEmits<{
   'update:config': [value: RaceConfig]
   start: []
+  replay: []
   back: []
   settings: []
 }>()
@@ -37,6 +40,7 @@ const trackOptions: SelectOption[] = [
   ...Object.values(TRACKS).map((track) => ({ value: track.id, label: track.name })),
   { value: 'random', label: '无限赛道' },
 ]
+const fixedTrackOptions = trackOptions.filter(option => option.value !== 'random')
 const difficultyOptions: SelectOption[] = [
   { value: 'casual', label: '休闲' },
   { value: 'standard', label: '标准' },
@@ -101,17 +105,30 @@ const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'c
       <span v-if="selectedTrack" class="difficulty-chip">{{ selectedTrack.difficulty }}</span>
     </div>
 
-    <div class="setup-fields">
+    <button
+      v-if="selectedTrack && model.mode === 'time-trial'"
+      class="replay-btn"
+      type="button"
+      :disabled="!recording"
+      @click="emit('replay')"
+    >
+      <Play :size="15" fill="currentColor" />
+      <span>个人最佳录像</span>
+      <small v-if="recording">{{ getCarById(recording.carId)?.name }} · 全程 {{ recording.duration.toFixed(2) }}s</small>
+      <small v-else>{{ recording === null ? '暂无纪录' : '读取中' }}</small>
+    </button>
+
+    <div class="setup-fields" :class="{ trial: model.mode === 'time-trial' }">
       <label>
         <span>赛道</span>
         <CustomSelect
           :model-value="model.trackId"
-          :options="trackOptions"
+          :options="model.mode === 'time-trial' ? fixedTrackOptions : trackOptions"
           block
           @update:model-value="patchConfig({ trackId: $event as TrackId })"
         />
       </label>
-      <label>
+      <label v-if="model.mode !== 'time-trial'">
         <span>难度</span>
         <CustomSelect
           :model-value="model.difficulty"
@@ -120,7 +137,7 @@ const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'c
           @update:model-value="patchConfig({ difficulty: $event as RaceConfig['difficulty'] })"
         />
       </label>
-      <label>
+      <label v-if="model.mode !== 'time-trial'">
         <span>圈数</span>
         <CustomSelect
           :model-value="model.laps"
@@ -130,7 +147,7 @@ const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'c
           @update:model-value="patchConfig({ laps: $event as RaceConfig['laps'] })"
         />
       </label>
-      <label>
+      <label v-if="model.mode !== 'time-trial'">
         <span>AI 对手</span>
         <CustomSelect
           :model-value="model.aiCount"
@@ -144,7 +161,7 @@ const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'c
 
     <div class="setup-summary">
       <Gamepad2 :size="18" />
-      <span>{{ model.localPlayers === 2 ? '本地双人分屏' : `${model.aiCount} 名 AI 对手` }}</span>
+      <span>{{ model.mode === 'time-trial' ? '单人计时' : model.localPlayers === 2 ? '本地双人分屏' : `${model.aiCount} 名 AI 对手` }}</span>
       <span>·</span>
       <span>{{ model.laps }} 圈</span>
     </div>
@@ -153,7 +170,7 @@ const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'c
     </p>
 
     <button type="button" class="launch-btn" @click="emit('start')">
-      <span>进入赛道</span>
+      <span>{{ model.mode === 'time-trial' && recording ? '挑战幽灵' : '进入赛道' }}</span>
       <Zap :size="20" fill="currentColor" />
     </button>
   </section>
@@ -186,7 +203,30 @@ const isLockedRace = computed(() => ['time-trial', 'knockout', 'item-battle', 'c
 .track-preview strong,.track-preview span { display: block; }
 .track-preview span { margin-top: 3px; color: #aab2c4; font-size: var(--font-size-small); }
 .difficulty-chip { padding: 5px 9px; color: #fff !important; border: 1px solid color-mix(in srgb,var(--track-accent) 55%,transparent); border-radius: 999px; background: rgba(0,0,0,.2); }
+.replay-btn {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 11px;
+  color: #9de8ff;
+  background: #50c2ff14;
+  border: 1px solid #68cfff4d;
+  border-radius: 12px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.replay-btn small { font-variant-numeric: tabular-nums; font-weight: 500; }
+.replay-btn:disabled { opacity: .58; cursor: default; }
+.replay-btn:enabled:hover { background: #50c2ff28; }
+@media (max-width: 510px) {
+  .replay-btn { padding: 8px; font-size: 13px; gap: 5px; flex-wrap: wrap; }
+  .replay-btn small { flex-basis: 100%; }
+}
 .setup-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; margin-top: 16px; }
+.setup-fields.trial { grid-template-columns: 1fr; }
 .setup-fields label > span { display: block; margin: 0 0 6px 4px; color: #aeb5c9; font-size: var(--font-size-small); font-weight: 700; }
 .setup-summary { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 17px 0 12px; color: #aeb5c9; font-size: var(--font-size-control); }
 .ai-roster { margin: -4px 0 12px; color: #7f8ba4; text-align: center; font-size: var(--font-size-small); }

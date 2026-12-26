@@ -2,7 +2,8 @@
 import * as THREE from 'three'
 import { RACING_AI, RACING_DRIFT, RACING_PHYSICS } from './config'
 import type { RacingCar } from './config'
-import { isOutsideTrack, queryTrack, queryTrackRange, trackFrameAt, type TrackQuery } from './track'
+import { moveOnTrack } from './driving'
+import { crossedGate, queryTrack, queryTrackRange, trackFrameAt, type TrackQuery } from './track'
 import { isRacerActive, type PlayerData } from './types'
 import type { Difficulty } from './game'
 import { AI_DIFFICULTY, driftBoostMultiplier, driftLevel } from './rules'
@@ -139,15 +140,18 @@ export function updateAI(ai: AICarState, ctx: AIContext): void {
 
   const n = ctx.points.length
   const q = queryRaceSection(ctx.points, d)
-  const targetIndex = (q.segIndex + RACING_AI.LOOKAHEAD) % n
+  // 窄路的短线段容易让目标越过弯心，缩短前瞻并收回外侧走线。
+  const tight = ctx.trackWidth <= 14
+  const targetIndex = (q.segIndex + (tight ? 2 : RACING_AI.LOOKAHEAD)) % n
   const target = ctx.points[targetIndex]
   const next = ctx.points[(targetIndex + 1) % n]
   const dirX = next.x - target.x
   const dirZ = next.z - target.z
   const len = Math.hypot(dirX, dirZ) || 1
   // 前瞻点加上横向偏移（法向 (-dz, dx)）
-  const aimX = target.x + (-dirZ / len) * ai.laneOffset
-  const aimZ = target.z + (dirX / len) * ai.laneOffset
+  const lane = tight ? ai.laneOffset * 0.3 : ai.laneOffset
+  const aimX = target.x + (-dirZ / len) * lane
+  const aimZ = target.z + (dirX / len) * lane
 
   // 转向：朝目标点修正 heading
   const desired = Math.atan2(aimX - d.position.x, aimZ - d.position.z)
@@ -251,23 +255,9 @@ export function updateAI(ai: AICarState, ctx: AIContext): void {
     d.speed = Math.max(d.speed - RACING_PHYSICS.BRAKE_DECEL * ctx.delta, targetSpeed)
   }
 
-  // 与玩家共用同一条赛道边界和同一套“全量移动→单轴滑动→正面阻挡”规则。
-  const moveX = Math.sin(d.rotation) * d.speed * ctx.delta
-  const moveZ = Math.cos(d.rotation) * d.speed * ctx.delta
   const oldX = d.position.x
   const oldZ = d.position.z
-  if (!isOutsideTrack(ctx.points, oldX + moveX, oldZ + moveZ, ctx.trackWidth)) {
-    d.position.x = oldX + moveX
-    d.position.z = oldZ + moveZ
-  } else if (!isOutsideTrack(ctx.points, oldX + moveX, oldZ, ctx.trackWidth)) {
-    d.position.x = oldX + moveX
-    d.speed *= Math.pow(RACING_PHYSICS.WALL_SLIDE_KEEP, ctx.delta * 60)
-  } else if (!isOutsideTrack(ctx.points, oldX, oldZ + moveZ, ctx.trackWidth)) {
-    d.position.z = oldZ + moveZ
-    d.speed *= Math.pow(RACING_PHYSICS.WALL_SLIDE_KEEP, ctx.delta * 60)
-  } else {
-    d.speed *= RACING_PHYSICS.WALL_BLOCK_KEEP
-  }
+  moveOnTrack(d, ctx.points, ctx.trackWidth, ctx.delta)
 
   // 以检查点约束后的赛道进度判断卡死，避免原地转圈或沿错误墙面缓慢蠕动逃过检测。
   const progressQuery = queryRaceSection(ctx.points, d)
@@ -300,13 +290,19 @@ export function updateAI(ai: AICarState, ctx: AIContext): void {
   ai.nitroFlame.visible = boosting
 
   // 检查点 & 圈数
-  const checkpoint = ctx.checkpoints[d.checkpointIndex]
-  if (checkpoint) {
-    const dist = Math.hypot(d.position.x - checkpoint.x, d.position.z - checkpoint.z)
-    if (dist < 15) {
-      d.checkpointsPassed[d.checkpointIndex] = true
-      d.checkpointIndex++
-    }
+  if (
+    crossedGate(
+      ctx.points,
+      d.checkpointIndex,
+      ctx.checkpoints.length,
+      ctx.trackWidth,
+      oldX,
+      oldZ,
+      d.position,
+    )
+  ) {
+    d.checkpointsPassed[d.checkpointIndex] = true
+    d.checkpointIndex++
   }
   if (d.checkpointIndex >= ctx.checkpoints.length) {
     d.checkpointsPassed = new Array(ctx.checkpoints.length).fill(false)

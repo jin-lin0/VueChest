@@ -46,11 +46,11 @@ export function createRacingKeyboardControls(): RacingKeyboardControls {
 interface RacingKeyboardHandlerOptions {
   settings: RacingSettings
   controls: RacingKeyboardControls
-  getGameState: () => 'menu' | 'countdown' | 'playing' | 'paused' | 'result'
+  getGameState: () => 'menu' | 'countdown' | 'playing' | 'paused' | 'result' | 'replay'
   getGameMode: () => 'single' | 'multi'
   onMenuPreviousCar: () => void
   onMenuNextCar: () => void
-  onPlayerOneGasStart: () => void
+  onGasStart: (player: 1 | 2) => void
   onAction: (player: 1 | 2) => void
   onReset: (player: 1 | 2) => void
   onPause: () => void
@@ -66,6 +66,7 @@ export function createRacingKeyboardHandlers(options: RacingKeyboardHandlerOptio
 
   function onKeyDown(event: KeyboardEvent) {
     const gameState = options.getGameState()
+    if (gameState === 'replay') return
     if (gameState === 'menu') {
       if (event.key === 'ArrowLeft') {
         options.onMenuPreviousCar()
@@ -77,7 +78,9 @@ export function createRacingKeyboardHandlers(options: RacingKeyboardHandlerOptio
       }
     }
 
-    if (event.key === options.settings.keyBindings.p1Gas) options.onPlayerOneGasStart()
+    if (event.key === options.settings.keyBindings.p1Gas) options.onGasStart(1)
+    if (event.key === options.settings.keyBindings.p2Gas && options.getGameMode() === 'multi')
+      options.onGasStart(2)
     applyKeyBinding(event, true)
 
     if (!event.repeat && event.key === options.settings.keyBindings.p1Action) options.onAction(1)

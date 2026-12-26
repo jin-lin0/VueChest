@@ -34,11 +34,6 @@ const touchOptions: SelectOption[] = [
   { value: 'on', label: '始终显示' },
   { value: 'off', label: '始终隐藏' },
 ]
-const ghostOptions: SelectOption[] = [
-  { value: 'personal', label: '个人最佳' },
-  { value: 'gold', label: '金牌目标' },
-  { value: 'off', label: '关闭' },
-]
 
 const rebinding = ref<string | null>(null)
 const keyRows = [
@@ -138,10 +133,6 @@ function save() {
             draft.touchControls = $event === 'on' ? true : $event === 'off' ? false : 'auto'
           "
         />
-      </label>
-      <label class="field">
-        <span>计时赛幽灵</span>
-        <CustomSelect v-model="draft.ghostMode" :options="ghostOptions" block />
       </label>
       <label class="range-field">
         <span

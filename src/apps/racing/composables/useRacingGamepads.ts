@@ -1,10 +1,9 @@
 import { reactive } from 'vue'
 
 export interface GamepadControlState {
-  left: boolean
-  right: boolean
-  gas: boolean
-  brake: boolean
+  steer: number
+  throttle: number
+  brake: number
   action: boolean
 }
 
@@ -22,20 +21,24 @@ interface RacingGamepadCallbacks {
 }
 
 const EMPTY_CONTROLS: GamepadControlState = {
-  left: false,
-  right: false,
-  gas: false,
-  brake: false,
+  steer: 0,
+  throttle: 0,
+  brake: 0,
   action: false,
 }
 
 export function gamepadControlState(pad: Gamepad): GamepadControlState & GamepadButtonState {
-  const axisX = Math.abs(pad.axes[0] ?? 0) > 0.18 ? (pad.axes[0] ?? 0) : 0
+  const axisX = pad.axes[0] ?? 0
+  const stick = (-Math.sign(axisX) * Math.max(0, Math.abs(axisX) - 0.18)) / 0.82
+  const dpad = Number(Boolean(pad.buttons[14]?.pressed)) - Number(Boolean(pad.buttons[15]?.pressed))
+  const trigger = (index: number) => {
+    const value = pad.buttons[index]?.value ?? 0
+    return value > 0.08 ? value : 0
+  }
   return {
-    left: axisX < -0.12 || Boolean(pad.buttons[14]?.pressed),
-    right: axisX > 0.12 || Boolean(pad.buttons[15]?.pressed),
-    gas: (pad.buttons[7]?.value ?? 0) > 0.12,
-    brake: (pad.buttons[6]?.value ?? 0) > 0.12,
+    steer: dpad || stick || 0,
+    throttle: trigger(7),
+    brake: trigger(6),
     action: Boolean(pad.buttons[0]?.pressed),
     reset: Boolean(pad.buttons[1]?.pressed),
     pause: Boolean(pad.buttons[9]?.pressed),
@@ -77,7 +80,7 @@ export function useRacingGamepads(callbacks: RacingGamepadCallbacks) {
       if (next.action && !previous.action) callbacks.onAction(player)
       if (next.reset && !previous.reset) callbacks.onReset(player)
       if (next.pause && !previous.pause) callbacks.onPauseToggle()
-      if (next.gas) callbacks.onGasStart(player)
+      if (next.throttle > 0) callbacks.onGasStart(player)
       previousButtons.set(pad.index, {
         action: next.action,
         reset: next.reset,

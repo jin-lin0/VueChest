@@ -4,7 +4,9 @@ import { createRacingKeyboardControls, createRacingKeyboardHandlers } from '../k
 
 const keyEvent = (key: string, repeat = false) => ({ key, repeat }) as KeyboardEvent
 
-function setup(state: 'menu' | 'countdown' | 'playing' | 'paused' | 'result' = 'playing') {
+function setup(
+  state: 'menu' | 'countdown' | 'playing' | 'paused' | 'result' | 'replay' = 'playing',
+) {
   const controls = createRacingKeyboardControls()
   const events = {
     previous: vi.fn(),
@@ -24,7 +26,7 @@ function setup(state: 'menu' | 'countdown' | 'playing' | 'paused' | 'result' = '
     getGameMode: () => 'multi',
     onMenuPreviousCar: events.previous,
     onMenuNextCar: events.next,
-    onPlayerOneGasStart: events.gasStart,
+    onGasStart: events.gasStart,
     onAction: events.action,
     onReset: events.reset,
     onPause: events.pause,

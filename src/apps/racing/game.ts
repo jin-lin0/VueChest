@@ -3,7 +3,7 @@ export type TrackId = 'forest' | 'desert' | 'snow' | 'ridge' | 'random'
 export type FixedTrackId = Exclude<TrackId, 'random'>
 export type Difficulty = 'casual' | 'standard' | 'expert'
 export type QualityPreset = 'low' | 'medium' | 'high'
-export type GhostMode = 'personal' | 'gold' | 'off'
+export const TIME_TRIAL_LAPS = 3
 export type Medal = 'none' | 'bronze' | 'silver' | 'gold'
 export type LiveryId =
   | 'classic'
@@ -49,7 +49,6 @@ export interface RacingSettings {
   masterVolume: number
   engineVolume: number
   effectsVolume: number
-  ghostMode: GhostMode
   ghostOpacity: number
   largeText: boolean
   colorAssist: boolean
@@ -64,7 +63,7 @@ export const TRACKS: Record<FixedTrackId, TrackDefinition> = {
     seed: 1847,
     width: 24,
     checkpoints: 5,
-    medalLapTimes: { bronze: 45, silver: 38, gold: 33 },
+    medalLapTimes: { bronze: 33, silver: 25, gold: 20 },
     assetManifest: '/assets/racing/forest/manifest.json',
     sky: 0x9bd7ff,
     fog: 0xaad7ce,
@@ -79,7 +78,7 @@ export const TRACKS: Record<FixedTrackId, TrackDefinition> = {
     seed: 6329,
     width: 18,
     checkpoints: 6,
-    medalLapTimes: { bronze: 50, silver: 42, gold: 36 },
+    medalLapTimes: { bronze: 35, silver: 26, gold: 20 },
     assetManifest: '/assets/racing/desert/manifest.json',
     sky: 0xf6b36a,
     fog: 0xd99155,
@@ -94,7 +93,7 @@ export const TRACKS: Record<FixedTrackId, TrackDefinition> = {
     seed: 9173,
     width: 20,
     checkpoints: 5,
-    medalLapTimes: { bronze: 43, silver: 36, gold: 31 },
+    medalLapTimes: { bronze: 34, silver: 25, gold: 20 },
     assetManifest: '/assets/racing/snow/manifest.json',
     sky: 0x8faee8,
     fog: 0xc8d8ef,
@@ -109,7 +108,7 @@ export const TRACKS: Record<FixedTrackId, TrackDefinition> = {
     seed: 2718,
     width: 13,
     checkpoints: 8,
-    medalLapTimes: { bronze: 62, silver: 53, gold: 47 },
+    medalLapTimes: { bronze: 43, silver: 32, gold: 24 },
     assetManifest: '/assets/racing/ridge/manifest.json',
     sky: 0x182444,
     fog: 0x26365e,
@@ -154,7 +153,6 @@ export const DEFAULT_RACING_SETTINGS: RacingSettings = {
   masterVolume: 0.85,
   engineVolume: 0.75,
   effectsVolume: 0.9,
-  ghostMode: 'personal',
   ghostOpacity: 0.32,
   largeText: false,
   colorAssist: false,
@@ -163,7 +161,7 @@ export const DEFAULT_RACING_SETTINGS: RacingSettings = {
 
 export const MODE_LABELS: Record<RaceMode, { label: string; description: string }> = {
   quick: { label: '快速比赛', description: '纯粹竞速，漂移为氮气充能' },
-  'time-trial': { label: '计时挑战', description: '挑战奖牌与最佳幽灵' },
+  'time-trial': { label: '计时挑战', description: '三圈计时 · 挑战个人最佳' },
   knockout: { label: '淘汰赛', description: '每圈淘汰最后一名' },
   'item-battle': { label: '道具乱斗', description: '拾取道具，欢乐反击' },
   championship: { label: '三站锦标赛', description: '三条赛道累计积分' },
@@ -175,7 +173,7 @@ export function normalizeRaceConfig(config: RaceConfig): RaceConfig {
       ...config,
       localPlayers: 1,
       aiCount: 0,
-      laps: 3,
+      laps: TIME_TRIAL_LAPS,
       trackId: config.trackId === 'random' ? 'forest' : config.trackId,
     }
   }
