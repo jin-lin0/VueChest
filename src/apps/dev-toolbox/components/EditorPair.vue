@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ClipboardPaste, Eraser, Download, Braces, ArrowUpFromLine } from '@lucide/vue'
+import { ClipboardPaste, Eraser, Download, Braces, ArrowUpFromLine, Pencil } from '@lucide/vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { downloadFile } from '@/utils/common'
 import { useToast } from '@/composables/useToast'
@@ -21,17 +21,15 @@ const props = withDefaults(
     preview?: string
     stats?: boolean
     textMode?: boolean
+    editableOutput?: boolean
   }>(),
   { inputLabel: '输入', outputLabel: '结果', filename: 'result.txt' },
 )
-const emit = defineEmits<{ run: []; reuse: [text: string] }>()
+const emit = defineEmits<{ run: []; reuse: [text: string]; 'update:output': [text: string] }>()
 const { addToast } = useToast()
 const previewing = ref(false)
 const pretty = ref(false)
-watch(
-  () => props.output,
-  () => (pretty.value = false),
-)
+watch([() => props.output, () => props.editableOutput], () => (pretty.value = false))
 watch(
   () => props.preview,
   (value) => {
@@ -51,11 +49,14 @@ async function paste() {
     addToast('warning', '无法读取剪贴板，请手动粘贴')
   }
 }
-function formatJson() {
+function formatJson(target: '输入' | '结果') {
   try {
-    input.value = JSON.stringify(JSON.parse(input.value), null, 2)
+    const text = target === '输入' ? input.value : props.output
+    const formatted = JSON.stringify(JSON.parse(text), null, 2)
+    if (target === '输入') input.value = formatted
+    else emit('update:output', formatted)
   } catch {
-    addToast('warning', '输入不是有效 JSON')
+    addToast('warning', target + '不是有效 JSON')
   }
 }
 const displayed = computed(() =>
@@ -83,7 +84,7 @@ function togglePretty() {
           v-if="textMode && input.trim()"
           title="格式化输入"
           aria-label="格式化输入"
-          @click="formatJson"
+          @click="formatJson('输入')"
         >
           <Braces :size="15" />
         </button>
@@ -99,6 +100,7 @@ function togglePretty() {
       <div class="edit">
         <CodeEditor
           v-model="input"
+          :aria-label="inputLabel"
           :language="jsonInput ? 'json' : 'plaintext'"
           placeholder="输入或粘贴文本"
           @save="emit('run')"
@@ -108,13 +110,25 @@ function togglePretty() {
     </section>
     <section class="editor">
       <header>
-        <strong>{{ outputLabel }}</strong>
+        <strong>
+          {{ outputLabel }}
+          <Pencil v-if="editableOutput && !previewing" :size="13" role="img" aria-label="可编辑" />
+        </strong>
+        <button
+          v-if="editableOutput && jsonOutput && !previewing"
+          title="格式化结果"
+          aria-label="格式化结果"
+          @click="formatJson('结果')"
+        >
+          <Braces :size="15" />
+        </button>
         <button v-if="preview !== undefined" :disabled="!output" @click="previewing = !previewing">
           {{ previewing ? '源码' : '预览' }}
         </button>
         <SendResult v-if="!textMode || displayed" :text="displayed" />
         <template v-if="!textMode">
           <button
+            v-if="!$slots.output"
             title="用结果替换输入"
             aria-label="用结果替换输入"
             :disabled="!output"
@@ -131,13 +145,14 @@ function togglePretty() {
           <button @click="emit('reuse', displayed)">
             <ArrowUpFromLine :size="15" />用结果替换输入
           </button>
-          <button :aria-pressed="pretty" @click="togglePretty">
+          <button v-if="!editableOutput" :aria-pressed="pretty" @click="togglePretty">
             <Braces :size="15" />{{ pretty ? '原始结果' : '格式化结果' }}
           </button>
           <button @click="download"><Download :size="15" />下载结果</button>
         </ActionMenu>
       </header>
       <p v-if="error" role="alert">{{ error }}</p>
+      <slot v-else-if="$slots.output" name="output" />
       <iframe
         v-else-if="previewing && preview !== undefined"
         sandbox=""
@@ -151,12 +166,15 @@ function togglePretty() {
       <div v-else class="edit">
         <CodeEditor
           :model-value="displayed"
+          :aria-label="editableOutput ? outputLabel + '结果，可编辑' : outputLabel"
           :language="jsonOutput || pretty ? 'json' : 'plaintext'"
-          readonly
+          :readonly="!editableOutput"
           placeholder="转换结果"
+          @update:model-value="emit('update:output', $event)"
+          @save="emit('run')"
         />
       </div>
-      <TextMetrics :text="displayed" />
+      <TextMetrics v-if="!$slots.output" :text="displayed" />
     </section>
   </div>
 </template>
@@ -191,6 +209,9 @@ header {
   color: var(--text-secondary);
 }
 strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text-primary);
   margin-right: auto;
 }
@@ -226,6 +247,9 @@ p {
   min-width: 0;
   margin: 10px;
   border: 0;
+}
+.edit :deep(.code-editor) {
+  min-height: 0;
 }
 iframe {
   background: white;

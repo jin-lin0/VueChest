@@ -14,6 +14,7 @@ const props = withDefaults(
   defineProps<{
     modelValue: string
     inputId?: string
+    ariaLabel?: string
     language?: 'json' | 'javascript' | 'plaintext'
     readonly?: boolean
     placeholder?: string
@@ -100,6 +101,7 @@ function onKeydown(e: KeyboardEvent) {
     ><code class="hljs" v-html="highlighted"></code></pre>
     <textarea
       :id="inputId"
+      :aria-label="ariaLabel"
       ref="taRef"
       class="ce-ta"
       :value="modelValue"

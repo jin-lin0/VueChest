@@ -1,3 +1,4 @@
+import { STORAGE as TOOLBOX_STORAGE } from '@/apps/dev-toolbox/storage'
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { STORAGE_KEYS } from '@/config'
@@ -45,7 +46,7 @@ export const CLOUD_SYNC_CATEGORIES: CloudSyncCategoryDefinition[] = [
   {
     id: 'toolbox',
     title: '开发工具箱',
-    description: '置顶工具、流水线预设、文本转换规则',
+    description: '置顶工具、文本转换预设、自定义操作',
   },
   {
     id: 'interview',
@@ -107,8 +108,8 @@ const TOOLBOX_LOCAL_STORAGE_KEYS = [
   'dev-toolbox:realtime',
   'dev-toolbox:pinned',
   'dev-toolbox:collapsed',
-  'dev-toolbox:pipeline:presets',
-  'dev-toolbox:tt:rules',
+  TOOLBOX_STORAGE.presets,
+  TOOLBOX_STORAGE.operations,
 ]
 
 const isCategoryId = (value: unknown): value is CloudSyncCategoryId =>

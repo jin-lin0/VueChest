@@ -2,13 +2,7 @@
 import { computed, provide, ref, shallowRef, inject } from 'vue'
 import { Pin, Play } from '@lucide/vue'
 import { REGISTER_KEY, REALTIME_KEY } from '../composables/useRealtime'
-import {
-  TOOL_INPUT,
-  CHANGE_VIEW,
-  SHARED_INPUT,
-  PINS,
-  type ToolSeed,
-} from '../composables/useToolTab'
+import { TOOL_INPUT, CHANGE_VIEW, SHARED_INPUT, type ToolSeed } from '../composables/useToolTab'
 import type { Entry } from '../catalog'
 const props = defineProps<{ entry: Entry; seed: ToolSeed; pinnedIds: string[] }>()
 const emit = defineEmits<{ pin: [id: string] }>()
@@ -27,7 +21,6 @@ const pins = {
   has: (id: string) => props.pinnedIds.includes(id),
   toggle: (id: string) => emit('pin', id),
 }
-provide(PINS, pins)
 function select(id: string) {
   if (id === selected.value) return
   run.value = null

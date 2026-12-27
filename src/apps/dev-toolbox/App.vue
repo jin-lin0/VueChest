@@ -17,12 +17,15 @@ import { OPEN_TOOL, defaultTool, destinations, type ToolSeed } from './composabl
 import { takeTransfer } from '@/lib/app-transfer'
 import { useToast } from '@/composables/useToast'
 import ToolList from './components/ToolList.vue'
+import { searchOperations } from './operations'
+import { loadLibrary, customOperations } from './textLibrary'
 import { REALTIME_KEY } from './composables/useRealtime'
 
 defineOptions({ name: 'DevToolboxView' })
 
 const router = useRouter()
 const route = useRoute()
+loadLibrary()
 
 /* ---------- 全局「实时转换」开关 ---------- */
 const REALTIME_STORE_KEY = 'dev-toolbox:realtime'
@@ -50,6 +53,7 @@ const byId = (id: string) => resolveEntry(id)!
 async function importFiles(files: FileList | null) {
   if (!files?.length) return
   const id = activeId.value
+  const plan = activeTab.value?.seed.plan
   if (!canImport.value || files.length > 10 || Array.from(files).some((f) => f.size > 512 * 1024)) {
     if (fileInput.value) fileInput.value.value = ''
     addToast('warning', '请选择不超过 10 个 512 KB 以内的文本文件')
@@ -57,7 +61,7 @@ async function importFiles(files: FileList | null) {
   }
   try {
     for (const file of Array.from(files))
-      selectTool(id, { seed: { text: await file.text() }, name: file.name })
+      selectTool(id, { seed: { text: await file.text(), plan }, name: file.name })
   } catch {
     addToast('error', '文件读取失败')
   } finally {
@@ -91,7 +95,10 @@ const drawerOpen = ref(false)
 const sidebar = ref<InstanceType<typeof ToolList>>()
 const mobileList = ref<InstanceType<typeof ToolList>>()
 const q = computed(() => search.value.trim())
-const filteredTools = computed(() => searchEntries(q.value))
+const hasOperation = computed(
+  () => !!q.value && searchOperations(q.value, customOperations.value).length > 0,
+)
+const filteredTools = computed(() => searchEntries(q.value, hasOperation.value))
 const sidebarSections = computed(() => {
   const sections: {
     key: string
@@ -140,6 +147,7 @@ function routeTool() {
     defaultTool
   const pipeline =
     id === 'text-transform' && typeof route.query.p === 'string' ? route.query.p : undefined
+  const stepwise = pipeline && route.query.mode === 'step' ? true : undefined
   const preset =
     id === 'text-transform' && typeof route.query.preset === 'string'
       ? route.query.preset
@@ -147,13 +155,14 @@ function routeTool() {
   if (
     activeTab.value?.id === id &&
     activeTab.value.seed.pipeline === pipeline &&
+    activeTab.value.seed.stepwise === stepwise &&
     activeTab.value.seed.preset === preset
   )
     return
   const transfer = id === 'json' || id === 'diff' ? takeTransfer(id) : undefined
-  selectTool(id, { syncRoute: false, seed: transfer, pipeline, preset })
+  selectTool(id, { syncRoute: false, seed: transfer, pipeline, stepwise, preset })
 }
-watch(() => [route.query.tool, route.query.p, route.query.preset], routeTool)
+watch(() => [route.query.tool, route.query.p, route.query.mode, route.query.preset], routeTool)
 onMounted(() => {
   routeTool()
   document.addEventListener('click', closeMenu)
@@ -171,6 +180,7 @@ function selectTool(
     key?: number
     name?: string
     pipeline?: string
+    stepwise?: boolean
     preset?: string
   } = {},
 ) {
@@ -185,6 +195,7 @@ function selectTool(
           : !t.seed.transient &&
             t.id === id &&
             t.seed.pipeline === opts.pipeline &&
+            t.seed.stepwise === opts.stepwise &&
             t.seed.preset === opts.preset,
       )
   if (!tab) {
@@ -200,7 +211,17 @@ function selectTool(
         text: '',
         ...opts.seed,
         action: id,
+        plan:
+          id === 'text-transform'
+            ? {
+                steps:
+                  opts.seed?.plan?.steps.map((step) => ({ ...step, id: crypto.randomUUID() })) ??
+                  [],
+                stepwise: !!opts.seed?.plan?.stepwise,
+              }
+            : undefined,
         pipeline: opts.pipeline,
+        stepwise: opts.stepwise,
         preset: opts.preset,
         transient: !!opts.seed,
       },
@@ -216,7 +237,13 @@ function selectTool(
   localStorage.setItem(ACTIVE_KEY, id)
   if (opts.syncRoute !== false)
     router.replace({
-      query: { ...route.query, tool: id, p: tab.seed.pipeline, preset: tab.seed.preset },
+      query: {
+        ...route.query,
+        tool: id,
+        p: tab.seed.pipeline,
+        mode: tab.seed.stepwise ? 'step' : undefined,
+        preset: tab.seed.preset,
+      },
     })
 }
 function toggleCollapse(key: string) {
@@ -251,7 +278,11 @@ function closeDrawer() {
 }
 
 function onToolClick(id: string) {
-  selectTool(id)
+  const picking = id === 'text-transform' && hasOperation.value
+  if (!picking || activeTab.value?.id !== id) selectTool(id)
+  if (picking && activeTab.value) {
+    activeTab.value.seed.operationSearch = { query: q.value }
+  }
   search.value = ''
   closeDrawer()
 }

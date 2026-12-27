@@ -100,7 +100,13 @@ describe('selective cloud sync', () => {
   it('uploads only selected category snapshots while preserving existing cloud categories', async () => {
     mocks.storage.set('cloud-sync:selection', ['toolbox', 'interview'])
     mocks.storage.set('interview_favorites', [1, 3, 3, 0, '4'])
-    mocks.local.set('dev-toolbox:pipeline:presets', '[{"name":"clean"}]')
+    mocks.local.set('dev-toolbox:presets', '[{"name":"clean"}]')
+    mocks.local.set(
+      'dev-toolbox:operations',
+      '[{"id":"js:trim","name":"trim","code":"return input.trim()"}]',
+    )
+    mocks.local.set('dev-toolbox:history', '[{"input":"private"}]')
+    mocks.local.set('dev-toolbox:input', 'draft')
     const store = useCloudSyncStore()
     store.remote = {
       version: 1,
@@ -122,9 +128,16 @@ describe('selective cloud sync', () => {
     const body = mocks.api.put.mock.calls[0][1]
     expect(body.config.selection).toEqual(['toolbox', 'interview'])
     expect(body.config.categories.music).toBeTruthy()
-    expect(body.config.categories.toolbox.data.localStorage['dev-toolbox:pipeline:presets']).toBe(
+    expect(body.config.categories.toolbox.data.localStorage['dev-toolbox:presets']).toBe(
       '[{"name":"clean"}]',
     )
+    expect(body.config.categories.toolbox.data.localStorage['dev-toolbox:operations']).toBe(
+      '[{"id":"js:trim","name":"trim","code":"return input.trim()"}]',
+    )
+    expect(body.config.categories.toolbox.data.localStorage).not.toHaveProperty(
+      'dev-toolbox:history',
+    )
+    expect(body.config.categories.toolbox.data.localStorage).not.toHaveProperty('dev-toolbox:input')
     expect(body.config.categories.interview.data.storage).toEqual({
       interview_favorites: [1, 3],
     })

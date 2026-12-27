@@ -16,7 +16,7 @@ function csvEscape(v: string, separator: string): string {
   return v
 }
 
-function autoType(s: string): unknown {
+export function autoType(s: string): unknown {
   const t = s.trim()
   if (t === '') return ''
   if (t === 'true') return true

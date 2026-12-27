@@ -136,7 +136,7 @@ function curlFormFile(field: RequestFormField): string {
 }
 
 export function buildCurlCommand(
-  api: ApiItem,
+  api: Pick<ApiItem, 'method'>,
   url: string,
   headers: RequestHeader[],
   body: string,

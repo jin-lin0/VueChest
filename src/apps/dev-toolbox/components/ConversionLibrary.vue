@@ -5,26 +5,23 @@ import { strToU8, zipSync } from 'fflate'
 import { downloadFile } from '@/utils/common'
 import { copyToClipboard } from '@/utils/clipboard'
 import { useToast } from '@/composables/useToast'
-import {
-  shareable,
-  encodePipeline,
-  runPipeline,
-  PIPELINE_OPERATIONS,
-  type PipelineStep,
-} from '../pipeline'
+import { shareable, encodePipeline, runPipeline, type PipelineStep } from '../pipeline'
+import { stepLabel, isCustom } from '../operations'
 import {
   STORAGE,
   presets,
   history,
+  customOperations,
   persistHistory,
-  runRule,
+  runCustom,
+  type PipelinePlan,
   type Preset,
   type HistoryItem,
 } from '../textLibrary'
-const props = defineProps<{ steps: PipelineStep[]; panel: string }>()
+const props = defineProps<{ steps: PipelineStep[]; stepwise: boolean; panel: string }>()
 const steps = computed(() => props.steps)
 const emit = defineEmits<{
-  apply: [steps: PipelineStep[], input?: string, output?: string]
+  apply: [plan: PipelinePlan | HistoryItem]
   close: []
 }>()
 const { addToast } = useToast()
@@ -65,6 +62,7 @@ function savePreset() {
   presets.value.unshift({
     id: crypto.randomUUID(),
     name,
+    stepwise: props.stepwise,
     steps: steps.value.map((step) => ({ ...step })),
   })
   presetName.value = ''
@@ -72,18 +70,10 @@ function savePreset() {
   addToast('success', `预设「${name}」已保存`)
 }
 
-function applyPreset(preset: Preset) {
-  emit('apply', preset.steps)
-}
-
 function removePreset(id: string) {
   if (editingPresetId.value === id) cancelEditPreset()
   presets.value = presets.value.filter((preset) => preset.id !== id)
   persistPresets()
-}
-
-function restoreHistory(item: HistoryItem) {
-  emit('apply', item.steps, item.input, item.output)
 }
 
 function clearHistory() {
@@ -128,16 +118,18 @@ function onPresetNameKeydown(event: KeyboardEvent, preset: Preset) {
   }
 }
 
-function buildPipelineShareUrl(stepsConfig: PipelineStep[]) {
+function buildPipelineShareUrl(plan: PipelinePlan) {
   const url = new URL(window.location.href)
   url.searchParams.delete('preset')
   url.searchParams.set('tool', 'text-transform')
-  url.searchParams.set('p', encodePipeline(stepsConfig))
+  url.searchParams.set('p', encodePipeline(plan.steps))
+  if (plan.stepwise) url.searchParams.set('mode', 'step')
+  else url.searchParams.delete('mode')
   return url.toString()
 }
 
 async function sharePreset(preset: Preset) {
-  await copyToClipboard(buildPipelineShareUrl(preset.steps), () =>
+  await copyToClipboard(buildPipelineShareUrl(preset), () =>
     addToast('success', `预设「${preset.name}」链接已复制`),
   )
 }
@@ -162,13 +154,7 @@ function historyPreview(value: string) {
 }
 
 function describeSteps(historySteps: PipelineStep[]) {
-  return historySteps
-    .map(
-      (step) =>
-        PIPELINE_OPERATIONS.find((operation) => operation.value === step.operation)?.label ||
-        step.operation,
-    )
-    .join(' → ')
+  return historySteps.map((step) => stepLabel(step, customOperations.value)).join(' → ')
 }
 
 async function processBatchFiles(files: File[], confirmed = false) {
@@ -178,7 +164,7 @@ async function processBatchFiles(files: File[], confirmed = false) {
     return
   }
 
-  if (!confirmed && steps.value.some((s) => s.operation === 'custom-js' && !s.disabled)) {
+  if (!confirmed && steps.value.some((s) => isCustom(s.operation) && !s.disabled)) {
     pendingFiles.value = files
     return
   }
@@ -193,7 +179,7 @@ async function processBatchFiles(files: File[], confirmed = false) {
   try {
     for (const file of acceptedFiles) {
       try {
-        const result = await runPipeline(await file.text(), plan, runRule)
+        const result = await runPipeline(await file.text(), plan, runCustom)
         batchResults.value.push({
           id: crypto.randomUUID(),
           name: file.name,
@@ -329,10 +315,10 @@ function downloadBatch() {
             <button
               class="preset-apply"
               :title="`应用预设：${preset.name}`"
-              @click="applyPreset(preset)"
+              @click="emit('apply', preset)"
             >
               <span>{{ preset.name }}</span>
-              <small>{{ preset.steps.length }} 步</small>
+              <small>{{ preset.stepwise ? '分步 · ' : '' }}{{ preset.steps.length }} 步</small>
             </button>
             <div class="row-actions">
               <button
@@ -469,7 +455,7 @@ function downloadBatch() {
         <p v-if="!history.length" class="empty-state">暂无记录</p>
         <div v-else class="history-list">
           <article v-for="item in history" :key="item.id" class="history-row">
-            <button class="history-main" @click="restoreHistory(item)">
+            <button class="history-main" @click="emit('apply', item)">
               <span class="history-meta">
                 <time
                   :datetime="new Date(item.createdAt).toISOString()"

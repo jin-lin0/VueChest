@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { ChevronRight, Search, Copy } from '@lucide/vue'
 import { copyToClipboard } from '@/utils/clipboard'
 import { useToast } from '@/composables/useToast'
-const props = defineProps<{ text: string; extractable?: boolean }>()
-const emit = defineEmits<{ extract: [text: string] }>()
+const props = defineProps<{ text: string; extractable?: boolean; selectable?: boolean }>()
+const emit = defineEmits<{ extract: [text: string]; select: [path: string] }>()
 const { addToast } = useToast()
 const filter = ref('')
 const closed = ref(new Set<string>())
@@ -109,6 +109,9 @@ const rows = computed(() => {
       </button>
       <button v-if="extractable" @click="emit('extract', JSON.stringify(row.value, null, 2))">
         提取
+      </button>
+      <button v-if="selectable" :aria-label="'选择 ' + row.path" @click="emit('select', row.path)">
+        选择
       </button>
     </div>
     <button v-if="rows.length > limit" @click="limit += 150">加载更多</button>

@@ -37,6 +37,20 @@ describe('tool pipeline', () => {
       steps.map((item) => item.operation),
     )
   })
+  it('JSON 格式化、压缩和字符串转义可以组合执行', async () => {
+    const original = '{"名称":"甲","id":42}'
+    const { stages, output } = await runPipeline(original, [
+      { id: '1', operation: 'json-format' },
+      { id: '2', operation: 'json-minify' },
+      { id: '3', operation: 'json-escape' },
+    ])
+    expect(stages[0].output).toBe('{\n  "名称": "甲",\n  "id": 42\n}')
+    expect(stages[1].output).toBe(original)
+    expect(JSON.parse(output)).toBe(original)
+    expect(await runPipelineStep('第一行\n"第二行"', 'json-escape')).toBe(
+      JSON.stringify('第一行\n"第二行"'),
+    )
+  })
   it('按顺序应用条件、替换和提取，跳过停用步骤并保留中间结果', async () => {
     const plan: PipelineStep[] = [
       { id: '1', operation: 'include-lines', pattern: 'ID' },
@@ -59,13 +73,13 @@ describe('tool pipeline', () => {
       text,
     )
   })
-  it('本地 JS 只能通过显式执行器运行，分享链接不支持自定义规则或参数', async () => {
-    const js: PipelineStep = { id: '1', operation: 'custom-js', ruleId: 'rule' }
+  it('本地 JS 只能通过显式执行器运行，分享链接不支持自定义操作或参数', async () => {
+    const js: PipelineStep = { id: '1', operation: 'js:example' }
     await expect(runPipeline('x', [js])).rejects.toThrow('JS')
-    expect((await runPipeline('x', [js], async (s, id) => s + id)).output).toBe('xrule')
+    expect((await runPipeline('x', [js], async (s, id) => s + id)).output).toBe('xjs:example')
     expect(shareable([{ id: '2', operation: 'replace', pattern: 'private' }])).toBe(false)
     expect(() => encodePipeline([js])).toThrow()
-    expect(() => decodePipeline(btoa('["custom-js"]'))).toThrow()
+    expect(() => decodePipeline(btoa('["js:example"]'))).toThrow()
     expect(() => decodePipeline(btoa('["unknown"]'))).toThrow()
     expect(() => decodePipeline(btoa(JSON.stringify(Array(21).fill('uppercase'))))).toThrow()
   })

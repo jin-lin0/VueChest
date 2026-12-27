@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { nextTick, computed, defineAsyncComponent, inject, ref, watch, onUnmounted } from 'vue'
+import { nextTick, computed, defineAsyncComponent, ref, toRef, watch, onUnmounted } from 'vue'
 import {
   ChevronRight,
   GripVertical,
-  Pin,
+  CodeXml,
+  Check,
+  StepForward,
   X,
   Play,
   ArrowLeft,
@@ -15,98 +17,187 @@ import {
   ShieldCheck,
   RotateCcw,
 } from '@lucide/vue'
+import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
+import SettingChoices from '@/components/common/SettingChoices.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
 import OperationPicker from './OperationPicker.vue'
+import OperationSettings from './OperationSettings.vue'
+import { resolveFormat } from '../formats'
 import ActionMenu from '@/components/common/ActionMenu.vue'
 import EditorPair from './EditorPair.vue'
-import { PINS, useToolInput } from '../composables/useToolTab'
-import { REALTIME_KEY } from '../composables/useRealtime'
-import { decodePipeline, runPipeline } from '../pipeline'
-import { newStep, opById, type PipelineOperation, type PipelineStep } from '../operations'
+import { useToolInput } from '../composables/useToolTab'
+import { useTextPipeline } from '../composables/useTextPipeline'
+import { decodePipeline } from '../pipeline'
+import {
+  newStep,
+  opById,
+  stepLabel,
+  isCustom,
+  type CustomOperation,
+  type PipelineOperation,
+  type PipelineStep,
+} from '../operations'
 import {
   STORAGE,
   privacy,
-  history,
-  rules,
-  loadLibrary,
-  runRule,
+  customOperations,
+  saveOperations,
   presets,
-  persistHistory,
+  type HistoryItem,
+  type PipelinePlan,
 } from '../textLibrary'
 
-const ScriptRule = defineAsyncComponent(() => import('./ScriptRule.vue'))
+const OperationEditor = defineAsyncComponent(() => import('./OperationEditor.vue'))
 const ConversionLibrary = defineAsyncComponent(() => import('./ConversionLibrary.vue'))
 const seed = useToolInput()
 const { addToast } = useToast()
-const pins = inject(PINS, null)
-const realtime = inject(REALTIME_KEY, ref(true))
-const action = seed.action || 'text-transform'
+const { confirm } = useConfirm()
+const picker = ref<InstanceType<typeof OperationPicker>>()
+const editor = ref<{
+  builtin?: PipelineStep
+  operation?: CustomOperation
+  sample: string
+  targetId?: string
+}>()
 const panel = ref('')
 const libraryOpened = ref(false)
 watch(panel, (name) => {
   if (name) libraryOpened.value = true
 })
-loadLibrary()
-const privateMode = seed.transient ? ref(true) : privacy
-const storageKey = action === 'text-transform' ? STORAGE.input : 'dev-toolbox:input:' + action
-const input = ref(
-  seed.transient
-    ? seed.text
-    : privateMode.value
-      ? ''
-      : (localStorage.getItem(storageKey) ??
-        (action === 'text-transform' ? localStorage.getItem('dev-toolbox:tt:input') : '') ??
-        ''),
+const steps = seed.plan ? toRef(seed.plan, 'steps') : ref<PipelineStep[]>([])
+const stepwise = seed.plan ? toRef(seed.plan, 'stepwise', false) : ref(false)
+const protectedInput = computed(
+  () =>
+    seed.transient || steps.value.some((s) => ['jwt', 'curl', 'fetch-curl'].includes(s.operation)),
 )
-const steps = ref<PipelineStep[]>([])
+const privateMode = computed(() => protectedInput.value || privacy.value)
+const input = ref(
+  seed.transient ? seed.text : privacy.value ? '' : (localStorage.getItem(STORAGE.input) ?? ''),
+)
 const selectedId = ref('')
 const dragging = ref('')
 const stepList = ref<HTMLElement>()
-const busy = ref(false)
-const error = ref('')
-const restored = ref<{ step: PipelineStep; output: string }>()
-const stages = ref<Array<{ step: PipelineStep; output: string }>>([])
+const {
+  mode,
+  modeOptions,
+  enabled,
+  busy,
+  pending,
+  error,
+  restored,
+  previewStage,
+  current,
+  reviewing,
+  output,
+  nextStep,
+  completed,
+  inputFor,
+  outputFor,
+  editable,
+  execute,
+  editOutput,
+  restart: resetResults,
+} = useTextPipeline(input, steps, privateMode, stepwise)
 const selected = computed(() => steps.value.find((s) => s.id === selectedId.value))
 const index = computed(() => steps.value.findIndex((s) => s.id === selectedId.value))
-const manual = computed(() => steps.value.some((s) => s.operation === 'custom-js' && !s.disabled))
-const automatic = computed(() => realtime.value && !manual.value)
-const previewStage = ref('')
-const intermediate = computed(() => stages.value.find((s) => s.step.id === previewStage.value))
-const showingStage = computed(
-  () => !!intermediate.value && intermediate.value !== stages.value.at(-1),
+const resultFormat = computed(() => {
+  const step = current.value?.step
+  return step?.operation === 'format' ? resolveFormat(inputFor(step.id), step) : undefined
+})
+const preview = computed(() => {
+  const step = current.value?.step
+  if (!step) return undefined
+  if (step.operation === 'html-decode' || resultFormat.value?.to === 'HTML') return output.value
+  if (resultFormat.value?.from === 'HTML') return inputFor(step.id)
+  return undefined
+})
+const filename = computed(() => {
+  const format = resultFormat.value?.to
+  const extension = format === 'Markdown' ? 'md' : format?.toLowerCase() || 'txt'
+  return 'result.' + extension
+})
+const outputLabel = computed(() => {
+  if (!current.value || (!reviewing.value && !editable.value)) return '结果'
+  const number = steps.value.findIndex((step) => step.id === current.value?.step.id) + 1
+  return '第 ' + number + ' 步'
+})
+async function run() {
+  const step = await execute()
+  if (step) select(step)
+}
+const label = (step: PipelineStep) => stepLabel(step, customOperations.value)
+const customById = (id: string) => customOperations.value.find((item) => item.id === id)
+const missing = computed(
+  () =>
+    selected.value && isCustom(selected.value.operation) && !customById(selected.value.operation),
 )
-const output = computed(() => intermediate.value?.output ?? stages.value.at(-1)?.output ?? '')
-const preview = computed(() =>
-  (intermediate.value || stages.value.at(-1))?.step.operation === 'html-decode'
-    ? output.value
-    : undefined,
-)
-const enabled = computed(() => steps.value.some((s) => !s.disabled))
-const pending = computed(() => !input.value || !enabled.value || busy.value)
-const label = (s: PipelineStep) => opById.get(s.operation)?.label || s.operation
-function add(op: PipelineOperation) {
-  if (steps.value.length >= 20) {
+
+function inspect(operation?: PipelineOperation, targetId?: string) {
+  const step = steps.value.find((item) => item.id === targetId)
+  editor.value = {
+    builtin:
+      operation && !isCustom(operation)
+        ? step?.operation === operation
+          ? step
+          : newStep(operation)
+        : undefined,
+    operation: operation ? customById(operation) : undefined,
+    sample: step ? inputFor(step.id) : (current.value?.output ?? input.value),
+    targetId,
+  }
+}
+function onSaved(operation: CustomOperation) {
+  const editing = editor.value
+  editor.value = undefined
+  if (editing && !editing.operation) add(operation.id, editing.targetId)
+}
+async function deleteOperation(operation: CustomOperation) {
+  const references = presets.value.filter((preset) =>
+    preset.steps.some((step) => step.operation === operation.id),
+  )
+  const affected = references.length ? '有 ' + references.length + ' 个预设需替换此操作。' : ''
+  if (!(await confirm('删除操作「' + operation.name + '」？' + affected))) return
+  try {
+    saveOperations(customOperations.value.filter((item) => item.id !== operation.id))
+  } catch {
+    addToast('error', '操作删除失败')
+  }
+}
+function add(op: PipelineOperation, targetId?: string) {
+  const target = steps.value.findIndex((s) => s.id === targetId)
+  if (target < 0 && steps.value.length >= 20) {
     addToast('warning', '最多添加 20 个步骤')
     return
   }
   const step = newStep(op)
-  if (op === 'custom-js') {
-    const last = localStorage.getItem('dev-toolbox:tt:current')
-    step.ruleId = rules.value.find((r) => r.name === last)?.id
+  if (target < 0) steps.value.push(step)
+  else {
+    step.disabled = steps.value[target].disabled
+    steps.value.splice(target, 1, step)
   }
-  steps.value.push(step)
   select(step)
 }
 function select(step: PipelineStep) {
   selectedId.value = step.id
   previewStage.value = step.id
-  nextTick(() =>
-    stepList.value
-      ?.querySelector('.step.on')
-      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }),
-  )
+  nextTick(() => {
+    const list = stepList.value
+    const item = list?.querySelector('.step.on')?.getBoundingClientRect()
+    if (!list || !item) return
+    const bounds = list.getBoundingClientRect()
+    if (item.left < bounds.left) list.scrollLeft += item.left - bounds.left
+    else if (item.right > bounds.right) list.scrollLeft += item.right - bounds.right
+  })
 }
+function restart() {
+  resetResults()
+  const first = enabled.value[0]
+  if (first) select(first)
+}
+watch(stepwise, (stepping) => {
+  if (stepping && !current.value && enabled.value[0]) select(enabled.value[0])
+})
 function remove(i: number) {
   const [old] = steps.value.splice(i, 1)
   if (old.id === selectedId.value) {
@@ -125,109 +216,44 @@ function reorder(from: number, to: number) {
   steps.value.splice(to, 0, step)
   select(step)
 }
-function apply(plan: PipelineStep[], text?: string, savedOutput?: string) {
-  if (!plan.every((s) => opById.has(s.operation))) {
+function apply(plan: PipelinePlan | HistoryItem) {
+  if (!plan.steps.every((s) => opById.has(s.operation) || isCustom(s.operation))) {
     addToast('warning', '预设含有未知操作')
     return
   }
-  steps.value = plan.map((s) => ({ ...s, id: crypto.randomUUID() }))
-  if (text !== undefined) input.value = text
-  if (steps.value.length) select(steps.value[steps.value.length - 1])
-  panel.value = ''
-  if (savedOutput !== undefined) {
-    const last = steps.value.filter((s) => !s.disabled).at(-1)
-    if (last) restored.value = { step: last, output: savedOutput }
+  stepwise.value = !!plan.stepwise
+  steps.value = plan.steps.map((s) => ({ ...s, id: crypto.randomUUID() }))
+  const last = enabled.value.at(-1)
+  if ('output' in plan) {
+    input.value = plan.input
+    if (last) restored.value = { step: last, output: plan.output }
   }
+  const target = stepwise.value && !restored.value ? enabled.value[0] : last
+  if (steps.value.length) select(target ?? steps.value[steps.value.length - 1])
+  panel.value = ''
 }
 
 if (seed.pipeline) {
   try {
-    apply(decodePipeline(seed.pipeline))
+    apply({ steps: decodePipeline(seed.pipeline), stepwise: seed.stepwise })
   } catch {
     addToast('warning', '无效的转换链接')
   }
 } else if (seed.preset) {
   const preset = presets.value.find((p) => p.id === seed.preset)
-  if (preset) apply(preset.steps)
+  if (preset) apply(preset)
   else addToast('warning', '找不到预设')
-} else {
-  const initial = opById.get(action)
-  if (initial) add(initial.value)
+} else if (steps.value.length) {
+  select(enabled.value[0] ?? steps.value[0])
 }
 
-let revision = 0
-let timer: ReturnType<typeof setTimeout>
-async function execute(record = true) {
-  clearTimeout(timer)
-  if (pending.value) return
-  const ticket = ++revision
-  const text = input.value
-  const plan = steps.value.map((s) => ({ ...s }))
-  busy.value = true
-  error.value = ''
-  previewStage.value = ''
-  try {
-    const result = await runPipeline(text, plan, runRule)
-    if (ticket !== revision) return
-    stages.value = result.stages
-    if (record && !privateMode.value) {
-      history.value = [
-        {
-          id: crypto.randomUUID(),
-          input: text,
-          output: result.output,
-          steps: plan,
-          createdAt: Date.now(),
-        },
-        ...history.value,
-      ].slice(0, 20)
-      if (!persistHistory()) addToast('warning', '记录未能保存')
-    }
-  } catch (reason) {
-    if (ticket === revision) {
-      error.value = reason instanceof Error ? reason.message : '处理失败'
-      stages.value = []
-    }
-  } finally {
-    if (ticket === revision) busy.value = false
-  }
-}
-const selectedCode = computed(() =>
-  JSON.stringify(
-    steps.value
-      .filter((s) => s.operation === 'custom-js' && !s.disabled)
-      .map((s) => rules.value.find((r) => r.id === s.ruleId)?.code),
-  ),
-)
-watch(
-  [input, steps, selectedCode],
-  () => {
-    clearTimeout(timer)
-    revision++
-    busy.value = false
-    stages.value = []
-    previewStage.value = ''
-    error.value = ''
-    if (restored.value) {
-      stages.value = [restored.value]
-      restored.value = undefined
-      return
-    }
-    if (automatic.value && !pending.value) timer = setTimeout(() => execute(false), 160)
-  },
-  { deep: true, immediate: true },
-)
-watch(realtime, (on) => {
-  clearTimeout(timer)
-  if (on && !manual.value) execute(false)
-})
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 function save() {
   clearTimeout(saveTimer)
   saveTimer = undefined
-  if (privateMode.value || seed.transient) return
+  if (privateMode.value) return
   try {
-    localStorage.setItem(storageKey, input.value)
+    localStorage.setItem(STORAGE.input, input.value)
   } catch {
     addToast('warning', '输入过长，未保存')
   }
@@ -236,28 +262,39 @@ watch(input, () => {
   clearTimeout(saveTimer)
   saveTimer = setTimeout(save, 320)
 })
+watch(privacy, (enabled) => {
+  if (seed.transient) return
+  localStorage.setItem(STORAGE.privacy, enabled ? '1' : '0')
+  if (enabled) localStorage.removeItem(STORAGE.input)
+  else save()
+})
 watch(privateMode, (enabled) => {
-  if (!seed.transient) localStorage.setItem(STORAGE.privacy, enabled ? '1' : '0')
-  if (enabled) {
-    if (panel.value === '运行记录') panel.value = ''
-    localStorage.removeItem(storageKey)
-    if (action === 'text-transform') localStorage.removeItem('dev-toolbox:tt:input')
-  } else save()
+  if (!enabled) return
+  if (panel.value === '运行记录') panel.value = ''
+  if (!seed.transient && localStorage.getItem(STORAGE.input) === input.value)
+    localStorage.removeItem(STORAGE.input)
 })
 onUnmounted(() => {
-  clearTimeout(timer)
-  revision++
   if (saveTimer) save()
 })
 function reuse(text: string) {
   input.value = text
-  clearSteps()
+  if (stepwise.value) restart()
+  else clearSteps()
 }
 </script>
 <template>
   <div class="transform">
     <header class="actions">
-      <OperationPicker :action="action" :current="selected?.operation" @add="add" />
+      <OperationPicker
+        ref="picker"
+        :current="selected?.operation"
+        :custom="customOperations"
+        :search-request="seed.operationSearch"
+        @add="add"
+        @inspect="inspect"
+        @remove="deleteOperation"
+      />
       <button class="preset" aria-label="预设" title="预设" @click="panel = '预设'">
         <BookMarked :size="16" /><span>预设</span>
       </button>
@@ -269,21 +306,40 @@ function reuse(text: string) {
         aria-label="隐私模式已开启"
         class="privacy"
       />
-      <SettingRow v-if="!manual" v-model="realtime" class="realtime" label="实时转换" />
-      <button v-if="!automatic" class="run" :disabled="pending" @click="execute()">
-        <Play :size="14" />{{ busy ? '处理中…' : '运行' }}
-      </button>
+      <div class="execution">
+        <SettingChoices v-model="mode" :options="modeOptions" label="执行模式" outlined />
+        <button v-if="stepwise && current && !nextStep" class="run" @click="restart">
+          <RotateCcw :size="14" />重新开始
+        </button>
+        <button
+          v-else-if="mode !== 'auto'"
+          class="run"
+          :title="nextStep && label(nextStep)"
+          :disabled="pending"
+          @click="run"
+        >
+          <StepForward v-if="stepwise" :size="15" /><Play v-else :size="14" />
+          {{ busy ? '处理中…' : stepwise ? '下一步' : '运行' }}
+        </button>
+      </div>
       <ActionMenu label="更多操作">
-        <button v-if="automatic && !privateMode && enabled" :disabled="pending" @click="execute()">
+        <button v-if="stepwise && current && nextStep" @click="restart">
+          <RotateCcw :size="15" />重新开始
+        </button>
+        <button
+          v-if="mode === 'auto' && !privateMode && enabled.length"
+          :disabled="pending"
+          @click="run"
+        >
           <Play :size="15" />运行并记录
         </button>
         <button @click="panel = '批量处理'"><Files :size="15" />批量处理</button>
         <button v-if="!privateMode" @click="panel = '运行记录'">
           <History :size="15" />运行记录
         </button>
-        <template v-if="!seed.transient">
+        <template v-if="!protectedInput">
           <hr />
-          <SettingRow v-model="privateMode" label="隐私模式" />
+          <SettingRow v-model="privacy" label="隐私模式" />
         </template>
       </ActionMenu>
     </header>
@@ -312,8 +368,15 @@ function reuse(text: string) {
               @keydown.alt.left.prevent="reorder(i, i - 1)"
               @keydown.alt.right.prevent="reorder(i, i + 1)"
             >
-              <button :aria-pressed="step.id === selectedId" @click="select(step)">
-                <GripVertical :size="13" />{{ i + 1 }}. {{ label(step) }}
+              <button
+                :aria-pressed="step.id === selectedId"
+                :aria-current="nextStep?.id === step.id ? 'step' : undefined"
+                @click="select(step)"
+              >
+                <StepForward v-if="nextStep?.id === step.id" :size="14" class="next" />
+                <Check v-else-if="stepwise && completed.has(step.id)" :size="14" class="done" />
+                <GripVertical v-else :size="13" />
+                <span :title="label(step)">{{ i + 1 }}. {{ label(step) }}</span>
               </button>
               <button :aria-label="'移除第 ' + (i + 1) + ' 步'" @click="remove(i)">
                 <X :size="13" />
@@ -321,7 +384,21 @@ function reuse(text: string) {
             </div>
           </template>
         </div>
-        <button v-if="showingStage" class="final" @click="previewStage = ''">查看最终结果</button>
+        <button v-if="reviewing" class="final" @click="previewStage = ''">
+          {{ stepwise ? '返回最新结果' : error ? '查看错误' : '查看最终结果' }}
+        </button>
+        <button v-if="missing" class="final" @click="picker?.replace(selected.id)">
+          替换此步骤
+        </button>
+        <button
+          v-else
+          class="code"
+          :aria-label="isCustom(selected.operation) ? '编辑操作' : '查看代码'"
+          :title="isCustom(selected.operation) ? '编辑操作' : '查看代码'"
+          @click="inspect(selected.operation, selected.id)"
+        >
+          <CodeXml :size="16" />
+        </button>
         <ActionMenu label="步骤设置">
           <template #icon><SlidersHorizontal :size="16" /></template>
           <SettingRow
@@ -329,14 +406,6 @@ function reuse(text: string) {
             :model-value="!selected.disabled"
             @update:model-value="selected.disabled = !$event"
           />
-          <button
-            v-if="pins"
-            :aria-pressed="pins.has(selected.operation)"
-            :aria-label="(pins.has(selected.operation) ? '取消置顶 ' : '置顶 ') + label(selected)"
-            @click="pins.toggle(selected.operation)"
-          >
-            <Pin :size="15" />{{ pins.has(selected.operation) ? '取消置顶' : '置顶操作' }}
-          </button>
           <template v-if="steps.length > 1">
             <hr />
             <button :disabled="!index" @click="reorder(index, index - 1)">
@@ -350,58 +419,47 @@ function reuse(text: string) {
           </template>
         </ActionMenu>
       </div>
-      <div class="settings">
-        <label v-if="selected.operation.startsWith('base64-')"
-          ><input type="checkbox" v-model="selected.urlSafe" />URL-safe</label
-        >
-        <label v-if="selected.operation.startsWith('url-')"
-          ><input type="checkbox" v-model="selected.fullUrl" />完整 URL</label
-        >
-        <input
-          v-if="
-            ['include-lines', 'exclude-lines', 'replace', 'matches', 'regex-replace'].includes(
-              selected.operation,
-            )
-          "
-          type="text"
-          v-model="selected.pattern"
-          aria-label="匹配内容"
-          placeholder="匹配内容"
-        />
-        <input
-          v-if="['matches', 'regex-replace'].includes(selected.operation)"
-          type="text"
-          class="flags"
-          :value="selected.flags ?? 'g'"
-          @input="selected.flags = ($event.target as HTMLInputElement).value"
-          aria-label="正则标志"
-        />
-        <input
-          v-if="['replace', 'regex-replace'].includes(selected.operation)"
-          type="text"
-          v-model="selected.replacement"
-          aria-label="替换为"
-          placeholder="替换为"
-        />
-        <ScriptRule v-if="selected.operation === 'custom-js'" v-model="selected.ruleId" />
-      </div>
+      <OperationSettings
+        v-model="steps[index]"
+        :key="selected.id"
+        :input="inputFor(selected.id)"
+        :output="outputFor(selected.id)"
+        :standalone="enabled.length === 1"
+        @reuse="input = $event"
+      />
     </section>
+    <p v-if="stepwise && error && !reviewing" class="step-error" role="alert">
+      {{ error }}
+    </p>
     <EditorPair
       v-model="input"
       text-mode
       :output="output"
-      :error="error"
+      :error="stepwise || reviewing ? undefined : error"
+      :editable-output="editable"
       :preview="preview"
-      :stats="action === 'text-stats'"
-      :output-label="showingStage ? '第 ' + (index + 1) + ' 步' : '结果'"
+      :filename="filename"
+      :json-input="input.trimStart().startsWith('{') || input.trimStart().startsWith('[')"
+      :output-label="outputLabel"
       :json-output="output.trimStart().startsWith('{') || output.trimStart().startsWith('[')"
-      @run="execute()"
+      @run="run"
+      @update:output="editOutput"
       @reuse="reuse"
+    />
+    <OperationEditor
+      v-if="editor"
+      :operation="editor.operation"
+      :builtin="editor.builtin"
+      :sample="editor.sample"
+      :replace="!!editor.targetId"
+      @saved="onSaved"
+      @close="editor = undefined"
     />
     <ConversionLibrary
       v-if="libraryOpened"
       :steps="steps"
       :panel="panel"
+      :stepwise="stepwise"
       @apply="apply"
       @close="panel = ''"
     />
@@ -410,6 +468,7 @@ function reuse(text: string) {
 
 <style scoped>
 .transform {
+  container-type: inline-size;
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -420,14 +479,14 @@ function reuse(text: string) {
   color: var(--text-secondary);
 }
 .actions,
+.execution,
 .preset,
 .run,
 .step-row,
 .steps,
 .step,
 .step button,
-.settings,
-.settings label {
+.code {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -442,21 +501,25 @@ function reuse(text: string) {
 .privacy {
   color: var(--accent-text);
 }
-.actions .realtime {
-  width: auto;
-  flex-wrap: nowrap;
-  min-height: 34px;
-  margin-inline: 5px;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
+.actions {
+  flex-wrap: wrap;
+}
+.next {
+  color: var(--accent-text);
+}
+.done {
+  color: var(--success-text);
+}
+.step-error {
+  margin: 0;
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
 }
 .preset,
 .run,
 .step button,
 .final,
-.settings :deep(> button) {
+.code {
   min-height: 34px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
@@ -470,7 +533,7 @@ function reuse(text: string) {
 .preset:hover,
 .step button:hover,
 .final:hover,
-.settings :deep(> button:hover) {
+.code:hover {
   color: var(--accent-text);
   background: var(--accent-bg);
 }
@@ -482,8 +545,7 @@ function reuse(text: string) {
 .run:enabled:hover {
   background: var(--accent-strong);
 }
-.run:disabled,
-.settings :deep(button:disabled) {
+.run:disabled {
   cursor: default;
   opacity: 0.5;
 }
@@ -544,30 +606,30 @@ function reuse(text: string) {
   color: var(--accent-text);
   padding-inline: 4px;
 }
-.settings:not(:empty) {
-  flex-wrap: wrap;
-  gap: 9px;
-  margin: 7px 3px 2px;
-  padding-top: 9px;
-  border-top: 1px solid var(--border-light);
+.code {
+  padding: 0 7px;
 }
-.settings label {
-  cursor: pointer;
-  accent-color: var(--accent);
+.step button:first-child {
+  max-width: 275px;
 }
-.settings input[type='text'] {
-  min-width: 0;
-  width: 160px;
-  max-width: 100%;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  padding: 6px 9px;
-  border-radius: 6px;
-  color: var(--text-body);
-  font: inherit;
+.step button:first-child span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.settings input.flags {
-  width: 56px;
+@container (max-width: 640px) {
+  .execution {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .execution :deep(.choices),
+  .execution :deep(.choices button) {
+    flex: 1;
+    min-width: 0;
+  }
+  .execution :deep(.choices button) {
+    padding-inline: 4px;
+  }
 }
 @media (max-width: 720px) {
   .transform {
@@ -576,7 +638,6 @@ function reuse(text: string) {
   }
   .actions {
     gap: 4px;
-    flex-wrap: wrap;
   }
   .operations {
     padding: 5px;
@@ -588,25 +649,12 @@ function reuse(text: string) {
   .run {
     padding-inline: 8px;
   }
-  .actions .realtime {
-    gap: 6px;
-    margin-inline: 2px;
+  .step button {
+    padding-inline: 4px;
+    gap: 3px;
   }
-}
-@media (max-width: 480px) {
-  .preset span {
-    display: none;
-  }
-}
-@media (max-width: 370px) {
-  .run svg {
-    display: none;
-  }
-  .actions {
+  .steps {
     gap: 2px;
-  }
-  .actions .realtime {
-    font-size: var(--font-size-small);
   }
 }
 </style>

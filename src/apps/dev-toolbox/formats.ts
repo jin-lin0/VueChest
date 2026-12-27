@@ -1,4 +1,5 @@
 import { detectSeparator, csvToJson, jsonToCsv } from './csv'
+import type { PipelineStep } from './operations'
 export const formats = ['JSON', 'CSV', 'YAML', 'XML', 'TOML', 'INI', 'Markdown', 'HTML'] as const
 export type Format = (typeof formats)[number]
 export const formatOptions = formats.map((value) => ({ label: value, value }))
@@ -37,6 +38,16 @@ export interface FormatConfig {
   indent: number
   separator: string
   forceText: boolean
+}
+// 按本次收到的文本推断，串联操作和批量处理时每个节点、每个文件都独立解析。
+export function resolveFormat(text: string, step: Partial<PipelineStep>) {
+  const detected = !step.from || step.from === 'auto' ? detectFormat(text) : undefined
+  const from = step.from && step.from !== 'auto' ? step.from : (detected ?? 'JSON')
+  const choices = targets(from)
+  const to = step.to && choices.includes(step.to) ? step.to : choices[0]
+  const separator = step.separator || (from === 'CSV' && detectSeparator(text.trimStart())) || ','
+  const indent = step.indent === 4 ? 4 : step.indent === 0 && to !== 'YAML' ? 0 : 2
+  return { from, to, detected, separator, indent, forceText: !!step.forceText }
 }
 export async function convertFormat(
   text: string,

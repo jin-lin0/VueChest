@@ -100,7 +100,7 @@ watch(
     <div v-if="responseText && responseTab === 'preview'" class="response-tools">
       <button v-if="json" @click="tree = !tree">{{ tree ? '原文' : '树形' }}</button>
       <button v-if="json" @click="sendToApp(router, { tool: 'json', text: responseText })">
-        到 JSON 工具
+        到 JSON 查看与校验
       </button>
       <button
         @click="
