@@ -24,11 +24,10 @@ export function driftLevel(charge: number): DriftLevel {
   return 'none'
 }
 
-export function driftBoostMultiplier(level: DriftLevel): number {
-  if (level === 'perfect') return 1.16
-  if (level === 'great') return 1.1
-  if (level === 'good') return 1.05
-  return 1
+const DRIFT_BONUS = { none: 0, good: 0.05, great: 0.1, perfect: 0.16 } as const
+
+export function driftBoostMultiplier(level: DriftLevel, driftGain: number): number {
+  return 1 + DRIFT_BONUS[level] * driftGain
 }
 
 export function driftScore(level: DriftLevel): number {

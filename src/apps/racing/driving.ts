@@ -88,6 +88,15 @@ export function moveOnTrack(
   return impact
 }
 
+/** 玩家和 AI 共用转向上限，氮气加速时仍按车辆常规极速计算衰减。 */
+export function turnRate(car: RacingCar, speedRatio: number, drifting: boolean) {
+  return (
+    ((physics.STEER_RATE * car.handling) / 100) *
+    (1 - physics.STEER_SPEED_LOSS * speedRatio) *
+    (drifting ? drift.TURN_MULTIPLIER : 1)
+  )
+}
+
 export function drive(
   data: PlayerData,
   state: DriveState,
@@ -95,7 +104,6 @@ export function drive(
   input: DriveInput,
   dt: number,
   time: number,
-  sensitivity: number,
   allowNitro: boolean,
 ) {
   const baseMax = car.speed / 5
@@ -115,7 +123,7 @@ export function drive(
         state.mini = released
         state.miniUntil = time + MINI_BOOST[released].duration
         data.speed = Math.min(
-          data.speed * driftBoostMultiplier(released),
+          data.speed * driftBoostMultiplier(released, car.driftGain),
           baseMax * drift.BOOST_MAX_SPEED_MULTIPLIER,
         )
       }
@@ -134,19 +142,16 @@ export function drive(
   // 车头先转入弯心，速度方向滞后，松开漂移后轮胎重新抓地。
   const response = input.steer && input.steer * state.steering >= 0 ? 14 : 22
   state.steering += (input.steer - state.steering) * (1 - Math.exp(-response * dt))
-  const yaw =
-    ((physics.STEER_RATE * car.handling) / 100) *
-    sensitivity *
-    (1 - physics.STEER_SPEED_LOSS * ratio) *
-    (direction ? drift.TURN_MULTIPLIER : 1)
   if (Math.abs(data.speed) > physics.MIN_STEER_SPEED) {
+    const yaw = turnRate(car, ratio, Boolean(direction))
     data.rotation += state.steering * yaw * dt * Math.sign(data.speed)
   }
   const targetSlip = direction ? state.steering * (0.17 + 0.22 * ratio) : 0
   state.slip += (targetSlip - state.slip) * (1 - Math.exp(-(direction ? 8 : 13) * dt))
 
   const maxSpeed =
-    baseMax * (turbo ? drift.BOOST_MAX_SPEED_MULTIPLIER : driftBoostMultiplier(state.mini))
+    baseMax *
+    (turbo ? drift.BOOST_MAX_SPEED_MULTIPLIER : driftBoostMultiplier(state.mini, car.driftGain))
   const gas = time >= state.burnoutUntil ? input.throttle : 0
   if (data.speed > maxSpeed) data.speed = Math.max(maxSpeed, data.speed - 32 * dt)
   else if (gas > 0) {

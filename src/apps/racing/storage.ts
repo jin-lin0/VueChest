@@ -59,7 +59,6 @@ export function loadRacingSettings(): RacingSettings {
     speedFov: typeof o.speedFov === 'boolean' ? o.speedFov : d.speedFov,
     particles: finiteNumber(o.particles, d.particles, 0, 100),
     autoAccelerate: typeof o.autoAccelerate === 'boolean' ? o.autoAccelerate : d.autoAccelerate,
-    steeringSensitivity: finiteNumber(o.steeringSensitivity, d.steeringSensitivity, 0.5, 1.5),
     touchControls:
       o.touchControls === true || o.touchControls === false || o.touchControls === 'auto'
         ? o.touchControls

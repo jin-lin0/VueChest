@@ -118,16 +118,6 @@ function save() {
         </div>
       </div>
       <label
-        >转向灵敏度 <b>{{ draft.steeringSensitivity.toFixed(1) }}</b>
-        <input
-          v-model.number="draft.steeringSensitivity"
-          type="range"
-          min="0.5"
-          max="1.5"
-          step="0.1"
-        />
-      </label>
-      <label
         >幽灵透明度 <b>{{ Math.round(draft.ghostOpacity * 100) }}%</b>
         <input v-model.number="draft.ghostOpacity" type="range" min="0.1" max="0.7" step="0.01" />
       </label>
@@ -204,7 +194,7 @@ nav button {
 }
 section {
   margin-top: 20px;
-  min-height: 300px;
+  min-height: 220px;
 }
 .field,
 label {

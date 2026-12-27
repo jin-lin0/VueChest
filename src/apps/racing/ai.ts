@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { RACING_AI, RACING_DRIFT, RACING_PHYSICS } from './config'
 import type { RacingCar } from './config'
-import { moveOnTrack } from './driving'
+import { moveOnTrack, turnRate } from './driving'
 import { crossedGate, queryTrack, queryTrackRange, trackFrameAt, type TrackQuery } from './track'
 import { isRacerActive, type PlayerData } from './types'
 import type { Difficulty } from './game'
@@ -157,9 +157,6 @@ export function updateAI(ai: AICarState, ctx: AIContext): void {
   const desired = Math.atan2(aimX - d.position.x, aimZ - d.position.z)
   const diff = wrapAngle(desired - d.rotation)
   const profile = AI_DIFFICULTY[ctx.difficulty]
-  const personalityHandling =
-    ai.personality === 'drifter' ? 1.12 : ai.personality === 'sprinter' ? 0.94 : 1
-  const handling = (ai.car.handling / 100) * personalityHandling
   const baseMaxSpeed = ai.car.speed / 5
 
   const current = ctx.points[q.segIndex]
@@ -176,7 +173,7 @@ export function updateAI(ai: AICarState, ctx: AIContext): void {
 
   if (wasDrifting && !ai.isDrifting) {
     const level = driftLevel(d.driftCharge)
-    d.speed = Math.min(d.speed * driftBoostMultiplier(level), baseMaxSpeed * 1.2)
+    d.speed = Math.min(d.speed * driftBoostMultiplier(level, ai.car.driftGain), baseMaxSpeed * 1.2)
     d.driftCharge = 0
   }
 
@@ -192,7 +189,7 @@ export function updateAI(ai: AICarState, ctx: AIContext): void {
   }
   const boosting = itemBoosting || tankBoosting
   const allowedMaxSpeed = baseMaxSpeed * (boosting ? RACING_DRIFT.BOOST_MAX_SPEED_MULTIPLIER : 1)
-  const speedRatio = THREE.MathUtils.clamp(Math.abs(d.speed) / allowedMaxSpeed, 0, 1)
+  const speedRatio = Math.min(Math.abs(d.speed) / baseMaxSpeed, 1)
   if (ai.isDrifting) {
     const driftIntensity = ai.car.driftGain * Math.max(0.35, speedRatio)
     d.driftCharge = Math.min(
@@ -207,12 +204,7 @@ export function updateAI(ai: AICarState, ctx: AIContext): void {
     }
   }
 
-  // 与玩家相同：高速时转向能力衰减；急弯漂移时才获得漂移转向倍率。
-  const maxTurn =
-    RACING_PHYSICS.STEER_RATE *
-    handling *
-    (1 - RACING_PHYSICS.STEER_SPEED_LOSS * speedRatio) *
-    (ai.isDrifting ? RACING_DRIFT.TURN_MULTIPLIER : 1)
+  const maxTurn = turnRate(ai.car, speedRatio, ai.isDrifting)
   d.rotation += THREE.MathUtils.clamp(diff, -maxTurn * ctx.delta, maxTurn * ctx.delta)
 
   // 跟踪误差只做较小修正，避免 AI 因前瞻走线而在普通弯道过度刹车。

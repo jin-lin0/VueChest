@@ -3,6 +3,7 @@
 export interface RacingCar {
   id: number
   name: string
+  trait: '均衡型' | '漂移型' | '极速型' | '氮气型'
   color: string
   speed: number
   handling: number
@@ -14,52 +15,56 @@ export interface RacingCar {
   perk: string
 }
 
-/** 4 辆赛车：速度(speed)/操控(handling) 与颜色。 */
+/** 比赛直接使用这些物理参数，车库评分由同一组参数换算。 */
 export const RACING_CARS: RacingCar[] = [
   {
     id: 1,
     name: '闪电',
+    trait: '均衡型',
     color: '#ff5b5b',
-    speed: 180,
-    handling: 74,
-    acceleration: 26,
+    speed: 194,
+    handling: 80,
+    acceleration: 28,
     nitroCapacity: 100,
     nitroDrain: 1,
     driftGain: 1,
     perfectStartWindow: 0.19,
-    perk: '均衡稳定，完美起步窗口更宽',
+    perk: '起步快，完美起步时机更宽松',
   },
   {
     id: 2,
     name: '风暴',
+    trait: '漂移型',
     color: '#5b7cff',
-    speed: 166,
+    speed: 188,
     handling: 92,
     acceleration: 27,
     nitroCapacity: 95,
     nitroDrain: 1,
     driftGain: 1.24,
     perfectStartWindow: 0.15,
-    perk: '连续弯漂移蓄力提升 24%',
+    perk: '漂移蓄力快，出弯小喷更强',
   },
   {
     id: 3,
     name: '烈焰',
+    trait: '极速型',
     color: '#ffad32',
     speed: 200,
-    handling: 62,
-    acceleration: 22,
+    handling: 72,
+    acceleration: 24,
     nitroCapacity: 100,
     nitroDrain: 1.05,
     driftGain: 0.94,
     perfectStartWindow: 0.15,
-    perk: '直线极速最高，起步与急弯更难控制',
+    perk: '直线极速最高，急弯需提前减速',
   },
   {
     id: 4,
     name: '幻影',
+    trait: '氮气型',
     color: '#52e39b',
-    speed: 175,
+    speed: 190,
     handling: 84,
     acceleration: 25,
     nitroCapacity: 125,
@@ -75,7 +80,6 @@ export const RACING_CARS: RacingCar[] = [
  * 加速采用接近极速衰减的曲线，避免"一脚油门瞬间满速"的平淡手感。
  */
 export const RACING_PHYSICS = {
-  ACCEL: 26, // 基础加速度
   COAST_DECEL: 10, // 松油门滑行减速
   BRAKE_DECEL: 60, // 刹车减速度
   REVERSE_MAX_RATIO: 0.35, // 倒车极速 = 极速 × 该比例
@@ -139,15 +143,12 @@ export const RACING_CAMERA = {
 
 /**
  * 计分 / 技能相关常量。
- * - 氮气：临时 +50 速度，最大速度 ×2
  * - 导弹命中：目标速度 ×0.3，命中得分 +500
  * - 双车碰撞：双方速度 ×0.7
  * - 收集物：+100 × 连击(combo，上限 10)
  * - 漂移加速：+5 速度
  */
 export const RACING_SCORE = {
-  NITRO_SPEED_BONUS: 50,
-  NITRO_MAX_SPEED_MULTIPLIER: 2,
   MISSILE_HIT_SPEED_MULTIPLIER: 0.3,
   MISSILE_HIT_SCORE: 500,
   CAR_COLLISION_SPEED_MULTIPLIER: 0.7,

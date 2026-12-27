@@ -1866,7 +1866,6 @@ function updatePlayer(
     controls,
     delta,
     gameTime.value,
-    racingSettings.steeringSensitivity,
     raceConfig.mode !== 'item-battle',
   )
   if (released !== 'none' && playerNum === 1) {

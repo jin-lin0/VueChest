@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsRight,
+  Gauge,
   Keyboard,
   Lock,
   Settings,
@@ -13,7 +14,7 @@ import {
   UsersRound,
 } from '@lucide/vue'
 import { RACING_CARS, type RacingCar } from '../config'
-import { carTrait, liveryOptionsFor } from '../presentation'
+import { carRatings, liveryOptionsFor } from '../presentation'
 import type { LiveryId } from '../game'
 
 const props = defineProps<{
@@ -111,21 +112,26 @@ function choosePaint(paint: (typeof paints.value)[number]) {
           <div class="identity">
             <h2>
               <i v-if="multi">P{{ index + 1 }}</i
-              >{{ car.name }}<small>{{ carTrait(car) }}</small>
+              >{{ car.name }}<small>{{ car.trait }}</small>
             </h2>
+            <div class="top-speed" :aria-label="`常规极速 ${car.speed} km/h`">
+              <Gauge :size="15" />{{ car.speed }} km/h
+            </div>
             <span>{{ car.perk }}</span>
           </div>
-          <div class="stats">
+          <div class="stats" role="group" :aria-label="car.name + '性能评分'">
             <div
-              v-for="[name, value, max] in [
-                ['速度', car.speed, 200],
-                ['操控', car.handling, 100],
-                ['氮气', car.nitroCapacity, 125],
-              ] as const"
+              v-for="[name, value] in carRatings(car)"
               :key="name"
+              role="meter"
+              :aria-label="name"
+              :aria-valuenow="value"
+              aria-valuemin="0"
+              aria-valuemax="100"
             >
-              {{ name }} <i><b :style="{ width: (value / max) * 100 + '%' }"></b></i
-              ><strong>{{ value }}</strong>
+              <span>{{ name }}</span>
+              <strong>{{ value }}</strong>
+              <i><b :style="{ width: value + '%' }"></b></i>
             </div>
           </div>
           <div class="cars" role="group" :aria-label="'玩家' + (index + 1) + '选车'">
@@ -295,15 +301,30 @@ header .race-segments button {
   gap: 22px clamp(22px, 4vw, 64px);
 }
 .driver {
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 0.85fr 1.15fr;
   grid-row: 1/3;
 }
 .identity {
   min-width: 0;
 }
+.top-speed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--race-text);
+  font-size: var(--font-size-control);
+  font-weight: 800;
+  font-style: italic;
+  margin-top: 6px;
+  white-space: nowrap;
+}
+.top-speed svg {
+  color: var(--car);
+}
 h2 {
   font-size: var(--font-size-6xl);
   gap: 12px;
+  white-space: nowrap;
 }
 h2 small,
 h2 i {
@@ -321,30 +342,26 @@ h2 i {
 .identity span {
   display: block;
   color: var(--race-muted);
-  font-size: var(--font-size-small);
-  margin-top: 8px;
+  font-size: var(--font-size-meta);
+  margin-top: 4px;
 }
 .stats {
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(5px, 1vw, 14px);
 }
 .stats div {
   display: grid;
-  align-items: center;
-  grid-template-columns: 30px 1fr 26px;
-  gap: 10px;
+  gap: 5px;
   color: var(--race-muted);
-  font-size: var(--font-size-small);
+  font-size: var(--font-size-meta);
+  text-align: center;
+  white-space: nowrap;
 }
 .stats i {
-  height: 7px;
-  background: #ffffff17;
+  height: 6px;
+  background: #ffffff24;
   transform: skewX(-18deg);
-  mask: repeating-linear-gradient(
-    to right,
-    black 0 calc(10% - 3px),
-    transparent calc(10% - 3px) 10%
-  );
 }
 .stats b {
   display: block;
@@ -353,10 +370,10 @@ h2 i {
   transition: width 0.25s;
 }
 .stats strong {
-  text-align: right;
   color: white;
   font-style: italic;
-  font-size: var(--font-size-control);
+  font-weight: 900;
+  font-size: var(--font-size-heading);
 }
 .cars,
 .paints {
@@ -461,6 +478,12 @@ h2 i {
     color: white;
   }
 }
+@media (min-width: 921px) and (max-width: 1100px) {
+  .multi h2 {
+    gap: 6px;
+    font-size: var(--font-size-heading);
+  }
+}
 @media (max-width: 920px) {
   .garage {
     --edge: 20px;
@@ -544,6 +567,24 @@ h2 i {
   }
 }
 @media (max-width: 480px) {
+  .garage:not(.multi) .driver {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .garage:not(.multi) .identity {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  .identity span {
+    grid-column: 1 / -1;
+  }
+  .multi .stats {
+    gap: 3px;
+  }
+  .multi .stats strong {
+    font-size: var(--font-size-control);
+  }
   header .race-segments svg {
     display: none;
   }
@@ -580,9 +621,17 @@ h2 i {
   .multi .driver {
     gap: 8px 14px;
   }
-  .identity span,
-  .stats div:last-child {
+  .identity span {
     display: none;
+  }
+  .stats div {
+    gap: 2px;
+  }
+  .stats strong {
+    font-size: var(--font-size-title);
+  }
+  .stats i {
+    height: 4px;
   }
   .cars button,
   .launch,
@@ -601,6 +650,9 @@ h2 i {
   }
 }
 @media (max-height: 600px) and (min-width: 540px) {
+  .multi {
+    grid-template-rows: auto minmax(72px, 1fr) auto;
+  }
   .deck {
     grid-template-columns: 1fr 32%;
   }
@@ -612,7 +664,28 @@ h2 i {
     grid-column: auto;
   }
   .multi .driver {
-    grid-template-columns: auto 1fr;
+    grid-template-columns: 1fr;
+  }
+  .multi .identity {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .multi .top-speed {
+    margin-top: 0;
+  }
+  .multi .stats {
+    gap: 4px;
+  }
+  .multi .stats div {
+    grid-template-columns: auto auto;
+    align-items: center;
+  }
+  .multi .stats i {
+    grid-column: 1/-1;
+  }
+  .multi .stats strong {
+    font-size: var(--font-size-meta);
   }
   .multi .cars {
     grid-auto-flow: column;
@@ -641,7 +714,7 @@ h2 i {
 }
 @media (max-width: 640px) and (max-height: 600px) and (min-width: 540px) {
   .garage {
-    grid-template-rows: auto minmax(92px, 1fr) auto;
+    --edge: 10px;
   }
   .deck {
     grid-template-columns: 1fr 36%;

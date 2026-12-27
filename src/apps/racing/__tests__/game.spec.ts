@@ -137,7 +137,7 @@ describe('驾驶反馈规则', () => {
     expect(driftLevel(12)).toBe('good')
     expect(driftLevel(30)).toBe('great')
     expect(driftLevel(50)).toBe('perfect')
-    expect(driftBoostMultiplier('perfect')).toBeCloseTo(1.16)
+    expect(driftBoostMultiplier('perfect', 1)).toBeCloseTo(1.16)
     expect(driftScore('good')).toBe(120)
     expect(driftScore('perfect')).toBe(500)
   })

@@ -1,4 +1,4 @@
-import type { RacingCar } from './config'
+import { RACING_DRIFT, type RacingCar } from './config'
 import type { LiveryId, Medal } from './game'
 import type { DriftLevel, ItemId } from './rules'
 
@@ -70,10 +70,20 @@ export function formatRaceDelta(value: number): string {
   return `${Math.abs(value).toFixed(2)}s`
 }
 
-export function carTrait(car: RacingCar): string {
-  if (car.speed >= 190) return '极速型'
-  if (car.handling >= 85) return '操控型'
-  return '均衡型'
+// 评分只用于车库。使用固定满分基准，调一辆车不会改变其他车的评分。
+function rating(value: number, benchmark: number) {
+  return Math.min(100, Math.max(0, Math.round((value / benchmark) * 100)))
+}
+
+export function carRatings(car: RacingCar) {
+  const nitroSeconds = car.nitroCapacity / (RACING_DRIFT.NITRO_DRAIN_RATE * car.nitroDrain)
+  return [
+    ['极速', rating(car.speed, 200)],
+    ['加速', rating(car.acceleration, 30)],
+    ['操控', rating(car.handling, 100)],
+    ['漂移', rating(car.driftGain, 1.25)],
+    ['氮气', rating(nitroSeconds, 6)],
+  ] as const
 }
 
 export function itemLabel(item: ItemId | null): string {

@@ -45,7 +45,6 @@ export interface RacingSettings {
   speedFov: boolean
   particles: number
   autoAccelerate: boolean
-  steeringSensitivity: number
   touchControls: boolean | 'auto'
   masterVolume: number
   engineVolume: number
@@ -149,7 +148,6 @@ export const DEFAULT_RACING_SETTINGS: RacingSettings = {
   speedFov: true,
   particles: 100,
   autoAccelerate: false,
-  steeringSensitivity: 1,
   touchControls: 'auto',
   masterVolume: 0.85,
   engineVolume: 0.75,

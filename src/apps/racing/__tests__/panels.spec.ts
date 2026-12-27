@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, type App } from 'vue'
+import RaceGarage from '../components/RaceGarage.vue'
 import RaceSetup from '../components/RaceSetup.vue'
 import RacingSettingsPanel from '../components/RacingSettingsPanel.vue'
+import { RACING_CARS } from '../config'
 import { DEFAULT_RACE_CONFIG, DEFAULT_RACING_SETTINGS } from '../game'
 import { useRaceSelection } from '../composables/useRaceSelection'
 
@@ -33,6 +35,35 @@ afterEach(() => {
 })
 
 describe('赛车面板', () => {
+  it('双人车库分别显示车型、常规极速和五项百分制评分', () => {
+    mount(
+      createApp(RaceGarage, {
+        first: RACING_CARS[1],
+        second: RACING_CARS[3],
+        mode: 'multi',
+        livery: 'classic',
+        unlocked: ['classic'],
+        loading: false,
+      }),
+    )
+    expect(root.textContent).toContain('漂移型')
+    expect(root.textContent).toContain('氮气型')
+    expect(root.textContent).toContain('188 km/h')
+    expect(root.textContent).toContain('190 km/h')
+    expect(root.querySelectorAll('[role="meter"]')).toHaveLength(10)
+    expect(
+      root
+        .querySelector('[aria-label="风暴性能评分"] [aria-label="操控"]')
+        ?.getAttribute('aria-valuenow'),
+    ).toBe('92')
+  })
+
+  it('操控设置保留输入偏好，不能修改车辆转向能力', () => {
+    mount(createApp(RacingSettingsPanel, { settings: DEFAULT_RACING_SETTINGS, showKeys: false }))
+    expect(root.textContent).toContain('自动加速')
+    expect(root.textContent).not.toContain('转向灵敏度')
+  })
+
   it('用方向键切换模式，计时赛锁定三圈，锦标赛只展示固定赛程', async () => {
     const { config, select } = useRaceSelection(DEFAULT_RACE_CONFIG)
     mount(createApp({ render: () => h(RaceSetup, { config, onSelect: select, recording: null }) }))

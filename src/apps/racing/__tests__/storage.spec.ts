@@ -42,7 +42,11 @@ describe('赛车存档', () => {
       },
     })
     const settings = loadRacingSettings()
-    expect(settings.steeringSensitivity).toBe(1.5)
+    expect(settings).not.toHaveProperty('steeringSensitivity')
+    saveRacingSettings(settings)
+    expect(mocks.storage.get(STORAGE_KEYS.RACING_SETTINGS)).not.toHaveProperty(
+      'steeringSensitivity',
+    )
     expect(settings.masterVolume).toBe(0)
     expect(settings.particles).toBe(100)
   })
