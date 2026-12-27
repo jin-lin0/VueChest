@@ -280,9 +280,9 @@ onUnmounted(() => {
   --digits: 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
   --cyan: #6feaff;
   --gold: #ffbc62;
-  position: relative;
-  width: 100%;
-  height: 100%;
+  /* 淡出时不占首页布局空间，也不随播放条恢复而缩小。 */
+  position: fixed;
+  inset: 0;
   overflow: hidden;
   color: #f2f8ff;
   background: #030915;
