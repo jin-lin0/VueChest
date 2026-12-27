@@ -1,103 +1,74 @@
-import { ref, watch } from 'vue'
-import {
-  clearSettings,
-  DEFAULT_SETTINGS,
-  loadSettings,
-  saveSettings,
-} from '../core/settings'
+import { reactive, watch } from 'vue'
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, type RhythmSettings } from '../core/settings'
+import { generateBeatmap } from '../core/beatmap'
+import type { AnalyzeResult } from '../core/analyze'
 
 export const DIFFICULTY_PRESETS = [
-  { key: 'easy', label: 'EASY', density: 1.5, chord: 0.05, hold: 0.2, division: 1 },
-  { key: 'normal', label: 'NORMAL', density: 2.5, chord: 0.15, hold: 0.25, division: 2 },
-  { key: 'hard', label: 'HARD', density: 4.0, chord: 0.25, hold: 0.3, division: 2 },
-  { key: 'master', label: 'MASTER', density: 5.5, chord: 0.35, hold: 0.35, division: 4 },
+  {
+    preset: 'easy',
+    targetDensity: 1.5,
+    chordRatio: 0.05,
+    holdRmsPercentile: 0.2,
+    minIntervalMs: 270,
+  },
+  {
+    preset: 'normal',
+    targetDensity: 2.5,
+    chordRatio: 0.15,
+    holdRmsPercentile: 0.25,
+    minIntervalMs: 160,
+  },
+  {
+    preset: 'hard',
+    targetDensity: 4,
+    chordRatio: 0.25,
+    holdRmsPercentile: 0.3,
+    minIntervalMs: 110,
+  },
+  {
+    preset: 'master',
+    targetDensity: 5.5,
+    chordRatio: 0.35,
+    holdRmsPercentile: 0.35,
+    minIntervalMs: 80,
+  },
 ] as const
 
-export function useRhythmSettings() {
-  const saved = loadSettings()
-  const quantizeDivision = ref(saved.quantizeDivision)
-  const noteSpeed = ref(saved.noteSpeed)
-  const targetDensity = ref(saved.targetDensity)
-  const chordRatio = ref(saved.chordRatio)
-  const beatBias = ref(saved.beatBias)
-  const holdEnabled = ref(saved.holdEnabled)
-  const holdRmsPercentile = ref(saved.holdRmsPercentile)
-  const userOffset = ref(saved.userOffset)
-  const activePreset = ref<string>(saved.preset)
-  const showAdvanced = ref(false)
-
-  watch(
-    [
-      noteSpeed,
-      userOffset,
-      activePreset,
-      targetDensity,
-      chordRatio,
-      beatBias,
-      holdEnabled,
-      holdRmsPercentile,
-      quantizeDivision,
-    ],
-    () => {
-      saveSettings({
-        noteSpeed: noteSpeed.value,
-        userOffset: userOffset.value,
-        preset: activePreset.value,
-        targetDensity: targetDensity.value,
-        chordRatio: chordRatio.value,
-        beatBias: beatBias.value,
-        holdEnabled: holdEnabled.value,
-        holdRmsPercentile: holdRmsPercentile.value,
-        quantizeDivision: quantizeDivision.value,
-      })
+export function buildChart(
+  title: string,
+  analysis: AnalyzeResult,
+  bpmScale: number,
+  settings: RhythmSettings,
+) {
+  return generateBeatmap(
+    {
+      title,
+      songId: title,
+      bpm: analysis.bpm * bpmScale,
+      offset: analysis.offset,
+      duration: analysis.duration,
+      attacks: analysis.attacks,
+    },
+    {
+      targetDensity: settings.targetDensity,
+      chordRatio: settings.chordRatio,
+      minInterval: settings.minIntervalMs / 1000,
+      beatBias: settings.beatBias,
+      rms: settings.holdEnabled ? analysis.rms : undefined,
+      rmsFrameDuration: analysis.frameDuration,
+      holdRmsPercentile: settings.holdRmsPercentile,
     },
   )
+}
 
-  function resetSettings() {
-    clearSettings()
-    const defaults = DEFAULT_SETTINGS
-    noteSpeed.value = defaults.noteSpeed
-    userOffset.value = defaults.userOffset
-    activePreset.value = defaults.preset
-    targetDensity.value = defaults.targetDensity
-    chordRatio.value = defaults.chordRatio
-    beatBias.value = defaults.beatBias
-    holdEnabled.value = defaults.holdEnabled
-    holdRmsPercentile.value = defaults.holdRmsPercentile
-    quantizeDivision.value = defaults.quantizeDivision
-  }
-
+export function useRhythmSettings() {
+  const settings = reactive(loadSettings())
+  watch(settings, () => saveSettings({ ...settings }))
   function applyPreset(preset: (typeof DIFFICULTY_PRESETS)[number]) {
-    activePreset.value = preset.key
-    targetDensity.value = preset.density
-    chordRatio.value = preset.chord
-    holdRmsPercentile.value = preset.hold
-    quantizeDivision.value = preset.division
+    Object.assign(settings, preset)
   }
-
-  function markCustom() {
-    activePreset.value = 'custom'
+  function resetSettings() {
+    Object.assign(settings, DEFAULT_SETTINGS)
   }
-
-  function selectQuantizeDivision(value: 1 | 2 | 4) {
-    quantizeDivision.value = value
-    markCustom()
-  }
-
-  return {
-    quantizeDivision,
-    noteSpeed,
-    targetDensity,
-    chordRatio,
-    beatBias,
-    holdEnabled,
-    holdRmsPercentile,
-    userOffset,
-    activePreset,
-    showAdvanced,
-    resetSettings,
-    applyPreset,
-    markCustom,
-    selectQuantizeDivision,
-  }
+  return { settings, applyPreset, resetSettings }
 }

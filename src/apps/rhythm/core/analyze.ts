@@ -4,46 +4,25 @@
 // 便于在 Vitest 里用构造好的 AudioBuffer-like 对象直接测。
 
 import { spectralFlux, pickPeaks } from './spectral'
-import { superFlux, SUPERFLUX_DEFAULTS } from './superflux'
+import { energyEnvelope, extractFeatures, type FeatureInput } from './features'
+export { energyEnvelope } from './features'
 
-/** 谱面生成所需的分析结果 */
-export interface AnalyzeResult {
-  /** 时长（秒） */
+export interface AnalyzeResult extends ReturnType<typeof extractFeatures> {
   duration: number
   sampleRate: number
-  /** 检测出的速度（已做倍频校正） */
   bpm: number
-  /** 校正前的原始检测值，用于对比排查 */
   rawBpm: number
-  /** 首拍偏移（秒，已用 onset 相位精修） */
   offset: number
-  /** 检测器给出的原始 offset，用于对比排查 */
   rawOffset: number
-  /** 起音点时间戳（秒，升序）。用于试听校验与相位精修 */
-  onsets: number[]
-  /**
-   * 起音强度函数（SuperFlux），谱面生成的输入。
-   * 保留完整曲线而非只给峰值时间点，是因为网格骨架法需要
-   * 在任意网格点上采样强度，而不是只看检测出的峰。
-   */
-  odf: Float32Array
-  /** odf 每帧对应的秒数 */
-  odfFrameDuration: number
-  /**
-   * RMS 能量包络，与 odf 同帧率。用于长按检测。
-   *
-   * 为什么必须单独给：odf 是**起音**强度，延音期本来就低，
-   * 光看它无法区分「延音」（声音还在响）和「静音」。
-   * 实测两条曲线相关系数仅 -0.038，确实互补。
-   */
-  rms: Float32Array
 }
 
 /**
  * 把多声道混为单声道（求均值）。
  * 分析只关心能量包络，立体声信息无用且翻倍开销。
  */
-export function toMono(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'getChannelData'>) {
+export function toMono(
+  buffer: Pick<AudioBuffer, 'numberOfChannels' | 'length' | 'getChannelData'>,
+) {
   const { numberOfChannels, length } = buffer
   if (numberOfChannels === 1) return buffer.getChannelData(0)
 
@@ -54,25 +33,6 @@ export function toMono(buffer: Pick<AudioBuffer, 'numberOfChannels' | 'length' |
   }
   for (let i = 0; i < length; i++) out[i] /= numberOfChannels
   return out
-}
-
-/**
- * 计算能量包络：按 hopSize 分帧，每帧取 RMS。
- * 返回的数组下标 i 对应时间 i * hopSize / sampleRate。
- */
-export function energyEnvelope(samples: Float32Array, hopSize: number): Float32Array {
-  const frames = Math.floor(samples.length / hopSize)
-  const env = new Float32Array(frames)
-  for (let f = 0; f < frames; f++) {
-    const start = f * hopSize
-    let sum = 0
-    for (let i = 0; i < hopSize; i++) {
-      const s = samples[start + i]
-      sum += s * s
-    }
-    env[f] = Math.sqrt(sum / hopSize)
-  }
-  return env
 }
 
 export interface OnsetOptions {
@@ -96,20 +56,7 @@ export interface OnsetOptions {
   method?: 'spectral' | 'energy'
 }
 
-/**
- * 默认参数经真实曲目实测标定（《起风了》325.9s / 48kHz）。
- *
- * 判据是「onset 落在 BPM 网格 ±40ms 内的比例」（对齐率）——
- * 只看密度会自欺欺人：能量差分 th=3.5 密度 3.13/s 看着漂亮，
- * 对齐率却只有 33.8%，意味着 2/3 的音符落在音乐没动静的地方。
- *
- * 方式对比（同为 minInterval 0.2）：
- *   能量差分 th=3.5      密度 3.13/s  对齐率 33.8%
- *   低频<150Hz  th=2.5   密度 3.01/s  对齐率 38.3%
- *   中低150-800 th=2.5   密度 2.06/s  对齐率 63.3%
- *   宽频20-8k   th=2.5   密度 1.03/s  对齐率 75.5%  ← 最准但太稀
- *   宽频20-8k   th=1.8   密度 2.15/s  对齐率 61.3%  ← 采用：密度与准度平衡
- */
+/** 独立谱通量检测参数。自动制谱使用 features.ts 的 SuperFlux。 */
 const DEFAULT_ONSET_OPTIONS: Required<OnsetOptions> = {
   hopSize: 512,
   windowRadius: 20,
@@ -173,7 +120,7 @@ function autocorrelationScore(flux: Float32Array, bpm: number, frameDur: number)
   if (lag < 2 || lag >= flux.length / 2) return 0
 
   // 只取中段，避开前奏/尾奏的安静片段
-  const start = Math.min(flux.length - lag - 1, Math.round(30 / frameDur))
+  const start = flux.length * frameDur > 60 ? Math.round(30 / frameDur) : 0
   const end = Math.min(flux.length - lag - 1, Math.round(150 / frameDur))
   if (end <= start) return 0
 
@@ -203,9 +150,10 @@ export function resolveOctave(
 ): number {
   if (bpm <= 0) return bpm
 
-  const flux = fluxOf(buffer, hopSize)
-  const frameDur = hopSize / buffer.sampleRate
+  return octaveFromFlux(fluxOf(buffer, hopSize), bpm, hopSize / buffer.sampleRate, ratio)
+}
 
+function octaveFromFlux(flux: Float32Array, bpm: number, frameDur: number, ratio: number) {
   let best = bpm
   let bestScore = autocorrelationScore(flux, bpm, frameDur)
 
@@ -220,18 +168,8 @@ export function resolveOctave(
   return Math.round(best * 10) / 10
 }
 
-/**
- * 对齐率：onset 落在 BPM 网格 ±tolerance 秒内的比例（0-100）。
- *
- * 这是衡量 onset 落点质量的关键指标，比密度可靠得多。
- * 经验参考：<40% 说明大量起音是噪声（换气/扫弦），>60% 可用于铺谱。
- */
-export function gridAlignment(
-  onsets: number[],
-  bpm: number,
-  offset = 0,
-  tolerance = 0.04,
-): number {
+/** 仅衡量起音与固定速度的吻合程度，切分与变速同样会使该值降低。 */
+export function gridAlignment(onsets: number[], bpm: number, offset = 0, tolerance = 0.04): number {
   if (!onsets.length || bpm <= 0) return 0
   const beat = 60 / bpm
   let hit = 0
@@ -275,57 +213,59 @@ export function refineOffset(onsets: number[], bpm: number, fallback = 0): numbe
   return (mean / (2 * Math.PI)) * beat
 }
 
-/**
- * 完整分析。BPM 检测委托给 web-audio-beat-detector（动态 import，
- * 避免它进入首屏 chunk），再用自相关做倍频校正、用 onset 反推首拍相位。
- */
-export async function analyze(
-  buffer: AudioBuffer,
-  options: OnsetOptions = {},
-): Promise<AnalyzeResult> {
-  const onsets = detectOnsets(buffer, options)
+/** 发送的是单声道副本，不能转移播放用 AudioBuffer 的底层存储。 */
+async function analyzeFeatures(buffer: AudioBuffer, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const sampleRate = buffer.sampleRate
+  const mono = toMono(buffer)
+  const input: FeatureInput = {
+    samples: buffer.numberOfChannels === 1 ? mono.slice() : mono,
+    sampleRate,
+    hopSize: Math.round(sampleRate * 0.01),
+  }
+  if (typeof Worker === 'undefined') return extractFeatures(input)
+  const worker = new Worker(new URL('./analysis.worker.ts', import.meta.url), { type: 'module' })
+  let abort: () => void
+  try {
+    return await new Promise<ReturnType<typeof extractFeatures>>((resolve, reject) => {
+      worker.onmessage = (event) => resolve(event.data)
+      worker.onerror = (event) => reject(new Error(event.message || '音频分析失败'))
+      abort = () => reject(signal?.reason)
+      signal?.addEventListener('abort', abort, { once: true })
+      worker.postMessage(input, [input.samples.buffer])
+    })
+  } finally {
+    signal?.removeEventListener('abort', abort!)
+    worker.terminate()
+  }
+}
 
-  let bpm = 0
-  let offset = 0
+async function guessTempo(buffer: AudioBuffer) {
   try {
     const { guess } = await import('web-audio-beat-detector')
-    const result = await guess(buffer)
-    bpm = result.bpm
-    offset = result.offset
+    const { bpm, offset } = await guess(buffer)
+    if (Number.isFinite(bpm) && bpm > 0 && Number.isFinite(offset)) return { bpm, offset }
   } catch {
-    // 检测失败（曲子太短 / 无明显节拍）时用 onset 中位间隔粗估
-    bpm = estimateBpmFromOnsets(onsets)
-    offset = onsets[0] ?? 0
+    // 短音频和自由速度可能无法估速，仍可根据真实起音制谱。
   }
+}
 
-  const rawBpm = bpm
-  bpm = resolveOctave(buffer, bpm, options.hopSize ?? DEFAULT_ONSET_OPTIONS.hopSize)
-
-  // 用 onset 反推首拍相位，覆盖检测器的 offset（后者常有几十毫秒误差）
-  const rawOffset = offset
-  offset = refineOffset(onsets, bpm, offset)
-
-  // 计算 SuperFlux 强度曲线供谱面生成使用。
-  // 实测其峰值对齐率与朴素谱通量相当（61.1% vs 60.6%），
-  // 但对数分带 + 最大值滤波让强度值更能反映「音乐上有多重的一击」，
-  // 而谱面生成正是靠强度决定音符分布与双押，因此仍采用它。
-  const hopSize = options.hopSize ?? SUPERFLUX_DEFAULTS.hopSize
-  const mono = toMono(buffer)
-  const odf = superFlux(mono, buffer.sampleRate, { hopSize })
-  // 同帧率的 RMS 包络，供长按检测区分「延音」与「静音」
-  const rms = energyEnvelope(mono, hopSize)
-
+export async function analyze(buffer: AudioBuffer, signal?: AbortSignal): Promise<AnalyzeResult> {
+  const [features, tempo] = await Promise.all([analyzeFeatures(buffer, signal), guessTempo(buffer)])
+  signal?.throwIfAborted()
+  const times = features.attacks.map((p) => p.time)
+  const rawBpm = tempo?.bpm ?? estimateBpmFromOnsets(times)
+  const rawOffset = tempo?.offset ?? times[0] ?? 0
+  const flux = features.rms.map((v, i, rms) => Math.max(0, v - (rms[i - 1] ?? 0)))
+  const bpm = rawBpm > 0 ? octaveFromFlux(flux, rawBpm, features.frameDuration, 1.05) : 0
   return {
+    ...features,
     duration: buffer.duration,
     sampleRate: buffer.sampleRate,
     bpm,
     rawBpm,
-    offset,
+    offset: refineOffset(times, bpm, rawOffset),
     rawOffset,
-    onsets,
-    odf,
-    odfFrameDuration: hopSize / buffer.sampleRate,
-    rms,
   }
 }
 

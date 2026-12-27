@@ -8,14 +8,7 @@
 import { isHold, noteEndTime, type Beatmap } from './beatmap'
 import type { RuntimeNote } from './judge-engine'
 import type { Judgement } from './clock'
-import {
-  LANE_COLORS,
-  LANE_COLORS_ALT,
-  JUDGE_COLORS,
-  JUDGE_TEXT,
-  STAGE,
-  withAlpha,
-} from './theme'
+import { LANE_COLORS, LANE_COLORS_ALT, JUDGE_COLORS, JUDGE_TEXT, STAGE, withAlpha } from './theme'
 
 export interface RendererOptions {
   /** 音符从出现到判定线的时间（秒）。越小音符越快、越难 */
@@ -93,7 +86,7 @@ export class Renderer {
   private pressed = new Set<number>()
 
   /** 最近一次判定，用于中央大字提示 */
-  private lastJudgement: { judgement: Judgement; time: number } | null = null
+  private lastJudgement: { judgement: Judgement; time: number; errorMs?: number } | null = null
 
   constructor(canvas: HTMLCanvasElement, map: Beatmap, options: RendererOptions = {}) {
     const ctx = canvas.getContext('2d')
@@ -138,9 +131,9 @@ export class Renderer {
    * 添加打击反馈。
    * @param lane 轨道号；传 -1 表示只显示判定文字不画轨道特效（用于 miss）
    */
-  addEffect(lane: number, judgement: Judgement, currentTime: number) {
+  addEffect(lane: number, judgement: Judgement, currentTime: number, errorMs?: number) {
     if (lane >= 0) this.effects.push({ lane, judgement, startTime: currentTime })
-    this.lastJudgement = { judgement, time: currentTime }
+    this.lastJudgement = { judgement, time: currentTime, errorMs }
   }
 
   private get judgeLineY() {
@@ -193,7 +186,7 @@ export class Renderer {
    * @param currentTime 当前歌曲时间（秒）
    * @param combo 当前连击，用于显示
    */
-  draw(notes: RuntimeNote[], currentTime: number, combo: number) {
+  draw(notes: RuntimeNote[], currentTime: number, combo: number, countdown = -currentTime) {
     const { ctx } = this
     ctx.clearRect(0, 0, this.width, this.height)
 
@@ -216,7 +209,7 @@ export class Renderer {
 
     this.drawJudgementText(currentTime)
     // 倒计时画在最上层：开局准备期的视觉锚点
-    if (currentTime < 0) this.drawCountdown(-currentTime)
+    if (countdown > 0) this.drawCountdown(countdown)
   }
 
   /**
@@ -388,7 +381,8 @@ export class Renderer {
       const endTime = noteEndTime(note)
       // 长按用尾端判断入场、头部判断退场：一条 1.4 秒的长按可能
       // 尾巴还在屏幕外、头已经过了判定线，两端都要考虑
-      if (endTime < from || note.time > to) continue
+      if (note.time > to) break
+      if (endTime < from) continue
 
       if (isHold(note)) {
         this.drawHold(note, currentTime, noteH)
@@ -525,11 +519,7 @@ export class Renderer {
     ctx.restore()
 
     // 头部方块：与单击音符同款，玩家一眼知道"这里要按下"
-    if (
-      !note.resolved &&
-      headY > this.stageTop - noteH &&
-      headY < this.stageBottom + noteH
-    ) {
+    if (!note.resolved && headY > this.stageTop - noteH && headY < this.stageBottom + noteH) {
       ctx.save()
       if (broken) ctx.globalAlpha = 0.3
       this.drawTapNote(note.lane, headY, noteH, false)
@@ -548,7 +538,9 @@ export class Renderer {
     const lw = this.laneWidth
     const duration = 0.3
 
-    this.effects = this.effects.filter((e) => currentTime - e.startTime < duration)
+    this.effects = this.effects.filter(
+      (e) => currentTime >= e.startTime && currentTime - e.startTime < duration,
+    )
 
     for (const e of this.effects) {
       const p = (currentTime - e.startTime) / duration
@@ -632,7 +624,7 @@ export class Renderer {
     const color = JUDGE_COLORS[this.lastJudgement.judgement]
     // 前 80ms 上浮一点再定住：给判定文字一个"弹出"的落点感
     const rise = Math.min(1, age / 0.08)
-    const cy = this.judgeLineY - 120 - rise * 8
+    const cy = this.judgeLineY - Math.min(120, this.judgeLineY * 0.36) - rise * 8
 
     ctx.save()
     ctx.globalAlpha = Math.min(1, (1 - age / 0.45) * 1.6)
@@ -643,11 +635,17 @@ export class Renderer {
     ctx.fillStyle = color
     ctx.font = '700 19px "Rajdhani", system-ui, sans-serif'
     ctx.letterSpacing = '3px'
-    ctx.fillText(
-      JUDGE_TEXT[this.lastJudgement.judgement],
-      this.stageX + this.stageWidth / 2,
-      cy,
-    )
+    ctx.fillText(JUDGE_TEXT[this.lastJudgement.judgement], this.stageX + this.stageWidth / 2, cy)
+    const error = this.lastJudgement.errorMs
+    if (error !== undefined && Math.abs(error) > 40) {
+      ctx.font = '600 13px system-ui, sans-serif'
+      ctx.letterSpacing = '0px'
+      ctx.fillText(
+        `${error < 0 ? '偏早' : '偏晚'} ${Math.round(Math.abs(error))} ms`,
+        this.stageX + this.stageWidth / 2,
+        cy + 23,
+      )
+    }
     ctx.restore()
   }
 

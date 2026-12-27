@@ -24,6 +24,8 @@ export interface SuperFluxOptions {
   maxFilterSize?: number
   /** 差分的帧间隔。论文用 2 */
   lag?: number
+  /** 将窗口中心对准采样帧，首尾用零补足。 */
+  centered?: boolean
 }
 
 export const SUPERFLUX_DEFAULTS: Required<SuperFluxOptions> = {
@@ -34,6 +36,7 @@ export const SUPERFLUX_DEFAULTS: Required<SuperFluxOptions> = {
   maxHz: 11000,
   maxFilterSize: 3,
   lag: 2,
+  centered: false,
 }
 
 /**
@@ -88,7 +91,9 @@ export function superFlux(
   const opts = { ...SUPERFLUX_DEFAULTS, ...options }
   const { hopSize, fftSize, bandsPerOctave, minHz, maxHz, maxFilterSize, lag } = opts
 
-  const frames = Math.max(0, Math.floor((samples.length - fftSize) / hopSize))
+  const frames = opts.centered
+    ? Math.ceil(samples.length / hopSize)
+    : Math.max(0, Math.floor((samples.length - fftSize) / hopSize))
   const odf = new Float32Array(frames)
   if (frames === 0) return odf
 
@@ -106,8 +111,19 @@ export function superFlux(
   const maxFiltered = new Float32Array(nBands)
   const half = Math.floor(maxFilterSize / 2)
 
-  for (let f = 0; f < frames; f++) {
-    fft.magnitude(samples, f * hopSize, mag)
+  const edge = new Float32Array(fftSize)
+  const lead = opts.centered ? lag : 0
+  for (let f = 0; f < frames + lead; f++) {
+    const startSample = (f - lead) * hopSize - (opts.centered ? fftSize / 2 : 0)
+    if (startSample < 0 || startSample + fftSize > samples.length) {
+      edge.fill(0)
+      const start = Math.max(0, startSample)
+      const end = Math.min(samples.length, startSample + fftSize)
+      if (end > start) edge.set(samples.subarray(start, end), start - startSample)
+      fft.magnitude(edge, 0, mag)
+    } else {
+      fft.magnitude(samples, startSample, mag)
+    }
 
     // 三角加权聚合到对数频带，再取对数压缩动态范围
     for (let b = 0; b < nBands; b++) {
@@ -115,7 +131,14 @@ export function superFlux(
       let sum = 0
       for (let k = start; k <= end; k++) {
         // 三角窗：中心权重 1，两端衰减到 0
-        const w = k <= center ? (center > start ? (k - start) / (center - start) : 1) : end > center ? (end - k) / (end - center) : 1
+        const w =
+          k <= center
+            ? center > start
+              ? (k - start) / (center - start)
+              : 1
+            : end > center
+              ? (end - k) / (end - center)
+              : 1
         sum += mag[k] * w
       }
       // log 压缩：让弱起音也能被局部阈值捕捉，同时压制强拍的绝对优势
@@ -140,7 +163,7 @@ export function superFlux(
         const d = bandEnergy[b] - past[b]
         if (d > 0) sum += d
       }
-      odf[f] = sum
+      odf[f - lead] = sum
     }
 
     ring[f % (lag + 1)].set(maxFiltered)
@@ -162,7 +185,7 @@ export interface OnsetWithStrength {
 }
 
 export function pickPeaksWithStrength(
-  odf: Float32Array,
+  odf: Float32Array | number[],
   frameDuration: number,
   threshold: number,
   minInterval: number,
@@ -170,10 +193,9 @@ export function pickPeaksWithStrength(
 ): OnsetWithStrength[] {
   const minGap = Math.max(1, Math.round(minInterval / frameDuration))
   const out: OnsetWithStrength[] = []
-  let lastPeak = -Infinity
 
-  for (let i = 1; i < odf.length - 1; i++) {
-    if (odf[i] <= odf[i - 1] || odf[i] < odf[i + 1]) continue
+  for (let i = 0; i < odf.length; i++) {
+    if (odf[i] <= (odf[i - 1] ?? 0) || odf[i] < (odf[i + 1] ?? 0)) continue
 
     const from = Math.max(0, i - windowRadius)
     const to = Math.min(odf.length, i + windowRadius + 1)
@@ -182,9 +204,12 @@ export function pickPeaksWithStrength(
     const localMean = sum / (to - from)
 
     if (localMean <= 0 || odf[i] < localMean * threshold) continue
-    if (i - lastPeak < minGap) continue
-
-    lastPeak = i
+    // 同一瞬态的前沿和主峰只保留较强者。
+    const last = out.at(-1)
+    if (last && i - Math.round(last.time / frameDuration) < minGap) {
+      if (last.strength >= odf[i]) continue
+      out.pop()
+    }
     out.push({ time: i * frameDuration, strength: odf[i] })
   }
 

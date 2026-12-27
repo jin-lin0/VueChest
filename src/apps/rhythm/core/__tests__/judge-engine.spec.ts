@@ -13,14 +13,10 @@ function makeMap(notes: Note[], lanes = 4): Beatmap {
     duration: 60,
     notes,
     meta: {
-      quantizeDivision: 2,
-      gridPoints: 0,
       activePoints: 0,
       chordPoints: 0,
       holdNotes: 0,
       holdTotalSec: 0,
-      threshold: 0,
-      beatFillRate: 0,
       maxGap: 0,
     },
   }

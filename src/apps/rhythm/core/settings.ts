@@ -30,8 +30,8 @@ export interface RhythmSettings {
   holdEnabled: boolean
   /** 长按 RMS 分位数门槛 */
   holdRmsPercentile: number
-  /** 量化网格：1=1/4 拍、2=1/8、4=1/16 */
-  quantizeDivision: number
+  /** 最短连击间隔（毫秒） */
+  minIntervalMs: number
 }
 
 /**
@@ -42,17 +42,14 @@ export const DEFAULT_SETTINGS: RhythmSettings = {
   // 下落速度的真相在 renderer.ts —— 渲染和设置必须用同一个值，
   // 否则「未指定 approachTime 时的表现」和「设置面板的默认档」会不一致
   noteSpeed: DEFAULT_APPROACH_TIME,
-  // -20ms：判定窗口整体往前挪 20ms。多数设备的音频输出链路
-  // 存在 baseLatency/outputLatency 之外补偿不到的残余延迟，
-  // 表现为玩家总是"打晚了"，故给一个负的初始偏移
-  userOffset: -20,
+  userOffset: 0,
   preset: 'normal',
   targetDensity: 2.5,
   chordRatio: 0.15,
   beatBias: 2.5,
   holdEnabled: true,
   holdRmsPercentile: 0.25,
-  quantizeDivision: 2,
+  minIntervalMs: 160,
 }
 
 /**
@@ -64,14 +61,13 @@ export const DEFAULT_SETTINGS: RhythmSettings = {
  */
 const RANGES: Record<string, [number, number]> = {
   noteSpeed: [0.4, 2.2],
+  minIntervalMs: [80, 320],
   userOffset: [-150, 150],
   targetDensity: [0.8, 6],
   chordRatio: [0, 0.4],
   beatBias: [1, 4],
   holdRmsPercentile: [0.1, 0.6],
 }
-
-const VALID_DIVISIONS = [1, 2, 4]
 
 function clampNumber(key: string, value: unknown, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
@@ -98,10 +94,7 @@ export function loadSettings(): RhythmSettings {
     beatBias: clampNumber('beatBias', o.beatBias, d.beatBias),
     holdEnabled: typeof o.holdEnabled === 'boolean' ? o.holdEnabled : d.holdEnabled,
     holdRmsPercentile: clampNumber('holdRmsPercentile', o.holdRmsPercentile, d.holdRmsPercentile),
-    quantizeDivision:
-      typeof o.quantizeDivision === 'number' && VALID_DIVISIONS.includes(o.quantizeDivision)
-        ? o.quantizeDivision
-        : d.quantizeDivision,
+    minIntervalMs: clampNumber('minIntervalMs', o.minIntervalMs, d.minIntervalMs),
   }
 }
 

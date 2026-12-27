@@ -1,6 +1,6 @@
 import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
-import type { Beatmap } from './beatmap'
+import { summarizeNotes, type Beatmap } from './beatmap'
 
 export interface RhythmScoreRecord {
   id: string
@@ -43,7 +43,10 @@ export function validateBeatmap(value: unknown): Beatmap {
     typeof map.title !== 'string' ||
     typeof map.bpm !== 'number' ||
     !Number.isFinite(map.bpm) ||
+    !Number.isFinite(map.offset) ||
     typeof map.duration !== 'number' ||
+    !Number.isFinite(map.duration) ||
+    map.duration <= 0 ||
     !Array.isArray(map.notes) ||
     !map.meta ||
     typeof map.meta !== 'object'
@@ -53,11 +56,17 @@ export function validateBeatmap(value: unknown): Beatmap {
   if (map.notes.length > 100_000) throw new Error('谱面音符数量超过限制')
   const lanes = Number(map.lanes)
   if (!Number.isInteger(lanes) || lanes < 1 || lanes > 8) throw new Error('谱面轨道数量无效')
+  const duration = map.duration
   const notes = map.notes.map((note) => {
     if (
       typeof note?.time !== 'number' ||
       !Number.isFinite(note.time) ||
       note.time < 0 ||
+      note.time >= duration ||
+      (note.duration !== undefined &&
+        (!Number.isFinite(note.duration) ||
+          note.duration < 0 ||
+          note.time + note.duration > duration + 0.001)) ||
       !Number.isInteger(note.lane) ||
       note.lane < 0 ||
       note.lane >= lanes
@@ -66,12 +75,18 @@ export function validateBeatmap(value: unknown): Beatmap {
     }
     return { time: note.time, lane: note.lane, duration: note.duration }
   })
-  return { ...(map as Beatmap), lanes, notes }
+  notes.sort((a, b) => a.time - b.time)
+  const occupied = new Array<number>(lanes).fill(-1)
+  for (const n of notes) {
+    if (n.time < occupied[n.lane]) throw new Error('同轨音符重叠')
+    occupied[n.lane] = n.time + Math.max(0.001, n.duration ?? 0)
+  }
+  return { ...(map as Beatmap), lanes, notes, meta: summarizeNotes(notes) }
 }
 
 export function sliceBeatmap(map: Beatmap, start: number, end: number): Beatmap {
   const from = Math.max(0, Math.min(start, map.duration))
-  const to = Math.max(from + 1, Math.min(end, map.duration))
+  const to = Math.max(from, Math.min(end, map.duration))
   const notes = map.notes
     .filter((note) => note.time >= from && note.time < to)
     .map((note) => ({
@@ -82,16 +97,10 @@ export function sliceBeatmap(map: Beatmap, start: number, end: number): Beatmap 
   return {
     ...map,
     songId: `${map.songId}:segment:${from}-${to}`,
-    title: `${map.title} · ${Math.round(from)}–${Math.round(to)}s`,
+    title: `${map.title} · ${Number(from.toFixed(1))}–${Number(to.toFixed(1))}s`,
     offset: map.offset - from,
     duration: to - from,
     notes,
-    meta: {
-      ...map.meta,
-      activePoints: new Set(notes.map((note) => note.time)).size,
-      chordPoints: 0,
-      holdNotes: notes.filter((note) => (note.duration || 0) > 0).length,
-      holdTotalSec: notes.reduce((sum, note) => sum + (note.duration || 0), 0),
-    },
+    meta: summarizeNotes(notes),
   }
 }

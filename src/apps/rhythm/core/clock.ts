@@ -19,6 +19,7 @@ export class AudioClock {
 
   /** start() 时记录的 ctx.currentTime */
   private startedAt = 0
+  private from = 0
   /** 暂停时保留的播放位置 */
   private pausedAt = 0
   private playing = false
@@ -47,11 +48,22 @@ export class AudioClock {
   get currentTime(): number {
     if (!this.playing) return this.pausedAt
     const raw = this.ctx.currentTime - this.startedAt
-    return raw - this.outputLatency + this.userOffset
+    return raw - this.outputLatency - this.userOffset
   }
 
   get isPlaying(): boolean {
-    return this.playing
+    return this.playing && this.currentTime < this.duration
+  }
+
+  /** 声音之间共享同一调度原点，不要重复叠加设备输出延迟。 */
+  contextTimeAt(songTime: number) {
+    return songTime < this.from ? -Infinity : this.startedAt + songTime
+  }
+
+  /** 按事件产生时刻判定，扣掉主线程接收输入的排队时间。 */
+  inputTime(timeStamp?: number) {
+    const age = timeStamp === undefined ? 0 : performance.now() - timeStamp
+    return this.currentTime - (age >= 0 && age < 150 ? age / 1000 : 0)
   }
 
   get duration(): number {
@@ -79,23 +91,22 @@ export class AudioClock {
 
     const when = this.ctx.currentTime + Math.max(0, delay)
     source.start(when, from)
+    this.from = from
     this.startedAt = when - from
     this.pausedAt = from
     this.playing = true
     this.source = source
 
+    // 自然结束后时钟仍需走完末音的判定窗口，结束由使用方 stop。
     source.onended = () => {
-      // 只有自然播完才复位；stop() 里会先摘掉回调避免误触
-      if (this.source === source) {
-        this.playing = false
-        this.pausedAt = this.buffer.duration
-      }
+      source.disconnect()
+      if (this.source === source) this.source = null
     }
   }
 
   pause() {
     if (!this.playing) return
-    const pos = this.ctx.currentTime - this.startedAt
+    const pos = this.currentTime
     this.stop()
     // clamp 下界到 0：lead-in 期间 pos 是负的，直接存进去会让
     // 恢复播放时从负位置起播
@@ -103,6 +114,7 @@ export class AudioClock {
   }
 
   stop() {
+    this.pausedAt = this.currentTime
     if (this.source) {
       this.source.onended = null
       try {

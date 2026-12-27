@@ -11,6 +11,7 @@ import { Renderer, DEFAULT_APPROACH_TIME } from './renderer'
 import { noteEndTime, type Beatmap } from './beatmap'
 
 export interface GameCallbacks {
+  onPress?: (lane: number, pressed: boolean) => void
   /** 每次判定（含 miss）时回调，用于 UI 更新与音效 */
   onJudge?: (judgement: Judgement, stats: Readonly<JudgeStats>) => void
   /** 自动 miss 的时间窗口，用于结算后定位薄弱片段。 */
@@ -107,12 +108,14 @@ export class Game {
   private hitSoundGain: GainNode | null = null
   /** 本局实际使用的准备时间（秒） */
   private leadIn: number
+  private resumeFrom = 0
   /** 谱面最后一个音符的时间（秒），用于判断收尾时机 */
   private lastNoteTime: number
 
   private rafId = 0
   private running = false
   private finished = false
+  private disposed = false
 
   /** 记录物理按键是否已按下，用于屏蔽操作系统的自动重复 */
   private keyDown = new Set<string>()
@@ -153,7 +156,7 @@ export class Game {
     this.leadIn = options.leadIn ?? approach + PREP_TIME
     // 用尾端而非起始时间：长按的最后一条可能还要按 1.4 秒，
     // 按起始时间算收尾会在玩家还按着的时候就跳结算
-    this.lastNoteTime = map.notes.length ? Math.max(...map.notes.map((n) => noteEndTime(n))) : 0
+    this.lastNoteTime = map.notes.reduce((last, n) => Math.max(last, noteEndTime(n)), 0)
 
     // 默认 0：不发出击打音，别干扰听音乐（见 GameOptions.hitSoundVolume）
     const vol = options.hitSoundVolume ?? 0
@@ -193,7 +196,7 @@ export class Game {
    */
   get countdown() {
     const t = this.clock.currentTime
-    return t < 0 ? -t : 0
+    return Math.max(0, this.resumeFrom - t)
   }
 
   /** 是否处于（自动）暂停状态 */
@@ -212,6 +215,7 @@ export class Game {
   async start() {
     if (this.running) return
     await this.ctxAudio.resume()
+    if (this.disposed || this.running) return
 
     window.addEventListener('keydown', this.keyHandler)
     window.addEventListener('keyup', this.keyUpHandler)
@@ -273,12 +277,14 @@ export class Game {
    * 直接原地续播等于又一次「没准备好就掉落」。
    */
   resume() {
-    if (!this.autoPaused) return
+    if (!this.autoPaused || this.disposed) return
     const resumeFrom = Math.max(0, this.clock.currentTime - RESUME_REWIND)
     this.autoPaused = false
     this.running = true
     this.lastTickTime = -Infinity
     // 从退回的位置重新起播，并再给一次准备期
+    void this.ctxAudio.resume()
+    this.resumeFrom = resumeFrom
     this.clock.start(resumeFrom, this.leadIn)
     this.callbacks.onResume?.(resumeFrom)
     this.loop()
@@ -299,6 +305,7 @@ export class Game {
   }
 
   dispose() {
+    this.disposed = true
     this.stop()
     this.hitSoundGain?.disconnect()
     this.hitSoundGain = null
@@ -315,25 +322,27 @@ export class Game {
   }
 
   /** 供触屏/鼠标调用的击打入口 */
-  tapLane(lane: number) {
+  tapLane(lane: number, timeStamp?: number) {
     if (!this.running) return
-    this.handleHit(lane)
+    this.handleHit(lane, timeStamp)
   }
 
   /**
    * 供触屏/鼠标调用的松手入口。
    * 长按必须成对调用 tapLane/releaseLane，否则长按永远结算不了。
    */
-  releaseLane(lane: number) {
+  releaseLane(lane: number, timeStamp?: number) {
     if (!this.running) return
-    this.handleRelease(lane)
+    this.handleRelease(lane, timeStamp)
   }
 
   setLanePressed(lane: number, down: boolean) {
     this.renderer.setPressed(lane, down)
+    this.callbacks.onPress?.(lane, down)
   }
 
   private onKeyDown(e: KeyboardEvent) {
+    if (!this.running) return
     const key = e.key.toLowerCase()
 
     // Esc 暂停：正在演奏时手边只有键盘，要求玩家腾出手去点按钮
@@ -348,28 +357,29 @@ export class Game {
     e.preventDefault()
 
     // 长按时操作系统会重复发 keydown，必须忽略，否则一次按键判定多次
-    if (this.keyDown.has(key)) return
+    if (e.repeat || this.keyDown.has(key)) return
     this.keyDown.add(key)
 
-    this.renderer.setPressed(lane, true)
-    this.handleHit(lane)
+    this.setLanePressed(lane, true)
+    this.handleHit(lane, e.timeStamp)
   }
 
   private onKeyUp(e: KeyboardEvent) {
+    if (!this.running) return
     const key = e.key.toLowerCase()
     const lane = this.keys.indexOf(key)
     if (lane === -1) return
     this.keyDown.delete(key)
-    this.renderer.setPressed(lane, false)
-    this.handleRelease(lane)
+    this.setLanePressed(lane, false)
+    this.handleRelease(lane, e.timeStamp)
   }
 
-  private handleHit(lane: number) {
-    const now = this.clock.currentTime
+  private handleHit(lane: number, timeStamp?: number) {
+    const now = this.clock.inputTime(timeStamp)
     const result = this.engine.hit(lane, now)
     if (!result) return // 空击不惩罚，也不出特效
 
-    this.renderer.addEffect(lane, result.judgement, now)
+    this.renderer.addEffect(lane, result.judgement, now, result.errorMs)
     if (result.judgement !== 'miss') this.playHitSound()
     this.callbacks.onJudge?.(result.judgement, this.engine.getStats())
   }
@@ -382,8 +392,8 @@ export class Game {
    * 才知道判定档位）。两种都不出特效——尤其是后者，此刻弹个判定文字
    * 会让玩家误以为已经结束了。
    */
-  private handleRelease(lane: number) {
-    const now = this.clock.currentTime
+  private handleRelease(lane: number, timeStamp?: number) {
+    const now = this.clock.inputTime(timeStamp)
     const result = this.engine.release(lane, now)
     if (!result) {
       // 松手导致长按断线时也要更新 UI（combo 已被清零）
@@ -427,7 +437,12 @@ export class Game {
 
     if (jumped) {
       this.engine.skipTo(now)
-      this.renderer.draw(this.engine.notes, now, this.engine.getStats().combo)
+      this.renderer.draw(
+        this.engine.notes,
+        now,
+        this.engine.getStats().combo,
+        this.resumeFrom - now,
+      )
       this.callbacks.onFrame?.(now, this.engine.getStats())
       return
     }
@@ -440,7 +455,7 @@ export class Game {
       this.callbacks.onMiss?.(now, missed)
     }
 
-    this.renderer.draw(this.engine.notes, now, this.engine.getStats().combo)
+    this.renderer.draw(this.engine.notes, now, this.engine.getStats().combo, this.resumeFrom - now)
     this.callbacks.onFrame?.(now, this.engine.getStats())
 
     // 结束条件：音乐播完，或最后一个音符判定完 + OUTRO_TAIL 缓冲。
@@ -450,7 +465,7 @@ export class Game {
     // 那会在歌曲还在放的时候硬切到结算，非常突兀。
     // 也不能只等音乐播完：如果谱面在中途就结束（间奏很长的曲子），
     // 玩家要干等好几十秒。取两者的折中。
-    const songEnded = now >= this.clock.duration - 0.05
+    const songEnded = this.engine.finished && now >= this.clock.duration
     const chartEnded = this.engine.finished && now >= this.lastNoteTime + OUTRO_TAIL
 
     if (!this.finished && now >= 0 && (songEnded || chartEnded)) {
@@ -462,6 +477,6 @@ export class Game {
   private loop() {
     if (!this.running) return
     this.tick(this.clock.currentTime)
-    this.rafId = requestAnimationFrame(() => this.loop())
+    if (this.running) this.rafId = requestAnimationFrame(() => this.loop())
   }
 }

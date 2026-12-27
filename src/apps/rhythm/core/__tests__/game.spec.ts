@@ -5,6 +5,9 @@
 // 既快又可重复。真实音频行为已由 clock.ts 的浏览器实测覆盖（漂移 0.03ms）。
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { AudioClock } from '../clock'
+import { ClickTrack } from '../click-track'
+import { detectAttacks } from '../attacks'
 import { Game, PREP_TIME, OUTRO_TAIL, type GameOptions, type GameCallbacks } from '../game'
 import { generateBeatmap, type Beatmap } from '../beatmap'
 
@@ -38,6 +41,7 @@ class FakeAudioContext {
     return {
       type: '',
       frequency: { value: 0 },
+      disconnect: vi.fn(),
       connect: vi.fn(() => ({ connect: vi.fn() })),
       start: vi.fn(),
       stop: vi.fn(),
@@ -104,8 +108,8 @@ function makeBeatmap(): Beatmap {
     odf[Math.round(t / FRAME_DUR)] = 10
   }
   return generateBeatmap(
-    { songId: 's', title: 't', bpm: 120, offset: 0, duration, odf, frameDuration: FRAME_DUR },
-    { lanes: 4, quantizeDivision: 2, targetDensity: 40 / duration, chordRatio: 0 },
+    { songId: 's', title: 't', bpm: 120, offset: 0, duration, attacks: detectAttacks(odf, FRAME_DUR) },
+    { lanes: 4, targetDensity: 40 / duration, chordRatio: 0 },
   )
 }
 
@@ -403,8 +407,8 @@ describe('结束时机（不能打完最后音符就硬切结算）', () => {
     const odf = new Float32Array(Math.ceil(duration / FRAME_DUR))
     for (let t = 1; t <= upto; t += 0.5) odf[Math.round(t / FRAME_DUR)] = 10
     return generateBeatmap(
-      { songId: 's', title: 't', bpm: 120, offset: 0, duration, odf, frameDuration: FRAME_DUR },
-      { quantizeDivision: 2, targetDensity: 1, chordRatio: 0, maxSilence: 0 },
+      { songId: 's', title: 't', bpm: 120, offset: 0, duration, attacks: detectAttacks(odf, FRAME_DUR) },
+      { targetDensity: 1, chordRatio: 0, maxSilence: 0 },
     )
   }
 
@@ -470,6 +474,24 @@ describe('结束时机（不能打完最后音符就硬切结算）', () => {
     // 要么等到歌尾，要么最后音符 + 缓冲，两者取先到的
     const lastNote = sorted[sorted.length - 1].time
     expect(finishAt).toBeLessThanOrEqual(Math.min(15, lastNote + OUTRO_TAIL) + 0.2)
+    game.dispose()
+  })
+
+  it('歌曲末帧的音符仍能在延迟窗口内完成判定', async () => {
+    const map = { ...makeBeatmap(), duration: 1, notes: [{time:0.99, lane:0}] }
+    const finish = vi.fn()
+    const {game,audioCtx} = build(map, finish)
+    await game.start()
+    for (let i = 1; i <= 10; i++) {
+      audioCtx.currentTime = i / 10
+      game.tick(game.currentTime)
+    }
+    expect(finish).not.toHaveBeenCalled()
+    audioCtx.currentTime = 1.04
+    game.tapLane(0)
+    game.tick(game.currentTime)
+    expect(finish).toHaveBeenCalledOnce()
+    expect(game.stats.great).toBe(1)
     game.dispose()
   })
 
@@ -708,14 +730,10 @@ describe('手动暂停（与切后台自动暂停共用一条路径）', () => {
       duration: 8,
       notes: [{ time: 1, lane: 0, duration: 2 }],
       meta: {
-        quantizeDivision: 2,
-        gridPoints: 0,
         activePoints: 0,
         chordPoints: 0,
         holdNotes: 1,
         holdTotalSec: 2,
-        threshold: 0,
-        beatFillRate: 0,
         maxGap: 0,
       },
     }
@@ -789,5 +807,50 @@ describe('手动暂停（与切后台自动暂停共用一条路径）', () => {
     }
     expect(game.stats.holdBreaks).toBe(0)
     game.dispose()
+  })
+})
+
+describe('音频时间基准', () => {
+  it('正校准值推迟判定窗口，暂停保留听到的位置', () => {
+    const ctx = new FakeAudioContext()
+    ctx.baseLatency = 0.01
+    ctx.outputLatency = 0.09
+    const clock = new AudioClock(ctx as unknown as AudioContext, { duration: 5 } as AudioBuffer, { userOffset: 50 })
+    clock.start()
+    ctx.currentTime = 1.15
+    expect(clock.currentTime).toBeCloseTo(1)
+    clock.pause()
+    ctx.currentTime = 3
+    expect(clock.currentTime).toBeCloseTo(1)
+  })
+
+  it('从事件时间戳扣除主线程排队时间', () => {
+    const ctx = new FakeAudioContext()
+    const clock = new AudioClock(ctx as unknown as AudioContext, { duration: 5 } as AudioBuffer)
+    clock.start()
+    ctx.currentTime = 1.06
+    const now = vi.spyOn(performance, 'now').mockReturnValue(760)
+    expect(clock.inputTime(700)).toBeCloseTo(1)
+    expect(clock.inputTime()).toBeCloseTo(1.06)
+    now.mockRestore()
+  })
+
+  it('从中间试听只调度未播放的音符，提示音不重复补偿输出延迟，停止后撤销预排', () => {
+    const ctx = new FakeAudioContext()
+    ctx.currentTime = 10
+    ctx.baseLatency = 0.01
+    ctx.outputLatency = 0.09
+    const audio = ctx as unknown as AudioContext
+    const clock = new AudioClock(audio,{duration:16} as AudioBuffer)
+    const track = new ClickTrack(audio, clock)
+    const osc = vi.spyOn(ctx,'createOscillator')
+    clock.start(2,0.035)
+    track.start([1.99,2.05,3],'notes')
+    expect(osc).toHaveBeenCalledOnce()
+    const click = osc.mock.results[0].value
+    expect(click.start.mock.calls[0][0]).toBeCloseTo(10.085)
+    track.stop()
+    expect(click.stop).toHaveBeenLastCalledWith()
+    clock.stop()
   })
 })

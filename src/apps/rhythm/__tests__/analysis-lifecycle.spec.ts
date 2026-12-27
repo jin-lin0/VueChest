@@ -14,7 +14,7 @@ vi.mock('@/lib/storage', () => ({
   removeStorage: vi.fn(),
 }))
 vi.mock('@/apps/game-center/profile', () => ({ recordGameResult: vi.fn() }))
-vi.mock('../core/analyze', () => ({ analyze: vi.fn(), gridAlignment: () => 100 }))
+vi.mock('../core/analyze', () => ({ analyze: vi.fn() }))
 vi.mock('../components/PlayView.vue', () => loadPlayView())
 let app: App | undefined
 afterEach(() => {
@@ -62,7 +62,7 @@ describe('rhythm analysis lifecycle', () => {
       root.querySelector<HTMLButtonElement>('.search-btn')!.click()
       await vi.waitFor(() => expect(root.querySelectorAll('.songs li')).toHaveLength(4))
       const selected = root.querySelectorAll<HTMLElement>('.songs li')[2]!
-      selected.click()
+      selected.querySelector('button')!.click()
       await nextTick()
       const highlighted = root.querySelectorAll('.songs li.active')
       expect(highlighted).toHaveLength(1)
@@ -125,9 +125,8 @@ describe('rhythm analysis lifecycle', () => {
       rawBpm: 120,
       offset: 0,
       rawOffset: 0,
-      onsets: [0.5, 1, 1.5],
-      odf: Float32Array.from({ length: 800 }, (_, i) => (i % 50 === 0 ? 1 : 0.1)),
-      odfFrameDuration: 0.01,
+      attacks: [0.5, 1, 1.5].map((time) => ({ time, strength: 1 })),
+      frameDuration: 0.01,
       rms: new Float32Array(800).fill(0.5),
     })
     let rejectLoad!: (error: Error) => void

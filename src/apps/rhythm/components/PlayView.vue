@@ -7,12 +7,12 @@
 //   居中一条窄跑道（Canvas 内部自己算居中，见 renderer.stageMetrics）
 //   底部键位胶囊，横向位置与轨道严格对齐
 //   左下倍率、右下时间码
-import { ref, onMounted, onUnmounted, onBeforeUnmount, computed } from 'vue'
+import { ref, onMounted, onUnmounted, onBeforeUnmount, computed, nextTick } from 'vue'
+import { ArrowLeft, Maximize, Minimize, Pause, Play, RotateCcw } from '@lucide/vue'
 import { formatClock } from '@/utils/common'
-import { Game, PREP_TIME } from '../core/game'
+import { Game } from '../core/game'
 import { rankOf, averageError, comboMultiplier, type JudgeStats } from '../core/judge-engine'
 import type { Beatmap } from '../core/beatmap'
-import { beatmapDensity, difficultyLabel } from '../core/beatmap'
 import { LANE_COLORS } from '../core/theme'
 
 const props = defineProps<{
@@ -21,11 +21,11 @@ const props = defineProps<{
   beatmap: Beatmap
   userOffset: number
   approachTime: number
+  difficulty: string
 }>()
 
 const emit = defineEmits<{
   exit: []
-  retry: []
   calibrate: [deltaMs: number]
   result: [
     payload: {
@@ -44,7 +44,7 @@ const emit = defineEmits<{
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
-const stage = ref<'ready' | 'playing' | 'result'>('ready')
+const stage = ref<'playing' | 'result'>('playing')
 const stats = ref<JudgeStats | null>(null)
 const progress = ref(0)
 const accuracy = ref(100)
@@ -70,7 +70,9 @@ const stageBox = ref({ x: 0, width: 0, laneWidth: 0 })
 let game: Game | null = null
 let resizeObserver: ResizeObserver | null = null
 
-const KEYS = ['d', 'f', 'j', 'k']
+const keysByLaneCount = ['', 'f', 'fj', 'dfj', 'dfjk', 'df jk', 'sdfjkl', 'sdf jkl', 'asdfjkl;']
+const KEYS = keysByLaneCount[props.beatmap.lanes].split('')
+const pointers = new Map<number, number>()
 
 /**
  * 是否触屏设备（主指针是粗指针 = 手机/平板）。
@@ -80,9 +82,6 @@ const KEYS = ['d', 'f', 'j', 'k']
  * 只在初始化时判一次——设备的主指针类型在一局游戏里不会变。
  */
 const isTouch = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
-
-const density = computed(() => beatmapDensity(props.beatmap))
-const difficulty = computed(() => difficultyLabel(density.value))
 
 const rank = computed(() =>
   stats.value ? rankOf(accuracy.value, stats.value.miss, props.beatmap.notes.length) : 'D',
@@ -162,6 +161,10 @@ function buildGame() {
     props.beatmap,
     canvasRef.value,
     {
+      onPress: (lane, pressed) => {
+        if (pressed) pressedLanes.value.add(lane)
+        else pressedLanes.value.delete(lane)
+      },
       onJudge: (_, s) => {
         stats.value = { ...s, errors: s.errors }
         accuracy.value = game?.accuracy ?? 100
@@ -169,9 +172,14 @@ function buildGame() {
       onFrame: (t, s) => {
         // clamp 下界：lead-in 期间 t 是负值，直接算会让进度条反向
         progress.value =
-          props.beatmap.duration > 0 ? Math.max(0, (t / props.beatmap.duration) * 100) : 0
-        elapsed.value = t
-        stats.value = { ...s, errors: s.errors }
+          props.beatmap.duration > 0
+            ? Math.max(0, Math.min(100, (t / props.beatmap.duration) * 100))
+            : 0
+        elapsed.value = Math.max(0, Math.min(t, props.beatmap.duration))
+        if (stats.value?.resolved !== s.resolved || stats.value?.combo !== s.combo) {
+          stats.value = { ...s, errors: s.errors }
+          accuracy.value = game?.accuracy ?? 100
+        }
       },
       onMiss: (time, count) => missWindows.value.push({ time, count }),
       onFinish: (s) => {
@@ -186,12 +194,14 @@ function buildGame() {
           maxCombo: s.maxCombo,
           miss: s.miss,
           duration: props.beatmap.duration,
-          difficulty: difficulty.value,
+          difficulty: props.difficulty,
           averageError: averageError(s.errors),
           weakSegment: weakestSegment(),
         })
       },
       onPause: () => {
+        pointers.clear()
+        pressedLanes.value.clear()
         paused.value = true
       },
       onResume: () => {
@@ -212,9 +222,12 @@ function buildGame() {
 }
 
 async function startGame() {
-  buildGame()
+  pointers.clear()
+  pressedLanes.value.clear()
   stage.value = 'playing'
   paused.value = false
+  await nextTick()
+  buildGame()
   await game?.start()
 }
 
@@ -281,7 +294,7 @@ function retry() {
   elapsed.value = 0
   calibrationApplied.value = false
   missWindows.value = []
-  startGame()
+  return startGame()
 }
 
 function applyCalibration() {
@@ -290,45 +303,36 @@ function applyCalibration() {
   calibrationApplied.value = true
 }
 
-/** 触屏 / 鼠标点击轨道 */
-function onLaneDown(lane: number) {
+function onLaneDown(lane: number, event: PointerEvent) {
+  if (stage.value !== 'playing' || paused.value || event.button !== 0) return
+  const target = event.currentTarget as HTMLElement
+  target.setPointerCapture(event.pointerId)
+  const down = [...pointers.values()].includes(lane)
+  pointers.set(event.pointerId, lane)
+  if (down) return
   game?.setLanePressed(lane, true)
-  pressedLanes.value = new Set(pressedLanes.value).add(lane)
-  game?.tapLane(lane)
+  game?.tapLane(lane, event.timeStamp)
 }
-function onLaneUp(lane: number) {
+
+function onLaneUp(event: PointerEvent) {
+  const lane = pointers.get(event.pointerId)
+  if (lane === undefined) return
+  pointers.delete(event.pointerId)
+  if ([...pointers.values()].includes(lane)) return
   game?.setLanePressed(lane, false)
-  const next = new Set(pressedLanes.value)
-  next.delete(lane)
-  pressedLanes.value = next
-  // 必须转发松手，否则长按永远结算不了（触屏玩家会全是 miss）
-  game?.releaseLane(lane)
+  game?.releaseLane(lane, event.timeStamp)
 }
 
-/**
- * 键盘按下时同步胶囊高亮。
- *
- * Game 内部已经监听了 keydown 做判定，这里再监听一次只为驱动 DOM 高亮——
- * 让 Game 反过来回调 DOM 会把渲染职责泄漏进核心逻辑，不值得。
- */
-function onKeyDown(e: KeyboardEvent) {
-  const i = KEYS.indexOf(e.key.toLowerCase())
-  if (i === -1 || pressedLanes.value.has(i)) return
-  pressedLanes.value = new Set(pressedLanes.value).add(i)
-}
-function onKeyUp(e: KeyboardEvent) {
-  const i = KEYS.indexOf(e.key.toLowerCase())
-  if (i === -1) return
-  const next = new Set(pressedLanes.value)
-  next.delete(i)
-  pressedLanes.value = next
+function onKeyDown(event: KeyboardEvent) {
+  if (event.repeat || event.code !== 'Space' || stage.value !== 'playing' || KEYS.includes(' '))
+    return
+  event.preventDefault()
+  if (paused.value) resumeGame()
+  else pauseGame()
 }
 
-onMounted(() => {
-  // ready 态先画一帧空舞台，让玩家看到轨道布局
-  buildGame()
+onMounted(async () => {
   window.addEventListener('keydown', onKeyDown)
-  window.addEventListener('keyup', onKeyUp)
   document.addEventListener('fullscreenchange', onFullscreenChange)
 
   // 跑道宽度随容器变化，键位胶囊要跟着走。
@@ -341,11 +345,11 @@ onMounted(() => {
     })
     resizeObserver.observe(canvasRef.value)
   }
+  await startGame()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
-  window.removeEventListener('keyup', onKeyUp)
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   resizeObserver?.disconnect()
   resizeObserver = null
@@ -358,20 +362,17 @@ onUnmounted(() => {
 
 <template>
   <div ref="rootRef" class="play-root">
-    <!-- 背景光晕：两个巨大的柔光球，给纯黑背景一点空间深度 -->
-    <div class="bg-orb orb-a" />
-    <div class="bg-orb orb-b" />
-
     <header class="hud">
       <div class="hud-left">
-        <button class="exit-btn" @click="quit"><span class="arrow">←</span> 退出</button>
+        <button class="exit-btn" @click="quit"><ArrowLeft :size="16" />退出</button>
         <button
           v-if="stage === 'playing' && !paused"
           class="exit-btn"
           title="暂停（Esc）"
+          aria-label="暂停"
           @click="pauseGame"
         >
-          ⏸
+          <Pause :size="16" />
         </button>
       </div>
 
@@ -392,11 +393,14 @@ onUnmounted(() => {
             :title="isFullscreen ? '退出全屏' : '全屏（移动端自动横屏）'"
             @click="toggleFullscreen"
           >
-            ⛶
+            <Minimize v-if="isFullscreen" :size="15" /><Maximize v-else :size="15" />
           </button>
         </div>
         <div class="song-progress"><i :style="{ width: progress + '%' }" /></div>
-        <span class="song-meta">{{ difficulty }} · {{ beatmap.bpm }} BPM</span>
+        <span class="song-meta"
+          >{{ difficulty }}
+          <template v-if="beatmap.bpm">· {{ Number(beatmap.bpm.toFixed(1)) }} BPM</template></span
+        >
       </div>
     </header>
 
@@ -410,62 +414,22 @@ onUnmounted(() => {
           :key="i"
           class="touch-lane"
           :style="laneStyle(i - 1)"
-          @pointerdown.prevent="onLaneDown(i - 1)"
-          @pointerup="onLaneUp(i - 1)"
-          @pointerleave="onLaneUp(i - 1)"
+          @pointerdown.prevent="onLaneDown(i - 1, $event)"
+          @pointerup="onLaneUp"
+          @pointercancel="onLaneUp"
+          @lostpointercapture="onLaneUp"
         />
-      </div>
-
-      <div v-if="stage === 'ready'" class="overlay">
-        <p class="eyebrow">READY</p>
-        <h2>{{ beatmap.title }}</h2>
-        <div class="ready-stats">
-          <div>
-            <b>{{ difficulty }}</b
-            ><span>DIFFICULTY</span>
-          </div>
-          <div>
-            <b>{{ beatmap.notes.length }}</b
-            ><span>NOTES</span>
-          </div>
-          <div>
-            <b>{{ beatmap.bpm }}</b
-            ><span>BPM</span>
-          </div>
-          <div v-if="beatmap.meta.holdNotes > 0">
-            <b>{{ beatmap.meta.holdNotes }}</b
-            ><span>HOLDS</span>
-          </div>
-        </div>
-        <p class="keys-hint">
-          <template v-if="!isTouch">
-            <kbd v-for="k in KEYS" :key="k">{{ k.toUpperCase() }}</kbd>
-          </template>
-          <span v-if="beatmap.meta.holdNotes > 0">
-            {{ isTouch ? '点按轨道击打，' : '' }}长条按住不放，直到条身走完
-          </span>
-          <span v-else>{{ isTouch ? '点按对应轨道击打' : '也可以直接点击轨道' }}</span>
-        </p>
-        <button class="cta" @click="startGame">
-          <span>开始演奏</span>
-          <small>START</small>
-        </button>
-        <p class="tiny">
-          点击后有 {{ (approachTime + PREP_TIME).toFixed(1) }}s 倒计时准备{{
-            isTouch ? '' : ' · Esc 暂停'
-          }}
-        </p>
       </div>
 
       <div v-if="stage === 'playing' && paused" class="overlay">
         <p class="eyebrow">PAUSED</p>
         <h2>已暂停</h2>
-        <p class="tiny">继续后会回退 1.5 秒并重新倒数，帮你找回节奏</p>
-        <button class="cta" @click="resumeGame">
-          <span>继续</span>
-          <small>RESUME</small>
-        </button>
-        <button class="ghost" @click="quit">退出</button>
+        <p class="tiny">{{ timeCode }}</p>
+        <button class="cta" @click="resumeGame"><Play :size="16" />继续演奏</button>
+        <div class="result-actions">
+          <button class="ghost" @click="retry">重新开始</button>
+          <button class="ghost" @click="quit">返回选曲</button>
+        </div>
       </div>
 
       <div v-if="stage === 'result'" class="overlay result">
@@ -499,20 +463,17 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <p v-if="(stats?.skipped ?? 0) > 0" class="calib-tip">
-          有 {{ stats?.skipped }} 个音符因中途切后台被跳过，未计入达成率。
-        </p>
+        <p v-if="(stats?.skipped ?? 0) > 0" class="calib-tip">已跳过 {{ stats?.skipped }} 个音符</p>
 
-        <p v-if="Math.abs(avgError) > 15" class="calib-tip">
-          你习惯{{ avgError > 0 ? '偏晚' : '偏早' }}按键。可在校准里把偏移调整
-          {{ avgError > 0 ? '+' : '' }}{{ avgError.toFixed(0) }}ms 试试。
-          <button v-if="!calibrationApplied" @click="applyCalibration">应用建议</button>
-          <span v-else>已应用</span>
+        <p v-if="Math.abs(avgError) > 15 && (stats?.errors.length ?? 0) >= 8" class="calib-tip">
+          平均{{ avgError > 0 ? '偏晚' : '偏早' }} {{ Math.abs(avgError).toFixed(0) }} ms
+          <button v-if="!calibrationApplied" @click="applyCalibration">应用校准</button>
+          <span v-else>已校准</span>
         </p>
 
         <div class="result-actions">
-          <button class="cta" @click="retry"><span>再来一次</span><small>RETRY</small></button>
-          <button class="ghost" @click="quit">返回</button>
+          <button class="cta" @click="retry"><RotateCcw :size="16" />再来一次</button>
+          <button class="ghost" @click="quit">返回选曲</button>
         </div>
       </div>
     </div>
@@ -522,7 +483,7 @@ onUnmounted(() => {
       触屏设备不渲染——手机玩家按的是轨道本身，DFJK 键位提示毫无意义，
       还白占一排本可以给跑道的高度。
     -->
-    <footer v-if="!isTouch" class="keypad-row">
+    <footer v-if="!isTouch && stage === 'playing'" class="keypad-row">
       <div class="keypad-inner">
         <div
           v-for="i in beatmap.lanes"
@@ -531,17 +492,17 @@ onUnmounted(() => {
           :class="{ down: pressedLanes.has(i - 1) }"
           :style="keycapStyle(i - 1)"
         >
-          {{ KEYS[i - 1]?.toUpperCase() }}
+          {{ KEYS[i - 1] === ' ' ? '␣' : KEYS[i - 1]?.toUpperCase() }}
         </div>
       </div>
     </footer>
 
-    <div class="corner corner-left">
+    <div v-if="stage === 'playing'" class="corner corner-left">
       <span class="chip mult" :class="{ hot: multiplier >= 3 }">
         MULTIPLIER x{{ multiplier.toFixed(1) }}
       </span>
     </div>
-    <div class="corner corner-right">
+    <div v-if="stage === 'playing'" class="corner corner-right">
       <span class="chip mono">{{ timeCode }}</span>
     </div>
   </div>
@@ -558,36 +519,12 @@ onUnmounted(() => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   color: #e9e6f5;
-  background: radial-gradient(120% 80% at 50% 0%, #1b1330 0%, #0d0a1a 45%, #07060f 100%);
-  font-family:
-    'Rajdhani',
-    system-ui,
-    -apple-system,
-    sans-serif;
-}
-
-/* ===== 背景光晕 ===== */
-.bg-orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(90px);
-  pointer-events: none;
-}
-.orb-a {
-  width: 480px;
-  height: 480px;
-  left: -180px;
-  bottom: -200px;
-  background: rgba(94, 40, 160, 0.34);
-}
-.orb-b {
-  width: 380px;
-  height: 380px;
-  right: -140px;
-  top: -140px;
-  background: rgba(200, 40, 110, 0.22);
+  background:
+    radial-gradient(ellipse at 90% 10%, #501b454d, transparent 42%),
+    radial-gradient(ellipse at 15% 90%, #41216555, transparent 40%),
+    radial-gradient(120% 80% at 50% 0%, #1b1330 0%, #0d0a1a 45%, #07060f 100%);
 }
 
 /* ===== 顶部 HUD ===== */
@@ -596,7 +533,7 @@ onUnmounted(() => {
   z-index: 3;
   display: grid;
   /* 三列等分让分数真正居中，而不是被左右内容挤偏 */
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: start;
   gap: 16px;
   padding: 18px 24px 6px;
@@ -615,7 +552,7 @@ onUnmounted(() => {
   gap: 7px;
   padding: 7px 15px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.04);
   color: #b9b2d4;
   font-size: var(--font-size-control);
@@ -672,7 +609,8 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
-  max-width: 260px;
+  max-width: min(260px, 100%);
+  min-width: 0;
 }
 .song-row {
   display: flex;
@@ -735,7 +673,7 @@ onUnmounted(() => {
   font-size: var(--font-size-meta);
   font-weight: 600;
   letter-spacing: 0.1em;
-  color: #6f679a;
+  color: #aaa1cd;
 }
 
 /* ===== 舞台 ===== */
@@ -743,7 +681,7 @@ onUnmounted(() => {
   position: relative;
   z-index: 2;
   flex: 1;
-  min-height: 380px;
+  min-height: 0;
 }
 .stage {
   position: absolute;
@@ -826,7 +764,7 @@ onUnmounted(() => {
   display: inline-block;
   padding: 6px 14px;
   border: 1px solid rgba(61, 218, 215, 0.32);
-  border-radius: 999px;
+  border-radius: 12px;
   background: rgba(61, 218, 215, 0.07);
   color: #7fd8d6;
   font-size: var(--font-size-small);
@@ -863,9 +801,10 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  overflow-y: auto;
   gap: 12px;
-  padding: 24px;
+  padding: 20px;
   background: rgba(9, 7, 18, 0.9);
   backdrop-filter: blur(6px);
   /* 入场动画只用 opacity + transform，避免触发重排 */
@@ -893,70 +832,23 @@ onUnmounted(() => {
   text-align: center;
 }
 
-.ready-stats {
-  display: flex;
-  gap: 28px;
-  margin: 4px 0 2px;
-}
-.ready-stats div {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-.ready-stats b {
-  font-size: var(--font-size-heading);
-  font-weight: 700;
-  color: #00e5ff;
-  font-variant-numeric: tabular-nums;
-}
-.ready-stats span {
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  color: #6f679a;
-}
-
-.keys-hint {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 2px 0 0;
-  color: #8f86b8;
-  font-size: var(--font-size-control);
-}
-kbd {
-  display: inline-block;
-  min-width: 26px;
-  padding: 4px 0;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-bottom-width: 2px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #d6d0ea;
-  font-family: inherit;
-  font-size: var(--font-size-small);
-  font-weight: 700;
-  text-align: center;
-}
 .tiny {
   margin: 0;
-  color: #6f679a;
+  color: #aaa1cd;
   font-size: var(--font-size-small);
   letter-spacing: 0.04em;
 }
 
-/* 主行动按钮：设计稿里是洋红→紫的渐变胶囊 */
 .cta {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   margin-top: 6px;
   padding: 13px 34px;
   border: none;
-  border-radius: 999px;
-  background: linear-gradient(96deg, #ff2e63 0%, #a934d0 55%, #6d3bf5 100%);
-  color: #fff;
+  border-radius: 12px;
+  background: linear-gradient(102deg, #77f5d7, #69defa);
+  color: #0c1520;
   font-family: inherit;
   font-size: var(--font-size-body-lg);
   font-weight: 700;
@@ -983,7 +875,7 @@ kbd {
 .ghost {
   padding: 9px 22px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  border-radius: 12px;
   background: transparent;
   color: #9a92bd;
   font-family: inherit;
@@ -1058,7 +950,7 @@ kbd {
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 .breakdown span {
-  color: #7c749f;
+  color: #b0a9cb;
   font-weight: 600;
   letter-spacing: 0.08em;
 }
@@ -1105,6 +997,7 @@ kbd {
   }
   /* 曲名换到第二行通栏，否则三列在窄屏挤成一团 */
   .song-block {
+    width: 100%;
     grid-column: 1 / -1;
     align-items: flex-start;
     max-width: none;
@@ -1130,11 +1023,23 @@ kbd {
   .corner-right {
     right: 12px;
   }
-  .ready-stats {
-    gap: 18px;
-  }
+
   .breakdown {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: min(100%, 380px);
+    gap: 2px 14px;
+    font-size: 12px;
+  }
+  .breakdown div {
+    gap: 5px;
+  }
+  .result-actions {
+    gap: 8px;
+  }
+  .cta,
+  .ghost {
+    padding: 12px 18px;
+    white-space: nowrap;
   }
 }
 
@@ -1182,18 +1087,50 @@ kbd {
   .overlay {
     gap: 8px;
   }
-  .ready-stats {
-    margin: 0;
-  }
-  .rank {
-    font-size: var(--font-size-9xl);
-  }
+
   .breakdown {
-    grid-template-columns: repeat(3, minmax(120px, 1fr));
     font-size: var(--font-size-small);
   }
 }
 
+.calib-tip button {
+  margin-left: 10px;
+  padding: 5px 9px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: #ffd696;
+  border-radius: 7px;
+  cursor: pointer;
+}
+@media (max-width: 990px), (pointer: coarse) {
+  .corner {
+    display: none;
+  }
+}
+@media (max-height: 480px) {
+  .song-block {
+    grid-column: auto;
+    max-width: 32vw;
+  }
+  .hud {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .rank {
+    font-size: 42px;
+  }
+  .result {
+    gap: 4px;
+    padding: 12px;
+  }
+  .result .eyebrow,
+  .final-score {
+    display: none;
+  }
+  .breakdown {
+    width: min(100%, 580px);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 /* 尊重减少动效偏好 —— 这不是可选项 */
 @media (prefers-reduced-motion: reduce) {
   .overlay {

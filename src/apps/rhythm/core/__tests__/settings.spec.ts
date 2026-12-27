@@ -31,9 +31,9 @@ describe('settings 持久化', () => {
     expect(loadSettings()).toEqual(DEFAULT_SETTINGS)
   })
 
-  it('默认下落速度 0.7s、校准 -20ms', () => {
+  it('默认下落速度 0.7s、校准 0ms', () => {
     expect(DEFAULT_SETTINGS.noteSpeed).toBeCloseTo(0.7, 5)
-    expect(DEFAULT_SETTINGS.userOffset).toBe(-20)
+    expect(DEFAULT_SETTINGS.userOffset).toBe(0)
   })
 
   it('存了能读回来（往返一致）', () => {
@@ -46,7 +46,7 @@ describe('settings 持久化', () => {
       beatBias: 3,
       holdEnabled: false,
       holdRmsPercentile: 0.4,
-      quantizeDivision: 4,
+      minIntervalMs: 100,
     }
     saveSettings(custom)
     expect(loadSettings()).toEqual(custom)
@@ -121,9 +121,9 @@ describe('settings 持久化', () => {
       expect(settings.holdRmsPercentile).toBe(0.6)
     })
 
-    it('非法量化网格使用默认值', () => {
-      installStorage({ quantizeDivision: 3 })
-      expect(loadSettings().quantizeDivision).toBe(DEFAULT_SETTINGS.quantizeDivision)
+    it('最短连击间隔受可玩范围限制', () => {
+      installStorage({ minIntervalMs: 3 })
+      expect(loadSettings().minIntervalMs).toBe(80)
     })
   })
 })
