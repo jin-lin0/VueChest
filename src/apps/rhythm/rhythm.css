@@ -54,6 +54,7 @@ button:focus-visible,
   outline-offset: 3px;
 }
 .toolbar,
+.extras,
 .studio {
   width: min(100%, 1050px);
   margin-inline: auto;
@@ -94,6 +95,33 @@ button:focus-visible,
   border-radius: 24px;
   border: 1px solid var(--edge);
   box-shadow: 0 35px 90px #0005;
+}
+/* 展开的工具面板独占下一行，主卡片的位置只跟视口有关。 */
+.studio.selected {
+  margin-block: clamp(0px, calc(50dvh - 365px), 100px) 0;
+}
+.extras {
+  margin-top: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.extras > :only-child {
+  grid-column: 1 / -1;
+}
+.extras :deep(.vc-collapse) {
+  border-radius: 14px;
+  background: #181525;
+}
+.extras :deep(.vc-collapse-head) {
+  padding: 14px 18px;
+}
+.extras :deep(.vc-collapse-body) {
+  padding: 2px 18px 18px;
+}
+.extras :deep(.is-open .vc-collapse-head) {
+  color: var(--aqua);
 }
 .poster {
   min-height: 530px;
@@ -248,7 +276,13 @@ h3 {
 .diffs button[aria-pressed='true'] {
   box-shadow: inset 0 -3px 0 var(--tone);
 }
+.play-actions {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+}
 .go {
+  flex: 1;
   min-height: 54px;
   width: 100%;
   border-radius: 13px;
@@ -264,6 +298,11 @@ h3 {
   box-shadow: 0 5px 24px #53eee529;
 }
 .weak {
+  gap: 3px;
+  padding-inline: 12px;
+  border: 1px solid #ffbc8244;
+  background: #ffbc820a;
+  border-radius: 13px;
   color: #ffbc82;
 }
 .tools,
@@ -363,6 +402,15 @@ h3 {
     border-radius: 18px;
     max-width: 530px;
   }
+  .extras {
+    max-width: 530px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .studio.selected {
+    margin-top: 6px;
+  }
   .poster {
     min-height: clamp(115px, 34vw, 165px);
     padding: 20px;
@@ -386,6 +434,16 @@ h3 {
   .deck {
     padding: 19px 16px;
     gap: 14px;
+  }
+  .play-actions {
+    gap: 8px;
+  }
+  .weak {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+  .go {
+    font-size: 15px;
   }
   .difficulty {
     padding-top: 14px;

@@ -38,6 +38,9 @@ describe('settings 持久化', () => {
 
   it('存了能读回来（往返一致）', () => {
     const custom: RhythmSettings = {
+      quality: 'high',
+      frameLimit: 120,
+      showFps: true,
       noteSpeed: 1.4,
       userOffset: 35,
       preset: 'hard',
@@ -119,6 +122,16 @@ describe('settings 持久化', () => {
       expect(settings.chordRatio).toBe(0)
       expect(settings.beatBias).toBe(1)
       expect(settings.holdRmsPercentile).toBe(0.6)
+    })
+
+    it('非法画质和帧率独立恢复默认值，保留手感配置', () => {
+      installStorage({ quality: 'ultra', frameLimit: -1, showFps: 'false', userOffset: 5 })
+      expect(loadSettings()).toMatchObject({
+        quality: 'balanced',
+        frameLimit: 0,
+        showFps: false,
+        userOffset: 5,
+      })
     })
 
     it('最短连击间隔受可玩范围限制', () => {

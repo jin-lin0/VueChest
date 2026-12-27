@@ -260,6 +260,9 @@ onMounted(() => {
         :difficulty="playSession.difficulty"
         :user-offset="settings.userOffset"
         :approach-time="settings.noteSpeed"
+        v-model:quality="settings.quality"
+        v-model:frame-limit="settings.frameLimit"
+        v-model:show-fps="settings.showFps"
         @exit="playSession = null"
         @result="recordResult"
         @calibrate="calibrate"
@@ -271,7 +274,7 @@ onMounted(() => {
         <div class="brand"><AudioLines :size="23" />音律研究所</div>
         <button @click="showSettings = true"><SlidersHorizontal :size="17" />设置</button>
       </header>
-      <div class="studio">
+      <div class="studio" :class="{ selected: track && !changing }">
         <aside class="poster">
           <img src="./cover.webp" alt="" />
           <h1>RHYTHM <em>LAB</em></h1>
@@ -343,77 +346,80 @@ onMounted(() => {
               <h3>导入谱面</h3>
               <button @click="imported = null">恢复自动制谱</button>
             </div>
-            <button
-              class="go"
-              :disabled="loadingPlay || !map.notes.length"
-              @click="openPlay(map, track.buffer)"
-            >
-              <Play :size="18" fill="currentColor" />
-              {{
-                loadingPlay
-                  ? '正在载入游玩界面…'
-                  : map.notes.length
-                    ? '开始演奏'
-                    : '未检测到可玩音符'
-              }}
-            </button>
-            <button
-              v-if="weakSegment"
-              class="weak"
-              :disabled="loadingPlay"
-              @click="practice(weakSegment.start, weakSegment.end)"
-            >
-              复练失误段 · {{ weakSegment.misses }} Miss<ChevronRight :size="16" />
-            </button>
-            <Collapse title="片段练习与谱面文件">
-              <div class="tools">
-                <button @click="markPractice">从试听处</button>
-                <input
-                  v-model.number="practiceStart"
-                  aria-label="练习起点（秒）"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  :max="map.duration"
-                />
-                至
-                <input
-                  v-model.number="practiceEnd"
-                  aria-label="练习终点（秒）"
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  :max="map.duration"
-                />秒
-                <button :disabled="loadingPlay" @click="practice(practiceStart, practiceEnd)">
-                  开始练习
-                </button>
-              </div>
-              <div class="tools">
-                <label
-                  ><Upload :size="14" />导入谱面<input
-                    aria-label="导入谱面"
-                    type="file"
-                    accept="application/json,.json"
-                    @change="importMap"
-                /></label>
-                <button @click="exportMap"><Download :size="14" />导出谱面</button>
-                <button v-if="!imported" @click="exportPack">
-                  <Download :size="14" />四难度包
-                </button>
-              </div>
-            </Collapse>
-            <Collapse v-if="bestScores.length" title="本曲最佳">
-              <div v-for="s in bestScores" :key="s.id" class="score">
-                <b>{{ s.rank }}</b
-                ><strong>{{ s.score.toLocaleString() }}</strong
-                ><span>{{ s.difficulty }}</span
-                >{{ s.accuracy.toFixed(2) }}%
-              </div>
-            </Collapse>
+            <div class="play-actions">
+              <button
+                class="go"
+                :disabled="loadingPlay || !map.notes.length"
+                @click="openPlay(map, track.buffer)"
+              >
+                <Play :size="18" fill="currentColor" />
+                {{
+                  loadingPlay
+                    ? '正在载入游玩界面…'
+                    : map.notes.length
+                      ? '开始演奏'
+                      : '未检测到可玩音符'
+                }}
+              </button>
+              <button
+                v-if="weakSegment"
+                class="weak"
+                :title="`上局失误 ${weakSegment.misses} 次`"
+                :disabled="loadingPlay"
+                @click="practice(weakSegment.start, weakSegment.end)"
+              >
+                复练失误段<ChevronRight :size="15" />
+              </button>
+            </div>
           </template>
         </section>
       </div>
+      <section v-if="track && map && !changing" class="extras">
+        <Collapse title="片段练习与谱面文件">
+          <div class="tools">
+            <button @click="markPractice">从试听处</button>
+            <input
+              v-model.number="practiceStart"
+              aria-label="练习起点（秒）"
+              type="number"
+              step="0.1"
+              min="0"
+              :max="map.duration"
+            />
+            至
+            <input
+              v-model.number="practiceEnd"
+              aria-label="练习终点（秒）"
+              type="number"
+              step="0.1"
+              min="0"
+              :max="map.duration"
+            />秒
+            <button :disabled="loadingPlay" @click="practice(practiceStart, practiceEnd)">
+              开始练习
+            </button>
+          </div>
+          <div class="tools">
+            <label
+              ><Upload :size="14" />导入谱面<input
+                aria-label="导入谱面"
+                type="file"
+                accept="application/json,.json"
+                @change="importMap"
+            /></label>
+            <button @click="exportMap"><Download :size="14" />导出谱面</button>
+            <button v-if="!imported" @click="exportPack"><Download :size="14" />四难度包</button>
+          </div>
+        </Collapse>
+        <Collapse v-if="bestScores.length" title="本曲最佳">
+          <div v-for="s in bestScores" :key="s.id" class="score">
+            <b>{{ s.rank }}</b
+            ><strong>{{ s.score.toLocaleString() }}</strong
+            ><span>{{ s.difficulty }}</span
+            >{{ s.accuracy.toFixed(2) }}%
+          </div>
+        </Collapse>
+      </section>
       <RhythmSettings
         v-if="showSettings"
         :model-value="settings"

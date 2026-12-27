@@ -7,13 +7,14 @@
 // 只存"玩家偏好"，不存"当前选了哪首歌"：歌曲状态属于会话，
 // 恢复一个可能已经失效的歌曲 URL 只会带来困惑。
 
+import { DEFAULT_DISPLAY, FRAME_LIMITS, QUALITIES, type DisplaySettings } from './display'
 import { DEFAULT_APPROACH_TIME } from './renderer'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { getStorage, removeStorage, setStorage } from '@/lib/storage'
 
 const STORAGE_KEY = STORAGE_KEYS.RHYTHM_SETTINGS
 /** 可持久化的玩家设置。全部可选——旧版本存档缺字段时走默认值 */
-export interface RhythmSettings {
+export interface RhythmSettings extends DisplaySettings {
   /** 音符下落时间（秒） */
   noteSpeed: number
   /** 延迟校准（毫秒） */
@@ -39,6 +40,7 @@ export interface RhythmSettings {
  * 避免两处默认值各写一份后悄悄不一致。
  */
 export const DEFAULT_SETTINGS: RhythmSettings = {
+  ...DEFAULT_DISPLAY,
   // 下落速度的真相在 renderer.ts —— 渲染和设置必须用同一个值，
   // 否则「未指定 approachTime 时的表现」和「设置面板的默认档」会不一致
   noteSpeed: DEFAULT_APPROACH_TIME,
@@ -86,6 +88,9 @@ export function loadSettings(): RhythmSettings {
   const o = parsed as Record<string, unknown>
   const d = DEFAULT_SETTINGS
   return {
+    quality: QUALITIES.find((q) => q === o.quality) ?? d.quality,
+    frameLimit: FRAME_LIMITS.find((f) => f === o.frameLimit) ?? d.frameLimit,
+    showFps: typeof o.showFps === 'boolean' ? o.showFps : d.showFps,
     noteSpeed: clampNumber('noteSpeed', o.noteSpeed, d.noteSpeed),
     userOffset: clampNumber('userOffset', o.userOffset, d.userOffset),
     preset: typeof o.preset === 'string' ? o.preset : d.preset,

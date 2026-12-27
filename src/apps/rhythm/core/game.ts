@@ -5,12 +5,14 @@
 // 这是上一轮实测确认过的：音频时钟 3 秒漂移 0.03ms，rAF 不可信。
 
 import { AudioClock } from './clock'
+import { DEFAULT_DISPLAY, FramePacer, type DisplaySettings } from './display'
 import type { Judgement } from './clock'
 import { JudgeEngine, type JudgeStats } from './judge-engine'
 import { Renderer, DEFAULT_APPROACH_TIME } from './renderer'
 import { noteEndTime, type Beatmap } from './beatmap'
 
 export interface GameCallbacks {
+  onFps?: (fps: number) => void
   onPress?: (lane: number, pressed: boolean) => void
   /** 每次判定（含 miss）时回调，用于 UI 更新与音效 */
   onJudge?: (judgement: Judgement, stats: Readonly<JudgeStats>) => void
@@ -26,7 +28,8 @@ export interface GameCallbacks {
   onResume?: (from: number) => void
 }
 
-export interface GameOptions {
+export interface GameOptions extends Partial<DisplaySettings> {
+  backdrop?: HTMLCanvasElement
   /** 键位映射，下标 = 轨道号 */
   keys?: string[]
   /** 玩家延迟校准（毫秒），正值 = 判定时间往后推 */
@@ -102,6 +105,8 @@ export class Game {
   private clock: AudioClock
   private engine: JudgeEngine
   private renderer: Renderer
+  private pacer: FramePacer
+  private showFps: boolean
   private callbacks: GameCallbacks
 
   private keys: string[]
@@ -144,7 +149,11 @@ export class Game {
 
     this.clock = new AudioClock(audioCtx, audioBuffer, { userOffset: options.userOffset ?? 0 })
     this.engine = new JudgeEngine(map)
+    this.pacer = new FramePacer(options.frameLimit ?? DEFAULT_DISPLAY.frameLimit)
+    this.showFps = options.showFps ?? DEFAULT_DISPLAY.showFps
     this.renderer = new Renderer(canvas, map, {
+      quality: options.quality,
+      backdrop: options.backdrop,
       approachTime: options.approachTime,
       judgeLineOffset: options.judgeLineOffset,
     })
@@ -232,6 +241,7 @@ export class Game {
     this.finished = false
     this.autoPaused = false
     this.lastTickTime = -Infinity
+    this.pacer.reset()
     // 延迟起播：游戏时间从 -leadIn 开始，音符在准备期内正常下落
     this.clock.start(0, this.leadIn)
     this.loop()
@@ -282,6 +292,7 @@ export class Game {
     this.autoPaused = false
     this.running = true
     this.lastTickTime = -Infinity
+    this.pacer.reset()
     // 从退回的位置重新起播，并再给一次准备期
     void this.ctxAudio.resume()
     this.resumeFrom = resumeFrom
@@ -319,6 +330,12 @@ export class Game {
    */
   resize() {
     this.renderer.resize()
+  }
+
+  setDisplay(options: DisplaySettings) {
+    this.renderer.setQuality(options.quality)
+    this.showFps = options.showFps
+    this.pacer.reset(options.frameLimit)
   }
 
   /** 供触屏/鼠标调用的击打入口 */
@@ -425,7 +442,7 @@ export class Game {
    * 单帧逻辑：结算 miss → 渲染 → 回调 → 判断结束。
    * 与 rAF 解耦，因此可以在测试里用假时钟精确驱动。
    */
-  tick(now: number) {
+  tick(now: number, stamp?: number) {
     // 时间跳变防护（第二道防线）。
     //
     // visibilitychange 覆盖不了所有卡顿场景：主线程长阻塞、断点调试、
@@ -437,26 +454,33 @@ export class Game {
 
     if (jumped) {
       this.engine.skipTo(now)
+      this.pacer.reset()
+    } else {
+      const missed = this.engine.update(now)
+      if (missed > 0) {
+        this.renderer.addEffect(-1, 'miss', now)
+        this.callbacks.onJudge?.('miss', this.engine.getStats())
+        this.callbacks.onMiss?.(now, missed)
+      }
+    }
+
+    const stats = this.engine.getStats()
+    // 即使限帧，判定循环也保持原频率。首帧及手动 tick 直接按音频时间绘制。
+    if (stamp === undefined || this.pacer.shouldDraw(stamp)) {
+      const visualTime = stamp === undefined ? now : this.pacer.presentationTime(now, stamp)
       this.renderer.draw(
         this.engine.notes,
+        visualTime,
+        stats.combo,
+        this.resumeFrom - visualTime,
         now,
-        this.engine.getStats().combo,
-        this.resumeFrom - now,
       )
-      this.callbacks.onFrame?.(now, this.engine.getStats())
-      return
+      if (this.showFps && stamp !== undefined) {
+        const fps = this.pacer.measure(stamp)
+        if (fps !== undefined) this.callbacks.onFps?.(fps)
+      }
     }
-
-    // 结算超时未击打的音符
-    const missed = this.engine.update(now)
-    if (missed > 0) {
-      this.renderer.addEffect(-1, 'miss', now) // lane -1 只出文字，不画轨道圈
-      this.callbacks.onJudge?.('miss', this.engine.getStats())
-      this.callbacks.onMiss?.(now, missed)
-    }
-
-    this.renderer.draw(this.engine.notes, now, this.engine.getStats().combo, this.resumeFrom - now)
-    this.callbacks.onFrame?.(now, this.engine.getStats())
+    this.callbacks.onFrame?.(now, stats)
 
     // 结束条件：音乐播完，或最后一个音符判定完 + OUTRO_TAIL 缓冲。
     //
@@ -474,9 +498,9 @@ export class Game {
     }
   }
 
-  private loop() {
+  private loop = (stamp?: number) => {
     if (!this.running) return
-    this.tick(this.clock.currentTime)
-    if (this.running) this.rafId = requestAnimationFrame(() => this.loop())
+    this.tick(this.clock.currentTime, stamp)
+    if (this.running) this.rafId = requestAnimationFrame(this.loop)
   }
 }

@@ -4,6 +4,7 @@ import Modal from '@/components/common/Modal.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import SettingsPanel from '@/components/common/SettingsPanel.vue'
+import DisplaySettings from './DisplaySettings.vue'
 import type { RhythmSettings } from '../core/settings'
 
 defineProps<{ imported: boolean; bpm?: number }>()
@@ -28,6 +29,11 @@ const controls = [
 <template>
   <Modal v-model:open="open" title="演奏设置" :icon="SlidersHorizontal" dark :width="510">
     <SettingsPanel>
+      <DisplaySettings
+        v-model:quality="settings.quality"
+        v-model:frame-limit="settings.frameLimit"
+        v-model:show-fps="settings.showFps"
+      />
       <section>
         <SettingRow label="下落时间">
           <input

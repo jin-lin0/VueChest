@@ -53,6 +53,7 @@ function fakeCanvas() {
   const ctx2d = {
     setTransform: vi.fn(),
     clearRect: vi.fn(),
+    drawImage: vi.fn(),
     fillRect: vi.fn(),
     strokeRect: vi.fn(),
     beginPath: vi.fn(),
@@ -86,6 +87,7 @@ function fakeCanvas() {
     globalAlpha: 1,
   }
   return {
+    ownerDocument: { createElement: () => ({getContext: () => ctx2d}) },
     getContext: () => ctx2d,
     getBoundingClientRect: () => ({ width: 480, height: 640 }),
     clientWidth: 480,
@@ -236,6 +238,86 @@ describe('Game 端到端串联', () => {
     expect(r.perfect).toBe(0)
     // 总判定数守恒：每个音符恰好被判定一次
     expect(r.perfect + r.great + r.good + r.miss).toBe(map.notes.length)
+  })
+
+  it('限帧只减少绘制次数，漏判、击打和音频时钟仍按原频率工作', async () => {
+    const ctx = new FakeAudioContext()
+    const canvas = fakeCanvas()
+    const backdrop = fakeCanvas()
+    const onFps = vi.fn()
+    const game = new Game(
+      ctx as unknown as AudioContext,
+      { duration: 4 } as AudioBuffer,
+      {
+        ...map,
+        duration: 4,
+        notes: [
+          { time: 0.01, lane: 0 },
+          { time: 0.2, lane: 1 },
+        ],
+      },
+      canvas as unknown as HTMLCanvasElement,
+      { onFps },
+      {
+        leadIn: 0,
+        frameLimit: 30,
+        showFps: true,
+        backdrop: backdrop as unknown as HTMLCanvasElement,
+      },
+    )
+    await game.start()
+    const initialDraws = canvas._ctx2d.clearRect.mock.calls.length
+    for (let i = 0; i <= 120; i++) {
+      ctx.currentTime = i / 120
+      if (i === 23) game.tapLane(1)
+      game.tick(ctx.currentTime, (i * 1000) / 120)
+      if (i === 17) expect(game.stats.miss).toBe(1)
+    }
+    expect(game.stats.perfect).toBe(1)
+    expect(canvas._ctx2d.clearRect).toHaveBeenCalledTimes(initialDraws + 31)
+    expect(onFps).toHaveBeenCalledWith(30)
+    expect(backdrop._ctx2d.setTransform).toHaveBeenCalledTimes(1)
+    expect(canvas._ctx2d.drawImage).toHaveBeenCalled()
+    game.dispose()
+  })
+
+  it('下落时间平滑不会延后或丢弃当前帧的击中特效', async () => {
+    const ctx = new FakeAudioContext()
+    const canvas = fakeCanvas()
+    const game = new Game(
+      ctx as unknown as AudioContext,
+      { duration: 4 } as AudioBuffer,
+      { ...map, notes: [{ time: 0.02, lane: 1 }] },
+      canvas as unknown as HTMLCanvasElement,
+      {},
+      { leadIn: 0 },
+    )
+    await game.start()
+    game.tick(0, 0)
+    ctx.currentTime = 0.02
+    game.tapLane(1)
+    game.tick(ctx.currentTime, 16)
+    expect(canvas._ctx2d.ellipse).toHaveBeenCalledOnce()
+    game.dispose()
+  })
+
+  it('调画质只重建画布，判定线与触控区域不变', () => {
+    vi.stubGlobal('window', { devicePixelRatio: 3, removeEventListener: vi.fn() })
+    const canvas = fakeCanvas()
+    const game = new Game(
+      new FakeAudioContext() as unknown as AudioContext,
+      { duration: 15 } as AudioBuffer,
+      map,
+      canvas as unknown as HTMLCanvasElement,
+    )
+    const box = game.stageMetrics
+    expect(canvas.width).toBe(720)
+    game.setDisplay({ quality: 'low', frameLimit: 60, showFps: false })
+    expect(canvas.width).toBe(480)
+    game.setDisplay({ quality: 'high', frameLimit: 0, showFps: true })
+    expect(canvas.width).toBe(1200)
+    expect(game.stageMetrics).toEqual(box)
+    game.dispose()
   })
 
   it('渲染被实际调用（每次 tick 都清屏重绘）', async () => {

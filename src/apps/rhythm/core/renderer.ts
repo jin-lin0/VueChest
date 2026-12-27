@@ -7,10 +7,13 @@
 
 import { isHold, noteEndTime, type Beatmap } from './beatmap'
 import type { RuntimeNote } from './judge-engine'
+import { DEFAULT_DISPLAY, PIXEL_RATIO, type Quality } from './display'
 import type { Judgement } from './clock'
 import { LANE_COLORS, LANE_COLORS_ALT, JUDGE_COLORS, JUDGE_TEXT, STAGE, withAlpha } from './theme'
 
 export interface RendererOptions {
+  quality?: Quality
+  backdrop?: HTMLCanvasElement
   /** 音符从出现到判定线的时间（秒）。越小音符越快、越难 */
   approachTime?: number
   /** 判定线距跑道框底边的距离（像素） */
@@ -34,6 +37,9 @@ interface HitEffect {
 }
 
 const LANE_COLOR_COUNT = LANE_COLORS.length
+export const DEFAULT_LANE_WIDTH = 152
+const NOTE_HEIGHT = 18
+const NOTE_MARGIN = 22
 
 /**
  * 默认音符下落时间（秒）。
@@ -57,6 +63,13 @@ export class Renderer {
   private ctx: CanvasRenderingContext2D
   private canvas: HTMLCanvasElement
   private map: Beatmap
+  private backdrop: HTMLCanvasElement | undefined
+  private quality: Quality
+  private dpr = 0
+  private sprites: HTMLCanvasElement[] = []
+  private highlights: CanvasGradient[] = []
+  private firstVisible = 0
+  private lastTime = -Infinity
 
   private approachTime: number
   private judgeLineOffset: number
@@ -94,20 +107,32 @@ export class Renderer {
     this.canvas = canvas
     this.ctx = ctx
     this.map = map
+    this.quality = options.quality ?? DEFAULT_DISPLAY.quality
+    this.backdrop = options.backdrop
     this.approachTime = options.approachTime ?? DEFAULT_APPROACH_TIME
     this.judgeLineOffset = options.judgeLineOffset ?? STAGE_BOTTOM_PAD
-    this.preferredLaneWidth = options.laneWidth ?? 152
+    this.preferredLaneWidth = options.laneWidth ?? DEFAULT_LANE_WIDTH
     this.resize()
   }
 
-  /** 适配 devicePixelRatio，避免高分屏模糊 */
-  resize() {
-    const dpr = window.devicePixelRatio || 1
+  setQuality(quality: Quality) {
+    if (this.quality === quality) return
+    this.quality = quality
+    this.resize(true)
+  }
+
+  /** 只在尺寸或画质实际发生变化时重建像素缓冲和图层。 */
+  resize(force = false) {
+    const dpr = Math.min(window.devicePixelRatio || 1, PIXEL_RATIO[this.quality])
     const rect = this.canvas.getBoundingClientRect()
-    this.width = rect.width || this.canvas.clientWidth || 480
-    this.height = rect.height || this.canvas.clientHeight || 640
-    this.canvas.width = Math.round(this.width * dpr)
-    this.canvas.height = Math.round(this.height * dpr)
+    const width = rect.width || this.canvas.clientWidth || 480
+    const height = rect.height || this.canvas.clientHeight || 640
+    if (!force && this.dpr === dpr && this.width === width && this.height === height) return
+    this.width = width
+    this.height = height
+    this.dpr = dpr
+    this.canvas.width = Math.round(width * dpr)
+    this.canvas.height = Math.round(height * dpr)
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
     // 跑道居中：宽屏用固定宽度，窄屏（手机）收缩到留少许边距
@@ -120,6 +145,28 @@ export class Renderer {
     // 更多来袭音符，读谱时间更充裕
     this.stageTop = 0
     this.stageBottom = this.height
+
+    if (this.backdrop) {
+      this.backdrop.width = this.canvas.width
+      this.backdrop.height = this.canvas.height
+      const base = this.backdrop.getContext('2d')
+      if (!base) throw new Error('Canvas 2D context unavailable')
+      base.setTransform(dpr, 0, 0, dpr, 0, 0)
+      this.drawLanes(base)
+      this.drawJudgeLine(base)
+    }
+    this.sprites = LANE_COLORS.map((_, lane) => this.makeNoteSprite(lane))
+    this.highlights = LANE_COLORS.map((color) => {
+      const gradient = this.ctx.createLinearGradient(0, this.highlightTop, 0, this.stageBottom)
+      gradient.addColorStop(0, withAlpha(color, 0))
+      gradient.addColorStop(0.82, withAlpha(color, 0.14))
+      gradient.addColorStop(1, withAlpha(color, 0.24))
+      return gradient
+    })
+  }
+
+  private get highlightTop() {
+    return Math.max(this.stageTop, this.judgeLineY - 280)
   }
 
   setPressed(lane: number, down: boolean) {
@@ -183,18 +230,36 @@ export class Renderer {
   /**
    * 绘制一帧。
    * @param notes 运行时音符（含判定状态）
-   * @param currentTime 当前歌曲时间（秒）
+   * @param currentTime 平滑后的音符显示时间（秒）
+   * @param effectTime 击打反馈跟随判定时钟，避免平滑导致刚触发的特效被当作未来事件丢弃
    * @param combo 当前连击，用于显示
    */
-  draw(notes: RuntimeNote[], currentTime: number, combo: number, countdown = -currentTime) {
+  draw(
+    notes: RuntimeNote[],
+    currentTime: number,
+    combo: number,
+    countdown = -currentTime,
+    effectTime = currentTime,
+  ) {
     const { ctx } = this
     ctx.clearRect(0, 0, this.width, this.height)
 
-    this.drawLanes()
+    if (!this.backdrop) {
+      this.drawLanes(ctx)
+      this.drawJudgeLine(ctx)
+    }
+    for (const lane of this.pressed) {
+      ctx.fillStyle = this.highlights[lane % LANE_COLOR_COUNT]
+      ctx.fillRect(
+        this.laneX(lane),
+        this.highlightTop,
+        this.laneWidth,
+        this.stageBottom - this.highlightTop,
+      )
+    }
     // combo 画在音符**之前**：巨大的数字必须处于音符下方图层，
     // 否则会挡住落点，玩家看不清要打哪一格
     this.drawCombo(combo)
-    this.drawJudgeLine()
 
     // 音符与特效统一裁剪到跑道框内。
     // 有了上下边界后必须裁剪：否则音符会从框外飘进来、又穿出框底，
@@ -204,10 +269,10 @@ export class Renderer {
     ctx.rect(this.stageX, this.stageTop, this.stageWidth, this.stageBottom - this.stageTop)
     ctx.clip()
     this.drawNotes(notes, currentTime)
-    this.drawEffects(currentTime)
+    this.drawEffects(effectTime)
     ctx.restore()
 
-    this.drawJudgementText(currentTime)
+    this.drawJudgementText(effectTime)
     // 倒计时画在最上层：开局准备期的视觉锚点
     if (countdown > 0) this.drawCountdown(countdown)
   }
@@ -240,7 +305,7 @@ export class Renderer {
     ctx.translate(cx, cy)
     ctx.scale(scale, scale)
     ctx.shadowColor = isGo ? withAlpha(accent, 0.9) : 'rgba(255,255,255,0.55)'
-    ctx.shadowBlur = 26
+    ctx.shadowBlur = this.quality === 'low' ? 0 : 18
     ctx.fillStyle = isGo ? accent : 'rgba(255,255,255,0.95)'
     ctx.font = `800 ${isGo ? 52 : 78}px "Rajdhani", system-ui, sans-serif`
     ctx.fillText(label, 0, 0)
@@ -264,9 +329,7 @@ export class Renderer {
    * 边轨是这个界面的视觉锚点——它把"游戏区"从页面背景里切出来，
    * 让玩家的视线自然收束到一条通道上。没有它整个画面会散掉。
    */
-  private drawLanes() {
-    const { ctx } = this
-    const lw = this.laneWidth
+  private drawLanes(ctx: CanvasRenderingContext2D) {
     const x0 = this.stageX
     const x1 = this.stageX + this.stageWidth
     const top = this.stageTop
@@ -283,21 +346,6 @@ export class Renderer {
     glow.addColorStop(1, 'rgba(180,150,255,0.07)')
     ctx.fillStyle = glow
     ctx.fillRect(x0, this.judgeLineY - glowH, this.stageWidth, glowH)
-
-    // 按下的轨道整条高亮，给出"这条通道是活的"的反馈。
-    // 高亮铺到跑道框底而非判定线：设计稿里按下的那一格连判定线
-    // 下方的余量也是亮的，视觉上像"整格被点亮"
-    for (let i = 0; i < this.map.lanes; i++) {
-      if (!this.pressed.has(i)) continue
-      const color = LANE_COLORS[i % LANE_COLOR_COUNT]
-      const hlTop = Math.max(top, this.judgeLineY - 280)
-      const g = ctx.createLinearGradient(0, hlTop, 0, bottom)
-      g.addColorStop(0, withAlpha(color, 0))
-      g.addColorStop(0.82, withAlpha(color, 0.14))
-      g.addColorStop(1, withAlpha(color, 0.24))
-      ctx.fillStyle = g
-      ctx.fillRect(this.laneX(i), hlTop, lw, bottom - hlTop)
-    }
 
     // 轨道分隔线（只画内部的，不画最外两条——那是边轨的活）
     ctx.strokeStyle = STAGE.laneDivider
@@ -346,8 +394,7 @@ export class Renderer {
    * 设计上刻意做成"最亮的一条线"——它是整个界面唯一需要玩家
    * 时刻锁定的位置，亮度层级必须高于音符本身。
    */
-  private drawJudgeLine() {
-    const { ctx } = this
+  private drawJudgeLine(ctx: CanvasRenderingContext2D) {
     const y = Math.round(this.judgeLineY) + 0.5
     const x0 = this.stageX
     const w = this.stageWidth
@@ -372,17 +419,23 @@ export class Renderer {
   }
 
   private drawNotes(notes: RuntimeNote[], currentTime: number) {
-    const noteH = 18
+    const noteH = NOTE_HEIGHT
     // 只画可见范围内的音符：从判定线往上一屏，往下留一点余量
     const from = currentTime - 0.2
     const to = currentTime + this.approachTime
 
-    for (const note of notes) {
-      const endTime = noteEndTime(note)
+    // 谱面按时间升序。跨屏长按的尾端也要离开画面后才能丢弃。
+    if (currentTime < this.lastTime) this.firstVisible = 0
+    this.lastTime = currentTime
+    while (this.firstVisible < notes.length && noteEndTime(notes[this.firstVisible]) < from) {
+      this.firstVisible++
+    }
+    for (let i = this.firstVisible; i < notes.length; i++) {
+      const note = notes[i]
       // 长按用尾端判断入场、头部判断退场：一条 1.4 秒的长按可能
       // 尾巴还在屏幕外、头已经过了判定线，两端都要考虑
       if (note.time > to) break
-      if (endTime < from) continue
+      if (noteEndTime(note) < from) continue
 
       if (isHold(note)) {
         this.drawHold(note, currentTime, noteH)
@@ -395,51 +448,49 @@ export class Renderer {
       const y = this.yOf(note.time, currentTime)
       if (y < this.stageTop - noteH || y > this.stageBottom + noteH) continue
 
-      this.drawTapNote(note.lane, y, noteH, note.resolved && note.result === 'miss')
+      this.drawTapNote(note.lane, y, note.resolved ? 0.22 : 1)
     }
   }
 
-  /**
-   * 单击音符：带外发光的横向胶囊 + 渐变填充 + 顶部高光。
-   *
-   * 三层结构不是装饰堆叠——外发光让音符在深色跑道上"跳出来"，
-   * 渐变给出体积感（纯色块看起来是贴纸），顶部高光标示朝向。
-   * 少任何一层音符都会显得扁平廉价。
-   */
-  private drawTapNote(lane: number, y: number, noteH: number, dimmed: boolean) {
-    const { ctx } = this
-    const lw = this.laneWidth
-    // 固定边距而非按比例：轨道变宽时按比例留白会让音符两侧空出一大块，
-    // 设计稿里音符是几乎铺满整格的，只留一道缝把相邻轨道分开
-    const pad = 5
-    const x = this.laneX(lane) + pad
-    const w = lw - pad * 2
-    const color = LANE_COLORS[lane % LANE_COLOR_COUNT]
-    const alt = LANE_COLORS_ALT[lane % LANE_COLOR_COUNT]
-
-    ctx.save()
-    if (dimmed) ctx.globalAlpha = 0.22
-
-    // 外发光
-    ctx.shadowColor = withAlpha(color, dimmed ? 0.2 : 0.9)
-    ctx.shadowBlur = dimmed ? 4 : 16
-
-    const grad = ctx.createLinearGradient(x, y - noteH / 2, x + w, y + noteH / 2)
+  /** 音符在同一轨道只有位置变化，渐变、圆角和外发光可以一次栅格化。 */
+  private makeNoteSprite(lane: number) {
+    const sprite = this.canvas.ownerDocument.createElement('canvas')
+    const w = Math.max(1, this.laneWidth - 10)
+    sprite.width = Math.ceil((w + 2 * NOTE_MARGIN) * this.dpr)
+    sprite.height = Math.ceil((NOTE_HEIGHT + 2 * NOTE_MARGIN) * this.dpr)
+    const ctx = sprite.getContext('2d')!
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    const x = NOTE_MARGIN
+    const color = LANE_COLORS[lane]
+    if (this.quality !== 'low') {
+      ctx.shadowColor = withAlpha(color, 0.9)
+      ctx.shadowBlur = (this.quality === 'high' ? 12 : 8) * this.dpr
+    }
+    const grad = ctx.createLinearGradient(x, x, x + w, x + NOTE_HEIGHT)
     grad.addColorStop(0, color)
-    grad.addColorStop(1, alt)
+    grad.addColorStop(1, LANE_COLORS_ALT[lane])
     ctx.fillStyle = grad
-    // 圆角只取 5px 而非做成全胶囊：轨道宽了之后 half-height 圆角
-    // 在 150px 宽的条上几乎看不出，而小圆角更接近设计稿的"发光条"
-    this.roundRect(x, y - noteH / 2, w, noteH, 5)
+    this.roundRect(ctx, x, x, w, NOTE_HEIGHT, 5)
     ctx.fill()
-
-    // 高光要画在发光之上，所以先关掉阴影
     ctx.shadowBlur = 0
     ctx.fillStyle = 'rgba(255,255,255,0.4)'
-    this.roundRect(x + w * 0.05, y - noteH / 2 + 2.5, w * 0.9, 2.5, 1.25)
+    this.roundRect(ctx, x + w * 0.05, x + 2.5, w * 0.9, 2.5, 1.25)
     ctx.fill()
+    return sprite
+  }
 
-    ctx.restore()
+  private drawTapNote(lane: number, y: number, alpha: number) {
+    const sprite = this.sprites[lane % LANE_COLOR_COUNT]
+    const ctx = this.ctx
+    ctx.globalAlpha = alpha
+    ctx.drawImage(
+      sprite,
+      this.laneX(lane) + 5 - NOTE_MARGIN,
+      y - NOTE_HEIGHT / 2 - NOTE_MARGIN,
+      sprite.width / this.dpr,
+      sprite.height / this.dpr,
+    )
+    ctx.globalAlpha = 1
   }
 
   /**
@@ -490,28 +541,28 @@ export class Renderer {
       grad.addColorStop(1, withAlpha(color, 0.16))
 
       // 按住时整根条身发光，是"正在持续得分"最直接的反馈
-      if (holding) {
+      if (holding && this.quality === 'high') {
         ctx.shadowColor = withAlpha(color, 0.8)
         ctx.shadowBlur = 20
       }
       ctx.fillStyle = grad
-      this.roundRect(x, top, w, bottom - top, 7)
+      this.roundRect(ctx, x, top, w, bottom - top, 7)
       ctx.fill()
       ctx.shadowBlur = 0
 
       // 两侧亮边：给条身明确的轮廓，避免在深背景上糊成一团
       ctx.strokeStyle = withAlpha(color, holding ? 1 : 0.8)
       ctx.lineWidth = 1.75
-      this.roundRect(x, top, w, bottom - top, 7)
+      this.roundRect(ctx, x, top, w, bottom - top, 7)
       ctx.stroke()
     }
 
     // 尾端横杠：明确标出"按到这里就能松手"
     if (tailY > this.stageTop - noteH && tailY < this.stageBottom + noteH) {
       ctx.shadowColor = withAlpha(color, 0.9)
-      ctx.shadowBlur = 10
+      ctx.shadowBlur = this.quality === 'high' ? 10 : 0
       ctx.fillStyle = withAlpha(color, 0.98)
-      this.roundRect(x - 1.5, tailY - 3, w + 3, 6, 3)
+      this.roundRect(ctx, x - 1.5, tailY - 3, w + 3, 6, 3)
       ctx.fill()
       ctx.shadowBlur = 0
     }
@@ -520,10 +571,7 @@ export class Renderer {
 
     // 头部方块：与单击音符同款，玩家一眼知道"这里要按下"
     if (!note.resolved && headY > this.stageTop - noteH && headY < this.stageBottom + noteH) {
-      ctx.save()
-      if (broken) ctx.globalAlpha = 0.3
-      this.drawTapNote(note.lane, headY, noteH, false)
-      ctx.restore()
+      this.drawTapNote(note.lane, headY, broken ? 0.3 : 1)
     }
   }
 
@@ -538,6 +586,7 @@ export class Renderer {
     const lw = this.laneWidth
     const duration = 0.3
 
+    if (!this.effects.length) return
     this.effects = this.effects.filter(
       (e) => currentTime >= e.startTime && currentTime - e.startTime < duration,
     )
@@ -564,13 +613,24 @@ export class Renderer {
       // 判定线上的横向光爆
       ctx.globalAlpha = 1 - ease
       ctx.shadowColor = withAlpha(color, 0.95)
-      ctx.shadowBlur = 24
+      ctx.shadowBlur = this.quality === 'high' ? 24 : 0
       ctx.fillStyle = withAlpha(color, 0.9)
       const flashH = 7 * (1 - ease) + 2
-      this.roundRect(this.laneX(e.lane) + lw * 0.06, y - flashH / 2, lw * 0.88, flashH, flashH / 2)
+      this.roundRect(
+        ctx,
+        this.laneX(e.lane) + lw * 0.06,
+        y - flashH / 2,
+        lw * 0.88,
+        flashH,
+        flashH / 2,
+      )
       ctx.fill()
       ctx.shadowBlur = 0
 
+      if (this.quality === 'low') {
+        ctx.restore()
+        continue
+      }
       // 扩散光环
       ctx.globalAlpha = (1 - ease) * 0.7
       ctx.strokeStyle = color
@@ -631,7 +691,7 @@ export class Renderer {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.shadowColor = withAlpha(color, 0.8)
-    ctx.shadowBlur = 14
+    ctx.shadowBlur = this.quality === 'high' ? 14 : 0
     ctx.fillStyle = color
     ctx.font = '700 19px "Rajdhani", system-ui, sans-serif'
     ctx.letterSpacing = '3px'
@@ -649,8 +709,14 @@ export class Renderer {
     ctx.restore()
   }
 
-  private roundRect(x: number, y: number, w: number, h: number, r: number) {
-    const { ctx } = this
+  private roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ) {
     const rr = Math.min(r, w / 2, h / 2)
     ctx.beginPath()
     ctx.moveTo(x + rr, y)

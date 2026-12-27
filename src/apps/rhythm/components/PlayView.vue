@@ -7,10 +7,14 @@
 //   居中一条窄跑道（Canvas 内部自己算居中，见 renderer.stageMetrics）
 //   底部键位胶囊，横向位置与轨道严格对齐
 //   左下倍率、右下时间码
-import { ref, onMounted, onUnmounted, onBeforeUnmount, computed, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, onBeforeUnmount, computed, nextTick, watch } from 'vue'
 import { ArrowLeft, Maximize, Minimize, Pause, Play, RotateCcw } from '@lucide/vue'
 import { formatClock } from '@/utils/common'
 import { Game } from '../core/game'
+import Collapse from '@/components/common/Collapse.vue'
+import DisplaySettings from './DisplaySettings.vue'
+import { DEFAULT_LANE_WIDTH } from '../core/renderer'
+import type { FrameLimit, Quality } from '../core/display'
 import { rankOf, averageError, comboMultiplier, type JudgeStats } from '../core/judge-engine'
 import type { Beatmap } from '../core/beatmap'
 import { LANE_COLORS } from '../core/theme'
@@ -42,11 +46,19 @@ const emit = defineEmits<{
   ]
 }>()
 
+const quality = defineModel<Quality>('quality', { required: true })
+const frameLimit = defineModel<FrameLimit>('frameLimit', { required: true })
+const showFps = defineModel<boolean>('showFps', { required: true })
+const fps = ref<number | null>(null)
+const backdropRef = ref<HTMLCanvasElement | null>(null)
+// 两个画布、触控热区和键帽共用居中容器，宽屏两侧不分配画布像素。
+const stripWidth = Math.ceil((DEFAULT_LANE_WIDTH * props.beatmap.lanes) / 0.94) + 32
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const rootRef = ref<HTMLElement | null>(null)
 const stage = ref<'playing' | 'result'>('playing')
 const stats = ref<JudgeStats | null>(null)
 const progress = ref(0)
+let lastProgressAt = -Infinity
 const accuracy = ref(100)
 /** 暂停中（切后台自动触发，或玩家手动触发） */
 const paused = ref(false)
@@ -68,6 +80,10 @@ const missWindows = ref<Array<{ time: number; count: number }>>([])
 const stageBox = ref({ x: 0, width: 0, laneWidth: 0 })
 
 let game: Game | null = null
+watch([quality, frameLimit, showFps], ([quality, frameLimit, showFps]) => {
+  fps.value = null
+  game?.setDisplay({ quality, frameLimit, showFps })
+})
 let resizeObserver: ResizeObserver | null = null
 
 const keysByLaneCount = ['', 'f', 'fj', 'dfj', 'dfjk', 'df jk', 'sdfjkl', 'sdf jkl', 'asdfjkl;']
@@ -161,6 +177,9 @@ function buildGame() {
     props.beatmap,
     canvasRef.value,
     {
+      onFps: (value) => {
+        fps.value = value
+      },
       onPress: (lane, pressed) => {
         if (pressed) pressedLanes.value.add(lane)
         else pressedLanes.value.delete(lane)
@@ -170,12 +189,12 @@ function buildGame() {
         accuracy.value = game?.accuracy ?? 100
       },
       onFrame: (t, s) => {
-        // clamp 下界：lead-in 期间 t 是负值，直接算会让进度条反向
-        progress.value =
-          props.beatmap.duration > 0
-            ? Math.max(0, Math.min(100, (t / props.beatmap.duration) * 100))
-            : 0
-        elapsed.value = Math.max(0, Math.min(t, props.beatmap.duration))
+        // 进度条交给合成层插值，避免跟着每帧重建轨道热区和键帽。
+        if (t < lastProgressAt || t - lastProgressAt >= 0.1 || t >= props.beatmap.duration) {
+          lastProgressAt = t
+          elapsed.value = Math.max(0, Math.min(t, props.beatmap.duration))
+          progress.value = elapsed.value / props.beatmap.duration
+        }
         if (stats.value?.resolved !== s.resolved || stats.value?.combo !== s.combo) {
           stats.value = { ...s, errors: s.errors }
           accuracy.value = game?.accuracy ?? 100
@@ -199,17 +218,23 @@ function buildGame() {
           weakSegment: weakestSegment(),
         })
       },
-      onPause: () => {
+      onPause: (at) => {
+        elapsed.value = at
         pointers.clear()
         pressedLanes.value.clear()
         paused.value = true
       },
       onResume: () => {
+        fps.value = null
         paused.value = false
       },
     },
     {
       keys: KEYS,
+      backdrop: backdropRef.value ?? undefined,
+      quality: quality.value,
+      frameLimit: frameLimit.value,
+      showFps: showFps.value,
       userOffset: props.userOffset,
       approachTime: props.approachTime,
       // 触屏设备把判定线压得更低：底部没有键位排挡着，判定线越低
@@ -224,6 +249,8 @@ function buildGame() {
 async function startGame() {
   pointers.clear()
   pressedLanes.value.clear()
+  fps.value = null
+  lastProgressAt = -Infinity
   stage.value = 'playing'
   paused.value = false
   await nextTick()
@@ -324,6 +351,7 @@ function onLaneUp(event: PointerEvent) {
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  if (paused.value && event.target instanceof HTMLButtonElement) return
   if (event.repeat || event.code !== 'Space' || stage.value !== 'playing' || KEYS.includes(' '))
     return
   event.preventDefault()
@@ -361,7 +389,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="play-root">
+  <div ref="rootRef" class="play-root" :style="{ '--strip-width': stripWidth + 'px' }">
     <header class="hud">
       <div class="hud-left">
         <button class="exit-btn" @click="quit"><ArrowLeft :size="16" />退出</button>
@@ -396,7 +424,7 @@ onUnmounted(() => {
             <Minimize v-if="isFullscreen" :size="15" /><Maximize v-else :size="15" />
           </button>
         </div>
-        <div class="song-progress"><i :style="{ width: progress + '%' }" /></div>
+        <div class="song-progress"><i :style="{ transform: 'scaleX(' + progress + ')' }" /></div>
         <span class="song-meta"
           >{{ difficulty }}
           <template v-if="beatmap.bpm">· {{ Number(beatmap.bpm.toFixed(1)) }} BPM</template></span
@@ -405,26 +433,36 @@ onUnmounted(() => {
     </header>
 
     <div class="stage-wrap">
-      <canvas ref="canvasRef" class="stage" />
+      <div class="stage-strip">
+        <canvas ref="backdropRef" class="stage" aria-hidden="true" />
+        <canvas ref="canvasRef" class="stage" />
 
-      <!-- 触屏轨道热区：宽度与 Canvas 里的轨道对齐，否则点不准 -->
-      <div class="touch-lanes">
-        <div
-          v-for="i in beatmap.lanes"
-          :key="i"
-          class="touch-lane"
-          :style="laneStyle(i - 1)"
-          @pointerdown.prevent="onLaneDown(i - 1, $event)"
-          @pointerup="onLaneUp"
-          @pointercancel="onLaneUp"
-          @lostpointercapture="onLaneUp"
-        />
+        <!-- 触屏轨道热区：宽度与 Canvas 里的轨道对齐，否则点不准 -->
+        <div class="touch-lanes">
+          <div
+            v-for="i in beatmap.lanes"
+            :key="i"
+            class="touch-lane"
+            :style="laneStyle(i - 1)"
+            @pointerdown.prevent="onLaneDown(i - 1, $event)"
+            @pointerup="onLaneUp"
+            @pointercancel="onLaneUp"
+            @lostpointercapture="onLaneUp"
+          />
+        </div>
       </div>
-
+      <span v-if="showFps && stage === 'playing' && !paused" class="fps">{{ fps ?? '—' }} FPS</span>
       <div v-if="stage === 'playing' && paused" class="overlay">
         <p class="eyebrow">PAUSED</p>
         <h2>已暂停</h2>
         <p class="tiny">{{ timeCode }}</p>
+        <Collapse class="pause-display" title="画质与帧率">
+          <DisplaySettings
+            v-model:quality="quality"
+            v-model:frame-limit="frameLimit"
+            v-model:show-fps="showFps"
+          />
+        </Collapse>
         <button class="cta" @click="resumeGame"><Play :size="16" />继续演奏</button>
         <div class="result-actions">
           <button class="ghost" @click="retry">重新开始</button>
@@ -667,7 +705,8 @@ onUnmounted(() => {
   border-radius: 2px;
   background: linear-gradient(90deg, #ff2e63, #00e5ff);
   box-shadow: 0 0 10px rgba(0, 229, 255, 0.55);
-  transition: width 0.12s linear;
+  transform-origin: left;
+  transition: transform 0.1s linear;
 }
 .song-meta {
   font-size: var(--font-size-meta);
@@ -682,6 +721,30 @@ onUnmounted(() => {
   z-index: 2;
   flex: 1;
   min-height: 0;
+}
+.stage-strip,
+.keypad-inner {
+  position: absolute;
+  inset: 0;
+  max-width: var(--strip-width);
+  margin-inline: auto;
+}
+.fps {
+  position: absolute;
+  top: 9px;
+  left: 12px;
+  padding: 3px 8px;
+  color: #8af4e4;
+  background: #070610bd;
+  border-radius: 6px;
+  font:
+    600 12px ui-monospace,
+    monospace;
+  pointer-events: none;
+}
+.pause-display {
+  flex: none;
+  width: min(100%, 460px);
 }
 .stage {
   position: absolute;
@@ -707,10 +770,6 @@ onUnmounted(() => {
   z-index: 3;
   height: 78px;
   flex: none;
-}
-.keypad-inner {
-  position: absolute;
-  inset: 0;
 }
 .keycap {
   position: absolute;
