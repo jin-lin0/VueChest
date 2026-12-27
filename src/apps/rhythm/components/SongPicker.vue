@@ -110,7 +110,7 @@ function drop(event: DragEvent) {
   display: grid;
   gap: 14px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--font-size-body);
   grid-template-columns: minmax(0, 1fr);
 }
 button {
@@ -146,7 +146,7 @@ button {
   border: none;
   background: none;
   font: inherit;
-  font-size: 16px;
+  font-size: var(--font-size-body-lg);
 }
 .search-input::placeholder {
   color: #908ca6;
@@ -180,11 +180,11 @@ button {
   cursor: pointer;
 }
 .drop b {
-  font-size: 16px;
+  font-size: var(--font-size-title);
   color: #f5f2ff;
 }
 .drop small {
-  font-size: 13px;
+  font-size: var(--font-size-meta);
 }
 .drop svg {
   color: #bfadff;
@@ -222,7 +222,7 @@ button {
 .test b {
   color: #f4f3ff;
   margin-right: auto;
-  font-size: 15px;
+  font-size: var(--font-size-body-lg);
 }
 .test svg:first-child {
   color: var(--aqua);
@@ -245,7 +245,7 @@ button {
 }
 .songs span {
   max-width: 40%;
-  font-size: 13px;
+  font-size: var(--font-size-meta);
 }
 .songs b,
 .songs span {

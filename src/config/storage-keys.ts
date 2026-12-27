@@ -57,6 +57,7 @@ export const STORAGE_KEYS = {
   RHYTHM_SOURCE: 'games:rhythm:source',
   RHYTHM_SCORES: 'games:rhythm:scores',
   SURVIVOR_BEST_SCORE: 'games:survivor:best-score',
+  SURVIVOR_CODEX: 'games:survivor:codex',
   SURVIVOR_SOUND: 'games:survivor:sound',
   // docs
   DOCS_WIDTH: 'docs:width',

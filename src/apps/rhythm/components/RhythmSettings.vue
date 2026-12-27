@@ -100,12 +100,12 @@ output {
   width: 60px;
   text-align: right;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-meta);
   font-variant-numeric: tabular-nums;
 }
 button {
   font: inherit;
-  font-size: 14px;
+  font-size: var(--font-size-control);
   padding: 9px 20px;
   cursor: pointer;
   border-radius: 10px;

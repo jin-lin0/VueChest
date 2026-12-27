@@ -149,7 +149,7 @@ button:hover {
   filter: brightness(1.12);
 }
 time {
-  font-size: 13px;
+  font-size: var(--font-size-meta);
   font-weight: 650;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -161,7 +161,7 @@ time span {
   margin-left: auto;
 }
 .choices :deep(button) {
-  font-size: 12px;
+  font-size: var(--font-size-small);
   min-width: 40px;
   padding: 0 7px;
 }

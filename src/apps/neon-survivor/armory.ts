@@ -1,0 +1,218 @@
+import { angleTo, compactInPlace, distanceSquared, pointAt, STEP, TAU } from './arena'
+import type { SurvivorRun } from './run'
+import type { Bullet, Enemy, Vector } from './types'
+import { weapons } from './upgrades'
+
+function nearest(run: SurvivorRun, from: Vector, range: number, exclude?: Enemy[]) {
+  let closest: Enemy | undefined
+  let min = range * range
+  for (const e of run.enemies) {
+    if (e.hp <= 0 || exclude?.includes(e)) continue
+    const d = distanceSquared(e, from)
+    if (d < min) {
+      min = d
+      closest = e
+    }
+  }
+  return closest
+}
+
+export class Armory {
+  readonly blades: Vector[] = []
+  private rotation = 0
+  private timers = { main: 0, arc: 0, frost: 0, missile: 0, laser: 0 }
+
+  fire(run: SurvivorRun) {
+    const { player: p, input, build } = run
+    const target = nearest(run, p, 520)
+    const manual = input.firing || input.keys.has('j')
+    const stick = Math.hypot(input.aimStick.x, input.aimStick.y) > 0.22
+    if (stick) p.angle = Math.atan2(input.aimStick.y, input.aimStick.x)
+    else if (manual) p.angle = angleTo(p, input.pointer)
+    else if (target) p.angle = angleTo(p, target)
+    const tick =
+      STEP * (1 + 0.15 * build.level('haste') + 0.45 * build.level('drain')) * (p.overdrive ? 2 : 1)
+    const ready = (key: keyof typeof this.timers, interval: number, trigger: boolean) => {
+      this.timers[key] -= tick
+      if (this.timers[key] > 0) return false
+      if (trigger) this.timers[key] += interval
+      else this.timers[key] = 0
+      return trigger
+    }
+    if (ready('main', 1 / 5.4, !!target || manual || stick)) {
+      const count = 1 + build.level('burst') + 2 * build.level('recoil')
+      for (let i = 0; i < count; i++) {
+        const angle = p.angle + (i - (count - 1) / 2) * 0.085
+        run.bullets.push({
+          ...pointAt(p, angle, 18),
+          vx: Math.cos(angle) * 870,
+          vy: Math.sin(angle) * 870,
+          radius: 5 * (1 + build.level('pierce') * 0.25),
+          life: 1.05,
+          damage: 22,
+          pierce: build.level('pierce'),
+          color: p.overdrive ? '#ffcd66' : '#7afcff',
+          enemy: false,
+        })
+      }
+      run.sound('shoot')
+    }
+    if (build.level('blade')) this.orbit(run, tick)
+    if (build.level('arc') && ready('arc', 1.25, !!target)) {
+      this.chain(run)
+      if (build.evolved('arc')) this.chain(run)
+    }
+    if (build.level('missile') && ready('missile', 2, !!target)) this.launch(run)
+    if (
+      build.level('laser') &&
+      ready('laser', 3 - 0.5 * build.level('laser'), !!target) &&
+      target
+    ) {
+      const angle = angleTo(p, target)
+      this.beam(run, angle)
+      if (build.evolved('laser')) this.beam(run, angle + Math.PI / 2)
+    }
+    const frost = build.level('frost')
+    const radius = 130 + frost * 35
+    if (frost && ready('frost', 3.1, !!target && distanceSquared(p, target) <= radius ** 2)) {
+      for (const e of run.enemies) {
+        if (distanceSquared(p, e) <= (radius + e.radius) ** 2 && e.kind !== 'boss')
+          e.frozen = 0.6 + 0.2 * frost
+      }
+      run.explode(p, radius, 36 + frost * 18, weapons.frost.color)
+    }
+  }
+
+  private orbit(run: SurvivorRun, tick: number) {
+    const { build, player: p } = run
+    const n = build.level('blade') + 1
+    const evolved = build.evolved('blade')
+    this.rotation += tick * 3.8
+    this.blades.length = 0
+    for (let i = 0; i < n; i++) {
+      const a = this.rotation + (TAU * i) / n
+      this.blades.push(pointAt(p, a, 91))
+      if (evolved) this.blades.push(pointAt(p, -a, 148))
+    }
+    for (const e of run.enemies) {
+      if (e.hp <= 0 || e.bladeTimer > 0 || distanceSquared(e, p) > 240 ** 2) continue
+      if (this.blades.some((b) => distanceSquared(e, b) < (e.radius + 18) ** 2)) {
+        e.bladeTimer = 0.19
+        run.hit(e, 28 + n * 10, weapons.blade.color)
+      }
+    }
+  }
+
+  private chain(run: SurvivorRun) {
+    const n = run.build.level('arc')
+    const hits: Enemy[] = []
+    let from: Vector = run.player
+    for (let i = 0; i < n + 2; i++) {
+      const e = nearest(run, from, i === 0 ? 520 : 245, hits)
+      if (!e) break
+      hits.push(e)
+      run.pulses.push({
+        x: from.x,
+        y: from.y,
+        end: { x: e.x, y: e.y },
+        life: 0.21,
+        radius: 0,
+        color: weapons.arc.color,
+      })
+      run.hit(e, 29 + 12 * n, weapons.arc.color)
+      from = e
+    }
+  }
+
+  private beam(run: SurvivorRun, angle: number) {
+    const from = pointAt(run.player, angle, -700)
+    const end = pointAt(run.player, angle, 700)
+    run.pulses.push({ ...from, end, life: 0.26, radius: 0, color: weapons.laser.color, beam: true })
+    for (const e of run.enemies) {
+      const dx = e.x - run.player.x,
+        dy = e.y - run.player.y
+      if (
+        Math.abs(dx * Math.cos(angle) + dy * Math.sin(angle)) < 700 &&
+        Math.abs(dx * Math.sin(angle) - dy * Math.cos(angle)) < e.radius + 11
+      ) {
+        run.hit(e, 75 + 25 * run.build.level('laser'), weapons.laser.color)
+      }
+    }
+  }
+
+  private launch(run: SurvivorRun) {
+    const { player: p, build } = run
+    const targets: Enemy[] = []
+    const count = build.level('missile') + 1
+    for (let i = 0; i < count; i++) {
+      const target = nearest(run, p, 520, targets) ?? targets[0]
+      if (!target) return
+      targets.push(target)
+      const angle = p.angle + (i - (count - 1) / 2) * 0.65
+      run.bullets.push({
+        ...pointAt(p, angle, 18),
+        vx: Math.cos(angle) * 470,
+        vy: Math.sin(angle) * 470,
+        radius: 7,
+        life: 2.5,
+        damage: 55,
+        pierce: 0,
+        color: weapons.missile.color,
+        enemy: false,
+        missile: true,
+        target,
+      })
+    }
+  }
+
+  updateBullets(run: SurvivorRun) {
+    const intercept = run.build.evolved('blade')
+    for (const b of run.bullets) {
+      if (run.phase !== 'playing') return
+      b.life -= STEP
+      if (b.life <= 0) continue
+      if (b.missile) this.guide(run, b)
+      b.x += b.vx * STEP
+      b.y += b.vy * STEP
+      if (b.enemy) {
+        if (intercept && this.blades.some((v) => distanceSquared(b, v) < (b.radius + 16) ** 2)) {
+          b.life = 0
+          run.burst(b, weapons.blade.color, 4, 120)
+        } else if (distanceSquared(b, run.player) < (b.radius + run.player.radius) ** 2) {
+          b.life = 0
+          run.hurt(b.damage)
+        }
+        continue
+      }
+      for (const e of run.enemies) {
+        if (e.hp <= 0 || distanceSquared(b, e) > (b.radius + e.radius) ** 2 || b.hits?.includes(e))
+          continue
+        if (b.missile) {
+          run.explode(b, 93, b.damage, b.color)
+          if (run.build.evolved('missile')) {
+            for (let i = 0; i < 3; i++) run.explode(pointAt(b, (i * TAU) / 3, 70), 85, 22, b.color)
+          }
+        } else {
+          run.hit(e, b.damage, b.color)
+        }
+        if (b.pierce-- <= 0) {
+          b.life = 0
+          break
+        }
+        // 穿透弹在一个碰撞体内可能停留多帧，每个目标只计算一次伤害。
+        b.hits ??= []
+        b.hits.push(e)
+      }
+    }
+    compactInPlace(run.bullets, (b) => b.life > 0)
+  }
+
+  private guide(run: SurvivorRun, b: Bullet) {
+    if (!b.target || b.target.hp <= 0) b.target = nearest(run, b, 600)
+    if (!b.target) return
+    const angle = angleTo(b, b.target)
+    const inertia = b.life > 2.34 ? 0.88 : 0.42
+    b.vx = b.vx * inertia + Math.cos(angle) * 580 * (1 - inertia)
+    b.vy = b.vy * inertia + Math.sin(angle) * 580 * (1 - inertia)
+  }
+}

@@ -24,13 +24,12 @@ import { loadRacingSave } from '@/apps/racing/storage'
 import { loadSettings as loadRhythmSettings } from '@/apps/rhythm/core/settings'
 import {
   dailyChallenge,
-  exportGameArchive,
-  importGameArchive,
   isDailyChallengeComplete,
   loadGameProfile,
   type GameCenterProfile,
   type GameId,
 } from './profile'
+import { exportGameArchive, importGameArchive } from './archive'
 
 defineOptions({ name: 'GameCenterView' })
 
@@ -67,8 +66,8 @@ const games: GameCard[] = [
     id: 'neon-survivor',
     name: '星渊幸存者',
     route: '/neon-survivor',
-    description: '六分钟双摇杆生存射击与随机强化',
-    meta: ['触屏控制', '三阶段 Boss', '随机构筑'],
+    description: '自由搭配武器，争夺补给或挑战裂隙',
+    meta: ['自动射击', '三阶段 Boss', '武器进化'],
     tone: 'violet',
     icon: Crosshair,
   },

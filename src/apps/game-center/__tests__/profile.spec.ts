@@ -9,13 +9,8 @@ vi.mock('@/lib/storage', () => ({
   setStorage: (key: string, value: unknown) => mocks.storage.set(key, value),
 }))
 
-import {
-  applyGameResult,
-  dailyChallenge,
-  exportGameArchive,
-  importGameArchive,
-  normalizeGameProfile,
-} from '../profile'
+import { applyGameResult, dailyChallenge, normalizeGameProfile } from '../profile'
+import { exportGameArchive, importGameArchive } from '../archive'
 
 beforeEach(() => mocks.storage.clear())
 
@@ -56,6 +51,7 @@ describe('game center profile', () => {
     mocks.storage.set(STORAGE_KEYS.RHYTHM_SETTINGS, { noteSpeed: 1.2 })
     mocks.storage.set(STORAGE_KEYS.SURVIVOR_BEST_SCORE, 50_000)
     mocks.storage.set(STORAGE_KEYS.SURVIVOR_SOUND, false)
+    mocks.storage.set(STORAGE_KEYS.SURVIVOR_CODEX, ['arc', 'shock'])
 
     const archive = exportGameArchive()
     expect(archive.version).toBe(2)
@@ -72,6 +68,7 @@ describe('game center profile', () => {
     })
     expect(mocks.storage.get(STORAGE_KEYS.RHYTHM_SETTINGS)).toEqual({ noteSpeed: 1.2 })
     expect(mocks.storage.get(STORAGE_KEYS.SURVIVOR_SOUND)).toBe(false)
+    expect(mocks.storage.get(STORAGE_KEYS.SURVIVOR_CODEX)).toEqual(['arc', 'shock'])
   })
 
   it('rejects the removed mixed-storage archive format', () => {

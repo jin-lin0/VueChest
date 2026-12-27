@@ -9,7 +9,7 @@ export interface RhythmSource {
 }
 
 export const RANKING_LIMIT = 100
-export type RankingMode = 'plays' | 'score' | 'local'
+export type RankingMode = 'plays' | 'local'
 export type PlayCounts = Pick<JudgeStats, 'perfect' | 'great' | 'good' | 'miss' | 'skipped'>
 
 export interface RankingRow {
@@ -17,26 +17,23 @@ export interface RankingRow {
   title: string
   artist: string
   plays: number
-  bestScore: number
   source?: RhythmSource
 }
 
-export async function fetchRanking(
-  sort: Exclude<RankingMode, 'local'>,
-  signal: AbortSignal,
-): Promise<RankingRow[]> {
-  type Song = RhythmSource & { plays: number; bestScore: number }
-  const { data } = await api.get<{ data: Song[] }>('/api/rhythm/ranking?sort=' + sort, {
+export type LocalRankingRow = RankingRow & { bestScore: number }
+
+export async function fetchRanking(signal: AbortSignal): Promise<RankingRow[]> {
+  type Song = RhythmSource & { plays: number }
+  const { data } = await api.get<{ data: Song[] }>('/api/rhythm/ranking', {
     auth: false,
     timeoutMs: 8000,
     signal,
   })
-  return data.slice(0, RANKING_LIMIT).map(({ id, title, artist, plays, bestScore }) => ({
+  return data.slice(0, RANKING_LIMIT).map(({ id, title, artist, plays }) => ({
     key: id,
     title,
     artist,
     plays,
-    bestScore,
     source: { id, title, artist },
   }))
 }
@@ -52,8 +49,8 @@ export function submitPlay(id: string, songId: string, total: number, counts: Pl
 }
 
 /** 本机成绩保留原有的歌曲分组；旧记录没有曲库 ID，仅展示，避免误选同名曲目。 */
-export function localRanking(scores: RhythmScoreRecord[]): RankingRow[] {
-  const songs = new Map<string, RankingRow>()
+export function localRanking(scores: RhythmScoreRecord[]): LocalRankingRow[] {
+  const songs = new Map<string, LocalRankingRow>()
   for (const score of scores) {
     const key = score.songId
     const row = songs.get(key)

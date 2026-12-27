@@ -57,7 +57,7 @@ vi.mock('../components/PlayView.vue', () => ({
   }),
 }))
 
-const song = { id: '42', title: '测试曲目', artist: '测试歌手', bestScore: 700000, plays: 1 }
+const song = { id: '42', title: '测试曲目', artist: '测试歌手', plays: 1 }
 let app: App | undefined
 afterEach(() => {
   app?.unmount()
@@ -129,11 +129,15 @@ describe('曲目榜', () => {
       skipped: 0,
     })
     const choices = root.querySelectorAll<HTMLButtonElement>('.ranking .choices button')
+    expect(Array.from(choices, (button) => button.textContent?.trim())).toEqual([
+      '全站热玩',
+      '本机',
+    ])
+    expect(root.querySelector('.ranking .value')?.textContent).toBe('1 次')
+    expect(requests.mock.lastCall?.[0]).toMatch(/\/api\/rhythm\/ranking$/)
     choices[1].click()
-    await vi.waitFor(() =>
-      expect(root.querySelector('.ranking .value')?.textContent).toBe('700,000'),
-    )
-    expect(requests.mock.lastCall?.[0]).toMatch(/sort=score$/)
+    await nextTick()
+    expect(root.querySelector('.ranking .value')?.textContent).toBe('850,000')
   })
 
   it('第 100 首可以点选，右侧随最后选择自动制谱，切歌后不复用之前的音频', async () => {
@@ -176,7 +180,7 @@ describe('曲目榜', () => {
     })
     picker.dispatchEvent(new Event('change'))
     await play(root)
-    root.querySelectorAll<HTMLButtonElement>('.ranking .choices button')[2].click()
+    root.querySelectorAll<HTMLButtonElement>('.ranking .choices button')[1].click()
     await nextTick()
     expect(root.querySelector('.ranking .song')?.textContent).toContain('本地节拍.wav')
     expect(requests.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)

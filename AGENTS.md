@@ -6,6 +6,12 @@
 - 优先用清晰的字段名、按钮名称、布局和控件状态表达操作。保留必要的校验错误、操作结果、风险确认和无障碍标签，提示尽量简短并在相关操作发生时出现。
 - 交付前检查新增文案，删掉重复界面信息或只解释功能如何工作的句子。用户明确要求的说明按需求保留。
 
+### 字号与前端验证
+
+- 修改 `src/` 下的 Vue、CSS、SCSS 时，固定字号从 `public/tokens.css` 选取。正文用 `var(--font-size-body)`，按钮和表单用 `var(--font-size-control)`，辅助信息用 `var(--font-size-meta)`，标题用 `var(--font-size-title)` 或 `var(--font-size-heading)`。
+- `font-size` 和 `font` 简写都不要硬编码 px 或 rem 字号。SVG 文字也使用字号变量。确实需要随视口变化的展示文字可以用 `font-size: clamp(...)`。不要用计算式绕过检查。
+- 改动样式后先跑 `pnpm exec vitest run src/styles/__tests__/typography-tokens.spec.ts`。局部测试只用于快速反馈，前端改动交付前运行完整的 `pnpm test`，并明确说明实际通过的范围。构建和类型检查不包含单测。
+
 ### 一次性脚本清理
 
 - 为当前任务编写的数据库结构同步、数据回填、批量修复、导入导出及其他一次性脚本，优先放在项目外的临时目录。

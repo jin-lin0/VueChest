@@ -34,7 +34,7 @@ export function useRhythmRanking(scores: Ref<RhythmScoreRecord[]>) {
     const request = pending.start()
     loading.value = true
     try {
-      const data = await fetchRanking(mode.value, request.signal)
+      const data = await fetchRanking(request.signal)
       if (request.isCurrent()) online.value = data
     } catch {
       if (request.isCurrent()) failed.value = true

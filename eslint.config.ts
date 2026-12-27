@@ -2,7 +2,7 @@ import { globalIgnores } from 'eslint/config'
 import { defineConfigWithVueTs, vueTsConfigs } from '@vue/eslint-config-typescript'
 import pluginVue from 'eslint-plugin-vue'
 import skipFormatting from '@vue/eslint-config-prettier/skip-formatting'
-
+import { styleTypographyProcessor, vueTypographyRule } from './scripts/typography-tokens'
 
 export default defineConfigWithVueTs(
   {
@@ -20,6 +20,15 @@ export default defineConfigWithVueTs(
   pluginVue.configs['flat/essential'],
   vueTsConfigs.recommended,
   skipFormatting,
+  {
+    files: ['src/**/*.vue'],
+    plugins: { vuechest: { rules: { 'typography-tokens': vueTypographyRule } } },
+    rules: { 'vuechest/typography-tokens': 'error' },
+  },
+  {
+    files: ['src/**/*.{css,scss}'],
+    processor: styleTypographyProcessor,
+  },
   {
     files: ['src/**/*.{ts,tsx,vue}'],
     rules: {

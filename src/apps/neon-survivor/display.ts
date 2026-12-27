@@ -1,0 +1,63 @@
+import {
+  Zap,
+  Orbit,
+  Rocket,
+  Snowflake,
+  ScanLine,
+  ScanEye,
+  Shield,
+  Flame,
+  Magnet,
+  Gauge,
+  ChevronsUp,
+  MoveRight,
+  HeartPulse,
+  FastForward,
+  Wrench,
+  Skull,
+  Feather,
+  Infinity as InfinityIcon,
+  Radio,
+  HeartHandshake,
+  Gem,
+  BicepsFlexed,
+  Droplets,
+  Eclipse,
+  Sun,
+  Target,
+} from '@lucide/vue'
+import type { Upgrade } from './upgrades'
+
+export const icons = {
+  arc: Zap,
+  blade: Orbit,
+  missile: Rocket,
+  frost: Snowflake,
+  laser: ScanLine,
+  crit: ScanEye,
+  armor: Shield,
+  power: Flame,
+  magnet: Magnet,
+  haste: Gauge,
+  burst: ChevronsUp,
+  pierce: MoveRight,
+  vitality: HeartPulse,
+  dash: FastForward,
+  repair: Wrench,
+  sacrifice: Skull,
+  rebirth: Feather,
+  engine: InfinityIcon,
+  shock: Radio,
+  harvest: HeartHandshake,
+  glass: Gem,
+  recoil: BicepsFlexed,
+  drain: Droplets,
+  void: Eclipse,
+  fury: Sun,
+  focus: Target,
+} satisfies Record<Upgrade, typeof Zap>
+
+export function formatTime(seconds: number) {
+  const value = Math.max(0, Math.floor(seconds))
+  return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`
+}

@@ -747,7 +747,7 @@ onUnmounted(() => {
   background: #070610bd;
   border-radius: 6px;
   font:
-    600 12px ui-monospace,
+    600 var(--font-size-meta) ui-monospace,
     monospace;
   pointer-events: none;
 }
@@ -1096,7 +1096,7 @@ onUnmounted(() => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     width: min(100%, 380px);
     gap: 2px 14px;
-    font-size: 12px;
+    font-size: var(--font-size-small);
   }
   .breakdown div {
     gap: 5px;
@@ -1184,7 +1184,7 @@ onUnmounted(() => {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .rank {
-    font-size: 42px;
+    font-size: var(--font-size-8xl);
   }
   .result {
     gap: 4px;

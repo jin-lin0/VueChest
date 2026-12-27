@@ -3,13 +3,14 @@ import { RefreshCw, Trophy } from '@lucide/vue'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import {
   RANKING_LIMIT,
+  type LocalRankingRow,
   type RankingMode,
   type RankingRow,
   type RhythmSource,
 } from '../core/ranking'
 
 defineProps<{
-  rows: RankingRow[]
+  rows: (RankingRow | LocalRankingRow)[]
   loading: boolean
   failed: boolean
   selectedId: string | null
@@ -19,7 +20,6 @@ const mode = defineModel<RankingMode>({ required: true })
 const emit = defineEmits<{ select: [source: RhythmSource]; refresh: [] }>()
 const options = [
   { value: 'plays', label: '全站热玩' },
-  { value: 'score', label: '全站高分' },
   { value: 'local', label: '本机' },
 ] as const
 </script>
@@ -65,7 +65,7 @@ const options = [
             ><small v-if="row.artist">{{ row.artist }}</small>
           </span>
           <span class="value">{{
-            mode === 'plays' ? row.plays.toLocaleString() + ' 次' : row.bestScore.toLocaleString()
+            'bestScore' in row ? row.bestScore.toLocaleString() : row.plays.toLocaleString() + ' 次'
           }}</span>
         </button>
       </li>
@@ -96,11 +96,11 @@ header svg {
   color: #72efe2;
 }
 h2 {
-  font-size: 18px;
+  font-size: var(--font-size-heading);
   line-height: 1.2;
 }
 strong {
-  font-size: 12px;
+  font-size: var(--font-size-meta);
   font-weight: 750;
   letter-spacing: 0.11em;
   color: #72efe2;
@@ -133,11 +133,11 @@ button:focus-visible {
 .choices :deep(button) {
   min-width: 0;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--font-size-small);
   padding: 0 4px;
 }
 .message {
-  font-size: 13px;
+  font-size: var(--font-size-small);
   color: #ddd8f4;
   margin-top: 14px;
   text-align: center;
@@ -174,7 +174,7 @@ ol {
 }
 .number {
   color: #a39bbb;
-  font-size: 13px;
+  font-size: var(--font-size-meta);
   font-weight: 700;
   font-style: italic;
 }
@@ -200,15 +200,15 @@ li:nth-child(3) .number {
   white-space: nowrap;
 }
 .track b {
-  font-size: 14px;
+  font-size: var(--font-size-body);
   font-weight: 600;
 }
 .track small {
-  font-size: 11px;
+  font-size: var(--font-size-meta);
   color: #b5afcb;
 }
 .value {
-  font-size: 13px;
+  font-size: var(--font-size-small);
   color: #85efdf;
   font-weight: 600;
 }

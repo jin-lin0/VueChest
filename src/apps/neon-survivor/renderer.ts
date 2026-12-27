@@ -1,147 +1,284 @@
-import type {
-  Bullet,
-  Enemy,
-  FloatingText,
-  GameInput,
-  Particle,
-  Pickup,
-  Player,
-  Star,
-  Vector,
-} from './types'
+import { BEACON_RADIUS, CAPTURE_TIME, TAU, WORLD_HEIGHT, WORLD_WIDTH, clamp } from './arena'
+import type { SurvivorRun } from './run'
+import type { Enemy, Star, Vector } from './types'
 
-const TAU = Math.PI * 2
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
-const randomBetween = (min: number, max: number) => min + Math.random() * (max - min)
-
-export interface NeonRenderFrame {
-  ctx: CanvasRenderingContext2D
-  width: number
-  height: number
-  dpr: number
-  worldWidth: number
-  worldHeight: number
-  camera: Vector
-  screenShake: number
-  damageFlash: number
-  vignetteGradient: CanvasGradient | null
-  elapsed: number
-  reducedEffects: boolean
-  stars: Star[]
-  pickups: Pickup[]
-  bullets: Bullet[]
-  enemies: Enemy[]
-  player: Player
-  particles: Particle[]
-  texts: FloatingText[]
-  input: GameInput
-}
-
-const renderers = new WeakMap<CanvasRenderingContext2D, FrameRenderer>()
-
-export function renderNeonFrame(frame: NeonRenderFrame) {
-  let renderer = renderers.get(frame.ctx)
-  if (!renderer) {
-    renderer = new FrameRenderer()
-    renderers.set(frame.ctx, renderer)
+export class FrameRenderer {
+  private frame!: {
+    ctx: CanvasRenderingContext2D
+    camera: Vector
+    width: number
+    height: number
+    reducedEffects: boolean
+    elapsed: number
+  } & Pick<SurvivorRun, 'player' | 'bullets' | 'pickups' | 'enemies' | 'particles' | 'texts'>
+  // 每种颜色只烘焙一次光晕。实时 shadowBlur 会让每个发光图元都产生额外的模糊绘制。
+  private readonly lights = new Map<string, HTMLCanvasElement>()
+  private light(x: number, y: number, radius: number, color: string) {
+    let image = this.lights.get(color)
+    if (!image) {
+      image = document.createElement('canvas')
+      image.width = image.height = 64
+      const paint = image.getContext('2d')!
+      const halo = paint.createRadialGradient(32, 32, 0, 32, 32, 32)
+      halo.addColorStop(0, color + 'bb')
+      halo.addColorStop(0.42, color + '55')
+      halo.addColorStop(1, color + '00')
+      paint.fillStyle = halo
+      paint.fillRect(0, 0, 64, 64)
+      this.lights.set(color, image)
+    }
+    this.ctx.drawImage(image, x - radius, y - radius, radius * 2, radius * 2)
   }
-  renderer.draw(frame)
-}
 
-class FrameRenderer {
-  private frame!: NeonRenderFrame
+  private stars: Star[] = Array.from({ length: 520 }, () => ({
+    x: Math.random() * 2280,
+    y: Math.random() * 1880,
+    layer: 0.22 + Math.random() * 0.65,
+    size: 0.45 + Math.random() * 1.15,
+    alpha: 0.18 + Math.random() * 0.6,
+  }))
+  constructor(private readonly ctx: CanvasRenderingContext2D) {}
 
-  draw(frame: NeonRenderFrame) {
-    this.frame = frame
-    const { ctx, dpr, width, height } = this.frame
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, width, height)
-    ctx.fillStyle = '#050813'
+  draw(run: SurvivorRun, width: number, height: number, scale: number, camera: Vector) {
+    const { ctx } = this
+    const { player, elapsed, reducedEffects, enemies, particles, pickups, texts, bullets } = run
+    this.frame = {
+      ctx,
+      width,
+      height,
+      camera,
+      elapsed,
+      reducedEffects,
+      player,
+      enemies,
+      particles,
+      pickups,
+      texts,
+      bullets,
+    }
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
+    ctx.fillStyle = ['#050e1e', '#090e22', '#100e21', '#160d1c'][run.encounters.stage]
     ctx.fillRect(0, 0, width, height)
-
-    const shakeX = this.frame.screenShake
-      ? randomBetween(-this.frame.screenShake, this.frame.screenShake)
-      : 0
-    const shakeY = this.frame.screenShake
-      ? randomBetween(-this.frame.screenShake, this.frame.screenShake)
-      : 0
     ctx.save()
-    ctx.translate(shakeX, shakeY)
+    const shake = run.screenShake * (reducedEffects ? 0.35 : 0.8)
+    if (shake) ctx.translate((Math.random() * 2 - 1) * shake, (Math.random() * 2 - 1) * shake)
     this.drawBackground()
+    this.drawZones(run)
     this.drawPickups()
-    this.drawBullets()
     this.drawEnemies()
+    this.drawSkills(run)
+    this.drawBullets()
     this.drawPlayer()
     this.drawParticles()
     ctx.restore()
-
-    if (this.frame.vignetteGradient) {
-      ctx.fillStyle = this.frame.vignetteGradient
-      ctx.fillRect(0, 0, width, height)
-    }
-    if (this.frame.damageFlash > 0) {
-      ctx.fillStyle = `rgba(255, 40, 93, ${this.frame.damageFlash * 0.2})`
+    for (const b of run.beacons)
+      this.marker(b, b.kind === 'rift' ? '裂隙' : '补给', b.kind === 'rift' ? '#ec93ff' : '#ffcc66')
+    const boss = run.boss
+    if (boss) this.marker(boss, '首领', '#ff6889')
+    if (run.damageFlash > 0) {
+      ctx.fillStyle = `rgba(255,39,85,${run.damageFlash * 0.23})`
       ctx.fillRect(0, 0, width, height)
     }
   }
 
   private drawBackground() {
-    const { ctx, camera, width, height, elapsed, worldWidth, worldHeight } = this.frame
-    const nebulae = [
-      { x: 650, y: 500, color: 'rgba(95, 59, 255, .15)', radius: 520 },
-      { x: 2850, y: 520, color: 'rgba(0, 229, 255, .11)', radius: 600 },
-      { x: 2650, y: 1950, color: 'rgba(255, 41, 174, .1)', radius: 650 },
-    ]
-    for (const nebula of nebulae) {
-      const x = nebula.x - camera.x
-      const y = nebula.y - camera.y
-      if (
-        x < -nebula.radius ||
-        y < -nebula.radius ||
-        x > width + nebula.radius ||
-        y > height + nebula.radius
-      ) {
-        continue
+    const { ctx, camera, width, height, elapsed } = this.frame
+    ctx.fillStyle = '#b7e0ff'
+    for (const s of this.stars) {
+      const sx = (s.x - camera.x * s.layer + 4560) % 2280,
+        sy = (s.y - camera.y * s.layer + 3760) % 1880
+      if (sx > width || sy > height) continue
+      ctx.globalAlpha = s.alpha * (0.71 + Math.sin(elapsed * s.layer + s.x) * 0.27)
+      ctx.fillRect(sx, sy, s.size, s.size)
+      if (s.size > 1.55) {
+        ctx.fillRect(sx - 3, sy, 7, 0.7)
+        ctx.fillRect(sx, sy - 3, 0.7, 7)
       }
-      const gradient = ctx.createRadialGradient(x, y, 0, x, y, nebula.radius)
-      gradient.addColorStop(0, nebula.color)
-      gradient.addColorStop(1, 'rgba(0,0,0,0)')
-      ctx.fillStyle = gradient
-      ctx.fillRect(x - nebula.radius, y - nebula.radius, nebula.radius * 2, nebula.radius * 2)
     }
-
-    for (const star of this.frame.stars) {
-      const x = star.x - camera.x * star.layer
-      const y = star.y - camera.y * star.layer
-      if (x < -4 || y < -4 || x > width + 4 || y > height + 4) continue
-      const pulse = 0.72 + Math.sin(elapsed * (1 + star.layer) + star.x) * 0.24
-      ctx.fillStyle = `rgba(196, 235, 255, ${star.alpha * pulse})`
-      ctx.beginPath()
-      ctx.arc(x, y, star.size, 0, TAU)
-      ctx.fill()
-    }
-
-    const grid = 72
-    const offsetX = -((camera.x * 0.6) % grid)
-    const offsetY = -((camera.y * 0.6) % grid)
+    ctx.globalAlpha = 1
+    ctx.strokeStyle = 'rgba(110,188,245,.07)'
     ctx.lineWidth = 1
-    ctx.strokeStyle = 'rgba(91, 134, 188, 0.075)'
     ctx.beginPath()
-    for (let x = offsetX; x < width; x += grid) {
+    for (let x = -camera.x % 90; x < width; x += 90) {
       ctx.moveTo(x, 0)
       ctx.lineTo(x, height)
     }
-    for (let y = offsetY; y < height; y += grid) {
+    for (let y = -camera.y % 90; y < height; y += 90) {
       ctx.moveTo(0, y)
       ctx.lineTo(width, y)
     }
     ctx.stroke()
-
-    ctx.strokeStyle = 'rgba(93, 244, 255, 0.22)'
+    if (
+      camera.x > 0 &&
+      camera.y > 0 &&
+      camera.x + width < WORLD_WIDTH &&
+      camera.y + height < WORLD_HEIGHT
+    )
+      return
+    ctx.strokeStyle = '#ff9659a0'
     ctx.lineWidth = 2
-    ctx.strokeRect(-camera.x, -camera.y, worldWidth, worldHeight)
+    ctx.setLineDash([15, 9])
+    ctx.strokeRect(-camera.x, -camera.y, WORLD_WIDTH, WORLD_HEIGHT)
+    ctx.setLineDash([])
+    ctx.fillStyle = '#050616aa'
+    ctx.beginPath()
+    ctx.rect(-camera.x, -camera.y, WORLD_WIDTH, WORLD_HEIGHT)
+    ctx.rect(0, 0, width, height)
+    ctx.fill('evenodd')
   }
 
+  private marker(point: Vector, label: string, color: string) {
+    const { ctx, camera, width, height, player } = this.frame
+    const x = point.x - camera.x,
+      y = point.y - camera.y
+    const mx = 54,
+      my = Math.min(135, height * 0.21)
+    if (x >= mx && x <= width - mx && y >= my && y <= height - my) return
+    const angle = Math.atan2(point.y - player.y, point.x - player.x)
+    ctx.save()
+    ctx.translate(clamp(x, mx, width - mx), clamp(y, my, height - my))
+    ctx.fillStyle = '#050e1ae8'
+    ctx.fillRect(-30, -14, 60, 28)
+    ctx.fillStyle = color
+    ctx.font = 'bold 16px system-ui'
+    ctx.textAlign = 'center'
+    ctx.fillText(label, 0, 6)
+    ctx.rotate(angle)
+    ctx.translate(34, 0)
+    this.polygonPath(3, 9, 0)
+    ctx.fill()
+    ctx.restore()
+  }
+
+  private drawZones(run: SurvivorRun) {
+    const { ctx, camera, elapsed } = this.frame
+    ctx.save()
+    ctx.translate(-camera.x, -camera.y)
+    ctx.textAlign = 'center'
+    ctx.font = 'bold 17px system-ui'
+    for (const b of run.beacons) {
+      const r = BEACON_RADIUS
+      const safe = b.kind === 'beacon'
+      const color = safe ? '#ffca66' : '#ee92ff'
+      ctx.strokeStyle = color
+      ctx.fillStyle = color + '19'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(b.x, b.y, r, 0, TAU)
+      ctx.fill()
+      ctx.setLineDash([8, 5])
+      ctx.lineDashOffset = -elapsed * 32
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.lineWidth = 7
+      ctx.beginPath()
+      ctx.arc(b.x, b.y, r - 6, -Math.PI / 2, (b.progress / CAPTURE_TIME) * TAU - Math.PI / 2)
+      ctx.stroke()
+      ctx.fillStyle = color
+      ctx.fillText(safe ? '补给 · 强化' : '裂隙 · 异变', b.x, b.y - 42)
+      ctx.save()
+      ctx.translate(b.x, b.y)
+      ctx.rotate(elapsed * 0.8)
+      ctx.lineWidth = 2
+      this.polygonPath(safe ? 6 : 4, 22, 0)
+      ctx.stroke()
+      this.polygonPath(4, 12, 0)
+      ctx.fill()
+      ctx.restore()
+    }
+    for (const h of run.hazards) {
+      ctx.lineWidth = 2
+      ctx.strokeStyle = '#ff5266'
+      ctx.fillStyle = '#ff294124'
+      ctx.beginPath()
+      ctx.arc(h.x, h.y, h.radius, 0, TAU)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#ff33494a'
+      ctx.beginPath()
+      ctx.arc(h.x, h.y, h.radius * clamp(1 - h.delay, 0, 1), 0, TAU)
+      ctx.fill()
+    }
+    for (const e of run.enemies) {
+      if (e.charge <= 0.42) continue
+      ctx.save()
+      ctx.translate(e.x, e.y)
+      ctx.rotate(e.angle)
+      ctx.fillStyle = '#ff432028'
+      ctx.fillRect(0, -14, 357, 28)
+      ctx.strokeStyle = '#ff7055'
+      ctx.lineWidth = 2
+      ctx.setLineDash([12, 6])
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.lineTo(357, 0)
+      ctx.stroke()
+      ctx.restore()
+    }
+    ctx.restore()
+  }
+
+  private drawSkills(run: SurvivorRun) {
+    const { ctx, camera, elapsed, player } = this.frame
+    ctx.save()
+    ctx.translate(-camera.x, -camera.y)
+    ctx.lineCap = 'round'
+    if (run.armory.blades.length) {
+      ctx.strokeStyle = '#bc9aff52'
+      ctx.lineWidth = 1
+      for (const r of run.build.evolved('blade') ? [91, 148] : [91]) {
+        ctx.beginPath()
+        ctx.arc(player.x, player.y, r, 0, TAU)
+        ctx.stroke()
+      }
+      for (const b of run.armory.blades) {
+        ctx.save()
+        ctx.translate(b.x, b.y)
+        ctx.rotate(elapsed * 9)
+        if (!run.reducedEffects) this.light(0, 0, 24, '#9a72ff')
+        ctx.fillStyle = '#eae2ff'
+        ctx.strokeStyle = '#a476ff'
+        ctx.lineWidth = 3
+        ctx.beginPath()
+        ctx.moveTo(-17, 5)
+        ctx.lineTo(-3, -7)
+        ctx.lineTo(17, -5)
+        ctx.lineTo(3, 7)
+        ctx.closePath()
+        ctx.stroke()
+        ctx.fill()
+        ctx.restore()
+      }
+    }
+    for (const pulse of run.pulses) {
+      const { x, y, end, color, beam, life } = pulse
+      ctx.globalAlpha = clamp(life * 4.8, 0, 1)
+      ctx.strokeStyle = color
+      ctx.beginPath()
+      if (end) {
+        ctx.moveTo(x, y)
+        if (!beam) {
+          for (let i = 1; i < 8; i++) {
+            const wave = Math.sin(i * 26.8 + life * 28) * 10
+            ctx.lineTo(x + ((end.x - x) * i) / 8 + wave, y + ((end.y - y) * i) / 8 - wave)
+          }
+        }
+        ctx.lineTo(end.x, end.y)
+        ctx.lineWidth = beam ? 17 : 5
+        ctx.stroke()
+        ctx.strokeStyle = '#effcff'
+        ctx.lineWidth = beam ? 6 : 1.8
+        ctx.stroke()
+      } else {
+        ctx.lineWidth = 2
+        ctx.fillStyle = color + '28'
+        ctx.arc(x, y, pulse.radius * (1 - life * 1.5), 0, TAU)
+        ctx.fill()
+        ctx.stroke()
+      }
+    }
+    ctx.restore()
+  }
   private drawPickups() {
     const { ctx, camera, width, height, reducedEffects } = this.frame
     for (const pickup of this.frame.pickups) {
@@ -152,8 +289,7 @@ class FrameRenderer {
       ctx.save()
       ctx.translate(x, y)
       ctx.rotate(pickup.phase * 0.35)
-      ctx.shadowColor = color
-      ctx.shadowBlur = reducedEffects ? 0 : 10
+      if (!reducedEffects) this.light(0, 0, pickup.radius * 3, color)
       ctx.fillStyle = color
       if (pickup.kind === 'xp') {
         ctx.beginPath()
@@ -174,7 +310,6 @@ class FrameRenderer {
   private drawBullets() {
     const { ctx, camera, width, height, reducedEffects } = this.frame
     ctx.lineCap = 'round'
-    ctx.shadowBlur = reducedEffects ? 0 : 8
     for (const bullet of this.frame.bullets) {
       if (bullet.life <= 0) continue
       const x = bullet.x - camera.x
@@ -182,21 +317,24 @@ class FrameRenderer {
       if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue
 
       const velocity = Math.hypot(bullet.vx, bullet.vy) || 1
-      const trailLength = bullet.enemy ? 17 : 24
+      const trailLength = bullet.enemy ? 13 : bullet.missile ? 46 : 25
       ctx.beginPath()
       ctx.moveTo(x, y)
       ctx.lineTo(x - (bullet.vx / velocity) * trailLength, y - (bullet.vy / velocity) * trailLength)
-      ctx.strokeStyle = bullet.enemy ? 'rgba(255, 66, 151, .34)' : 'rgba(90, 245, 255, .36)'
+      ctx.strokeStyle = bullet.enemy ? 'rgba(255, 66, 151, .34)' : bullet.color + '77'
       ctx.lineWidth = bullet.radius * 1.05
       ctx.stroke()
 
-      ctx.shadowColor = bullet.color
+      if (!reducedEffects || bullet.enemy) this.light(x, y, bullet.radius * 3, bullet.color)
       ctx.fillStyle = bullet.color
       ctx.beginPath()
       ctx.arc(x, y, bullet.radius, 0, TAU)
       ctx.fill()
+      ctx.fillStyle = '#fff5ea'
+      ctx.beginPath()
+      ctx.arc(x, y, bullet.radius * 0.47, 0, TAU)
+      ctx.fill()
     }
-    ctx.shadowBlur = 0
   }
 
   private drawEnemies() {
@@ -211,24 +349,28 @@ class FrameRenderer {
 
   private drawEnemy(enemy: Enemy, x: number, y: number) {
     const { ctx, elapsed, reducedEffects } = this.frame
-    const color = enemy.hitFlash > 0 ? '#ffffff' : enemy.color
+    const color = enemy.hitFlash > 0 ? '#ffffff' : enemy.frozen ? '#9bedff' : enemy.color
     ctx.save()
     ctx.translate(x, y)
     ctx.rotate(enemy.angle)
-    ctx.shadowColor = enemy.color
-    ctx.shadowBlur =
-      reducedEffects && !enemy.elite && enemy.kind !== 'boss'
-        ? 0
-        : enemy.elite
-          ? 20
-          : enemy.kind === 'boss'
-            ? 26
-            : 10
+    if (!reducedEffects || enemy.elite || enemy.bossTier)
+      this.light(0, 0, enemy.radius * 2, enemy.color)
     ctx.lineWidth = enemy.elite ? 3 : 2
     ctx.strokeStyle = color
-    ctx.fillStyle = `${enemy.color}26`
+    ctx.fillStyle = enemy.frozen ? '#659dff88' : '#15152b'
 
-    if (enemy.kind === 'drone') {
+    if (enemy.kind === 'lancer') {
+      ctx.beginPath()
+      ctx.moveTo(20, 0)
+      ctx.lineTo(-15, 14)
+      ctx.lineTo(-7, 0)
+      ctx.lineTo(-15, -14)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = color
+      ctx.fillRect(-3, -3, 10, 6)
+    } else if (enemy.kind === 'drone') {
       this.polygonPath(6, enemy.radius, Math.PI / 6)
       ctx.fill()
       ctx.stroke()
@@ -272,16 +414,16 @@ class FrameRenderer {
       ctx.fillRect(-5, -5, 10, 10)
     } else {
       ctx.rotate(elapsed * 0.32)
-      this.polygonPath(8, enemy.radius, 0)
+      this.polygonPath(5 + enemy.bossTier, enemy.radius, 0)
       ctx.fill()
       ctx.stroke()
       ctx.rotate(-elapsed * 0.78)
       ctx.strokeStyle = '#ffb1f0'
-      this.polygonPath(6, enemy.radius * 0.68, 0)
+      this.polygonPath(4 + enemy.bossTier, enemy.radius * 0.68, 0)
       ctx.stroke()
       ctx.rotate(elapsed * 0.46)
       ctx.fillStyle = '#fff'
-      ctx.shadowBlur = 32
+      this.light(0, 0, enemy.radius * 0.68, enemy.color)
       ctx.beginPath()
       ctx.arc(0, 0, 11 + Math.sin(elapsed * 5) * 2, 0, TAU)
       ctx.fill()
@@ -301,93 +443,73 @@ class FrameRenderer {
 
     if (enemy.hp < enemy.maxHp && enemy.kind !== 'boss') {
       const width = enemy.radius * 2
-      this.drawBar(x - width / 2, y - enemy.radius - 11, width, 3, enemy.hp / enemy.maxHp, enemy.color)
+      this.drawBar(
+        x - width / 2,
+        y - enemy.radius - 11,
+        width,
+        3,
+        enemy.hp / enemy.maxHp,
+        enemy.color,
+      )
     }
   }
 
   private drawPlayer() {
-    const { ctx, player, camera, elapsed, input } = this.frame
-    const x = player.x - camera.x
-    const y = player.y - camera.y
+    const { ctx, player: p, camera, elapsed } = this.frame
+    const x = p.x - camera.x,
+      y = p.y - camera.y
     ctx.save()
     ctx.translate(x, y)
-    ctx.rotate(player.angle)
-    if (player.invulnerable > 0 && Math.floor(player.invulnerable * 20) % 2 === 0) {
-      ctx.globalAlpha = 0.46
-    }
-
-    ctx.shadowColor = '#58f5ff'
-    ctx.shadowBlur = 24
-    ctx.strokeStyle = '#b9fbff'
-    ctx.fillStyle = 'rgba(50, 197, 255, .18)'
-    ctx.lineWidth = 2.2
-    ctx.beginPath()
-    ctx.moveTo(24, 0)
-    ctx.lineTo(-13, 14)
-    ctx.lineTo(-7, 0)
-    ctx.lineTo(-13, -14)
-    ctx.closePath()
-    ctx.fill()
-    ctx.stroke()
-
-    const exhaust = 8 + Math.sin(elapsed * 24) * 3
-    const exhaustGradient = ctx.createLinearGradient(-6, 0, -30 - exhaust, 0)
-    exhaustGradient.addColorStop(0, '#ecfdff')
-    exhaustGradient.addColorStop(0.35, '#62f4ff')
-    exhaustGradient.addColorStop(1, 'rgba(99, 74, 255, 0)')
-    ctx.fillStyle = exhaustGradient
-    ctx.beginPath()
-    ctx.moveTo(-8, -5)
-    ctx.lineTo(-28 - exhaust, 0)
-    ctx.lineTo(-8, 5)
-    ctx.closePath()
-    ctx.fill()
-
-    ctx.fillStyle = '#ffffff'
-    ctx.shadowBlur = 18
-    ctx.beginPath()
-    ctx.arc(2, 0, 5.5, 0, TAU)
-    ctx.fill()
-    ctx.restore()
-
-    if (player.dashTimer <= 0) {
-      ctx.strokeStyle = 'rgba(102, 246, 255, .45)'
-      ctx.lineWidth = 1.5
+    if (p.invulnerable > 0 || p.overdrive > 0 || p.dashTimer === 0) {
+      ctx.lineWidth = p.invulnerable > 0 ? 3 : 1.5
+      ctx.strokeStyle = p.overdrive ? '#ffbd5a' : p.invulnerable ? '#fff' : '#76e8ff8a'
       ctx.beginPath()
-      ctx.arc(x, y, player.radius + 8 + Math.sin(elapsed * 4) * 2, 0, TAU)
+      ctx.arc(0, 0, 29 + Math.sin(elapsed * 5) * 1.4, 0, TAU)
       ctx.stroke()
     }
+    this.light(0, 0, 40, '#59c9ff')
+    ctx.rotate(p.angle)
+    this.light(-19, 0, 18, '#ff7c2d')
+    for (const side of [-1, 1]) {
+      ctx.save()
+      ctx.scale(1, side)
 
-    if (input.pointerActive && !input.touchAiming) this.drawCrosshair()
-  }
-
-  private drawCrosshair() {
-    const { ctx, input, elapsed } = this.frame
-    const { x, y } = input.pointer
-    const radius = 10 + Math.sin(elapsed * 8) * 1.5
-    ctx.save()
-    ctx.translate(x, y)
-    ctx.strokeStyle = 'rgba(137, 250, 255, .8)'
-    ctx.lineWidth = 1.5
-    ctx.shadowColor = '#65f4ff'
-    ctx.shadowBlur = 8
+      ctx.fillStyle = '#ffb44c'
+      ctx.beginPath()
+      ctx.moveTo(-9, 2)
+      ctx.lineTo(-32 - Math.sin(elapsed * 42) * 6, 5)
+      ctx.lineTo(-10, 9)
+      ctx.fill()
+      ctx.fillStyle = side > 0 ? '#a5c7df' : '#f5fcff'
+      ctx.beginPath()
+      ctx.moveTo(25, 0)
+      ctx.lineTo(5, 7)
+      ctx.lineTo(-13, 20)
+      ctx.lineTo(-17, 18)
+      ctx.lineTo(-10, 9)
+      ctx.lineTo(-14, 1)
+      ctx.lineTo(-9, 0)
+      ctx.fill()
+      ctx.fillStyle = '#ff643e'
+      ctx.beginPath()
+      ctx.moveTo(-12, 10)
+      ctx.lineTo(1, 7)
+      ctx.lineTo(-15, 16)
+      ctx.fill()
+      ctx.restore()
+    }
+    ctx.fillStyle = '#10305b'
     ctx.beginPath()
-    ctx.arc(0, 0, radius, 0, TAU)
-    ctx.moveTo(-radius - 7, 0)
-    ctx.lineTo(-radius + 2, 0)
-    ctx.moveTo(radius - 2, 0)
-    ctx.lineTo(radius + 7, 0)
-    ctx.moveTo(0, -radius - 7)
-    ctx.lineTo(0, -radius + 2)
-    ctx.moveTo(0, radius - 2)
-    ctx.lineTo(0, radius + 7)
-    ctx.stroke()
+    ctx.ellipse(5, 0, 8, 3.2, 0, 0, TAU)
+    ctx.fill()
+    ctx.fillStyle = '#50efff'
+    ctx.fillRect(4, -2, 5, 2)
     ctx.restore()
   }
 
   private drawParticles() {
     const { ctx, camera, width, height, reducedEffects } = this.frame
-    ctx.globalCompositeOperation = 'lighter'
+    if (!reducedEffects) ctx.globalCompositeOperation = 'lighter'
     for (const particle of this.frame.particles) {
       const x = particle.x - camera.x
       const y = particle.y - camera.y
@@ -395,9 +517,8 @@ class FrameRenderer {
       const alpha = clamp(particle.life / particle.maxLife, 0, 1)
       ctx.globalAlpha = alpha
       ctx.fillStyle = particle.color
-      ctx.beginPath()
-      ctx.arc(x, y, particle.size * (0.4 + alpha * 0.6), 0, TAU)
-      ctx.fill()
+      const size = particle.size * (0.4 + alpha * 0.6)
+      ctx.fillRect(x - size, y - size, 2 * size, 2 * size)
     }
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
@@ -407,12 +528,9 @@ class FrameRenderer {
       ctx.globalAlpha = clamp(text.life * 2, 0, 1)
       ctx.fillStyle = text.color
       ctx.font = `700 ${text.size}px Inter, system-ui, sans-serif`
-      ctx.shadowColor = text.color
-      ctx.shadowBlur = reducedEffects ? 0 : 8
       ctx.fillText(text.text, text.x - camera.x, text.y - camera.y)
     }
     ctx.globalAlpha = 1
-    ctx.shadowBlur = 0
   }
 
   private polygonPath(sides: number, radius: number, offset: number) {
