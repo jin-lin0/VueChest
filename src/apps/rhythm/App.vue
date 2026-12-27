@@ -18,6 +18,7 @@ import {
   LoaderCircle,
   Play,
   SlidersHorizontal,
+  Trophy,
   Upload,
 } from '@lucide/vue'
 import Collapse from '@/components/common/Collapse.vue'
@@ -37,15 +38,29 @@ import {
   type RhythmScoreRecord,
 } from './core/library'
 import { DIFFICULTY_PRESETS, buildChart, useRhythmSettings } from './composables/useRhythmSettings'
-import { useRhythmAudio, type RhythmSource } from './composables/useRhythmAudio'
+import { useRhythmAudio } from './composables/useRhythmAudio'
+import { useRhythmRanking } from './composables/useRhythmRanking'
+import type { RhythmSource, PlayCounts } from './core/ranking'
+import SongRanking from './components/SongRanking.vue'
 import SongPicker from './components/SongPicker.vue'
 import TrackPreview from './components/TrackPreview.vue'
 
+const Modal = defineAsyncComponent(() => import('@/components/common/Modal.vue'))
 const RhythmSettings = defineAsyncComponent(() => import('./components/RhythmSettings.vue'))
 
 const goBack = useGameBack()
-const { track, error, stage, selectedSongId, getContext, pickSong, pickFile, pickTest } =
-  useRhythmAudio()
+const {
+  track,
+  error,
+  stage,
+  loadingTitle,
+  selectedSongId,
+  cancelLoad,
+  getContext,
+  pickSong,
+  pickFile,
+  pickTest,
+} = useRhythmAudio()
 const { settings, applyPreset, resetSettings } = useRhythmSettings()
 const preview = ref<InstanceType<typeof TrackPreview>>()
 const changing = ref(false)
@@ -57,14 +72,36 @@ const practiceEnd = ref(30)
 type WeakSegment = { start: number; end: number; misses: number }
 const weakSegment = ref<WeakSegment | null>(null)
 const scores = ref(loadRhythmScores())
+const { mode, rows, loading, failed, refresh, publish } = useRhythmRanking(scores)
+const showRanking = ref(false)
+const loadingPlay = ref(false)
+const rankingProps = computed(() => ({
+  rows: rows.value,
+  loading: loading.value,
+  failed: failed.value,
+  selectedId: selectedSongId.value,
+  disabled: loadingPlay.value,
+}))
+function selectRankedSong(source: RhythmSource) {
+  showRanking.value = false
+  if (loadingPlay.value || (stage.value && selectedSongId.value === source.id)) return
+  if (track.value?.source?.id === source.id) {
+    importRequest.cancel()
+    imported.value = null
+    error.value = ''
+    changing.value = false
+    return
+  }
+  void pickSong(source)
+}
 const playRequest = useLatestRequest()
 const importRequest = useLatestRequest()
-const loadingPlay = ref(false)
 const playSession = shallowRef<{
   view: Component
   buffer: AudioBuffer
   map: Beatmap
   practice: boolean
+  source?: RhythmSource
   difficulty: string
 } | null>(null)
 
@@ -113,7 +150,14 @@ async function openPlay(chart: Beatmap, buffer: AudioBuffer, practice = false) {
     if (context.state === 'suspended') await context.resume()
     const { default: view } = await import('./components/PlayView.vue')
     if (!request.isCurrent()) return
-    playSession.value = { view, buffer, map: chart, practice, difficulty: difficulty.value }
+    playSession.value = {
+      view,
+      buffer,
+      map: chart,
+      practice,
+      difficulty: difficulty.value,
+      source: imported.value ? undefined : track.value?.source,
+    }
   } catch {
     if (request.isCurrent()) error.value = '游玩界面加载失败，请重试'
   } finally {
@@ -157,14 +201,15 @@ function practice(start: number, end: number) {
 }
 
 function recordResult(
-  result: Omit<RhythmScoreRecord, 'id' | 'songId' | 'title' | 'playedAt'> & {
+  result: Omit<RhythmScoreRecord, 'id' | 'songId' | 'title' | 'playedAt' | 'source'> & {
+    counts: PlayCounts
     duration: number
     weakSegment?: WeakSegment
   },
 ) {
   if (!playSession.value || playSession.value.practice) return
   const { songId, title } = playSession.value.map
-  const { duration, weakSegment: weak, ...score } = result
+  const { duration, weakSegment: weak, counts, ...score } = result
   recordGameResult('rhythm', {
     score: score.score,
     rank: score.rank,
@@ -177,7 +222,8 @@ function recordResult(
       difficulty: score.difficulty,
     },
   })
-  scores.value = saveRhythmScore({ songId, title, ...score })
+  scores.value = saveRhythmScore({ songId, title, source: playSession.value.source, ...score })
+  void publish(scores.value[0], playSession.value.map.notes.length, counts)
   weakSegment.value = weak ?? null
 }
 
@@ -274,28 +320,42 @@ onMounted(() => {
         <div class="brand"><AudioLines :size="23" />音律研究所</div>
         <button @click="showSettings = true"><SlidersHorizontal :size="17" />设置</button>
       </header>
-      <div class="studio" :class="{ selected: track && !changing }">
+      <div class="studio" :class="{ selected: stage || (track && !changing) }">
         <aside class="poster">
           <img src="./cover.webp" alt="" />
+          <SongRanking
+            class="desktop-ranking"
+            v-model="mode"
+            v-bind="rankingProps"
+            @select="selectRankedSong"
+            @refresh="refresh"
+          />
           <h1>RHYTHM <em>LAB</em></h1>
+          <button class="mobile-ranking" @click="showRanking = true">
+            <Trophy :size="15" />曲目榜
+          </button>
           <div class="keys">
             <kbd v-for="k in ['D', 'F', 'J', 'K']" :key="k">{{ k }}</kbd>
           </div>
         </aside>
         <section class="deck">
-          <div v-if="!track || changing" class="line">
+          <div v-if="stage" class="line">
+            <h2 class="chosen-name">{{ loadingTitle.replace(/^本地文件 /, '') }}</h2>
+            <button @click="cancelLoad">取消</button>
+          </div>
+          <div v-else-if="!track || changing" class="line">
             <h2>选择曲目</h2>
             <button v-if="track" @click="changing = false">取消</button>
           </div>
           <SongPicker
-            v-show="!track || changing"
+            v-show="!stage && (!track || changing)"
             :selected-id="selectedSongId"
             @song="pickSong"
             @file="pickFile"
             @test="pickTest"
           />
           <div v-if="stage" role="status" class="status">
-            <LoaderCircle :size="19" />{{ stage }}
+            <LoaderCircle :size="20" />{{ stage }}
           </div>
           <p v-if="error" role="alert">{{ error }}</p>
           <template v-if="track && map && !changing">
@@ -420,6 +480,22 @@ onMounted(() => {
           </div>
         </Collapse>
       </section>
+      <Modal
+        v-if="showRanking"
+        v-model:open="showRanking"
+        title="曲目榜"
+        :icon="Trophy"
+        dark
+        :width="440"
+      >
+        <SongRanking
+          class="modal-ranking"
+          v-model="mode"
+          v-bind="rankingProps"
+          @select="selectRankedSong"
+          @refresh="refresh"
+        />
+      </Modal>
       <RhythmSettings
         v-if="showSettings"
         :model-value="settings"

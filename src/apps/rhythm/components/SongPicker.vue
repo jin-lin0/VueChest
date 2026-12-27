@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { AudioLines, ChevronRight, CloudUpload, Search, X } from '@lucide/vue'
 import { musicApi } from '@/lib/musicApi'
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import type { RhythmSource } from '../composables/useRhythmAudio'
+import type { RhythmSource } from '../core/ranking'
 
 defineProps<{ selectedId: string | null }>()
 const emit = defineEmits<{ song: [song: RhythmSource]; file: [file: File]; test: [] }>()

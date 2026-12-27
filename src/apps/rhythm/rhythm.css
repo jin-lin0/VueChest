@@ -134,6 +134,42 @@ button:focus-visible,
   background: #0d071c;
   overflow: hidden;
 }
+.desktop-ranking {
+  position: absolute;
+  inset: 0;
+  padding: 22px clamp(16px, 2.2vw, 30px);
+  background: linear-gradient(180deg, #0c081dfc 0%, #100b24d9 23%, transparent 48%);
+}
+.desktop-ranking.populated {
+  background: linear-gradient(165deg, #110d24e8, #0f0b20f5);
+  overflow: hidden;
+}
+.desktop-ranking :deep(ol) {
+  max-height: 400px;
+}
+.desktop-ranking.populated:not(:has(li:nth-child(7))) {
+  background: linear-gradient(180deg, #110d24fa, #110d24d9 65%, #10092255);
+}
+.modal-ranking {
+  max-height: min(68dvh, 560px);
+}
+.modal-ranking :deep(header h2),
+.modal-ranking :deep(header > svg) {
+  display: none;
+}
+button.mobile-ranking {
+  display: none;
+}
+@media (min-width: 741px) {
+  .desktop-ranking:has(li:nth-child(7)) ~ h1,
+  .desktop-ranking:has(li:nth-child(7)) ~ .keys {
+    display: none;
+  }
+  .poster h1,
+  .keys {
+    pointer-events: none;
+  }
+}
 .poster img {
   position: absolute;
   top: 0;
@@ -356,8 +392,14 @@ h3 {
 }
 .status {
   color: var(--aqua);
+  min-height: 164px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: #0c0b19;
+  justify-content: center;
 }
 .status svg {
+  flex: none;
   animation: spin 1s linear infinite;
 }
 @keyframes spin {
@@ -415,6 +457,20 @@ h3 {
     min-height: clamp(115px, 34vw, 165px);
     padding: 20px;
     justify-content: center;
+  }
+  .desktop-ranking {
+    display: none;
+  }
+  button.mobile-ranking {
+    display: inline-flex;
+    align-self: flex-start;
+    min-height: 30px;
+    margin-top: 9px;
+    padding: 0 10px;
+    font-size: 12px;
+    color: var(--aqua);
+    background: #0d1428db;
+    border: 1px solid #72efdf55;
   }
   .poster img {
     width: 65%;

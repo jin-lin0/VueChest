@@ -1,10 +1,12 @@
 import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
+import type { RhythmSource } from './ranking'
 import { summarizeNotes, type Beatmap } from './beatmap'
 
 export interface RhythmScoreRecord {
   id: string
   songId: string
+  source?: RhythmSource
   title: string
   difficulty: string
   score: number

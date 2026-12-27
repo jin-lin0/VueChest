@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"settings":{"disableCSSFileLoading":true,"handleDisabledFileLoadingAsSuccess":true}}
 import { createApp, nextTick, type App } from 'vue'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import RhythmApp from '../App.vue'
 import { analyze } from '../core/analyze'
@@ -17,6 +17,12 @@ vi.mock('@/apps/game-center/profile', () => ({ recordGameResult: vi.fn() }))
 vi.mock('../core/analyze', () => ({ analyze: vi.fn() }))
 vi.mock('../components/PlayView.vue', () => loadPlayView())
 let app: App | undefined
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ success: true, data: [] })),
+  )
+})
 afterEach(() => {
   app?.unmount()
   app = undefined

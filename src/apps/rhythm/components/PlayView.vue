@@ -16,6 +16,7 @@ import DisplaySettings from './DisplaySettings.vue'
 import { DEFAULT_LANE_WIDTH } from '../core/renderer'
 import type { FrameLimit, Quality } from '../core/display'
 import { rankOf, averageError, comboMultiplier, type JudgeStats } from '../core/judge-engine'
+import type { PlayCounts } from '../core/ranking'
 import type { Beatmap } from '../core/beatmap'
 import { LANE_COLORS } from '../core/theme'
 
@@ -33,6 +34,7 @@ const emit = defineEmits<{
   calibrate: [deltaMs: number]
   result: [
     payload: {
+      counts: PlayCounts
       score: number
       accuracy: number
       rank: string
@@ -207,6 +209,13 @@ function buildGame() {
         stage.value = 'result'
         game?.stop()
         emit('result', {
+          counts: {
+            perfect: s.perfect,
+            great: s.great,
+            good: s.good,
+            miss: s.miss,
+            skipped: s.skipped,
+          },
           score: s.score,
           accuracy: accuracy.value,
           rank: rankOf(accuracy.value, s.miss, props.beatmap.notes.length),
