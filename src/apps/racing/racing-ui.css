@@ -120,7 +120,7 @@
     transform: scale(0.97);
   }
 }
-@media (max-width: 540px), (max-height: 500px) {
+@container race (max-width: 540px) or (max-height: 500px) {
   .racing-game :where(.race-btn, .race-primary) {
     padding-inline: 12px;
     min-height: 42px;

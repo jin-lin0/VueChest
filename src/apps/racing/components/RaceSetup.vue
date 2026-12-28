@@ -334,7 +334,7 @@ function patch(patch: Partial<RaceConfig>) {
     background-color: #ffffff10;
   }
 }
-@media (max-width: 735px) {
+@container race (max-width: 735px) {
   .mode-grid button {
     flex-direction: column;
     font-size: var(--font-size-small);
@@ -357,7 +357,7 @@ function patch(patch: Partial<RaceConfig>) {
     gap: 6px;
   }
 }
-@media (max-width: 540px) {
+@container race (max-width: 540px) {
   .track-heading {
     margin: 16px 0 8px;
   }
@@ -413,7 +413,7 @@ function patch(patch: Partial<RaceConfig>) {
     padding: 0 10px;
   }
 }
-@media (max-height: 600px) and (min-width: 541px) {
+@container race (max-height: 600px) and (min-width: 541px) {
   .map {
     height: 42px;
     margin: 0;
@@ -430,7 +430,7 @@ function patch(patch: Partial<RaceConfig>) {
     margin-top: 10px;
   }
 }
-@media (max-height: 440px) and (min-width: 541px) {
+@container race (max-height: 440px) and (min-width: 541px) {
   .mode-grid button {
     min-height: 36px;
     flex-direction: row;
@@ -476,7 +476,7 @@ function patch(patch: Partial<RaceConfig>) {
     min-height: 30px;
   }
 }
-@media (max-width: 540px) and (max-height: 620px) {
+@container race (max-width: 540px) and (max-height: 620px) {
   .mode-grid button {
     min-height: 36px;
   }
@@ -503,7 +503,7 @@ function patch(patch: Partial<RaceConfig>) {
     min-height: 30px;
   }
 }
-@media (max-height: 440px) and (min-width: 541px) and (max-width: 680px) {
+@container race (max-height: 440px) and (min-width: 541px) and (max-width: 680px) {
   .tick {
     display: none;
   }

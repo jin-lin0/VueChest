@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
 import { ArrowLeft, Flag, Pause, Play, RotateCcw } from '@lucide/vue'
+import LandscapeButton from './LandscapeButton.vue'
 import { TRACKS, TIME_TRIAL_LAPS } from '../game'
 import { getCarById } from '../utils'
 import { interpolateGhost, type GhostRace } from '../ghost'
@@ -78,6 +79,7 @@ onUnmounted(() => window.removeEventListener('keydown', keyDown))
         <strong>{{ comparison ? '赛前最佳录像' : '个人最佳录像' }}</strong>
         <span>{{ TRACKS[run.trackId].name }} · {{ getCarById(run.carId)?.name }}</span>
       </div>
+      <LandscapeButton />
       <button class="challenge" @click="emit('challenge')"><Flag :size="16" />挑战幽灵</button>
     </header>
     <div v-if="frame" class="telemetry">
@@ -145,11 +147,11 @@ onUnmounted(() => window.removeEventListener('keydown', keyDown))
 <style scoped>
 .replay {
   position: absolute;
-  inset: 0;
+  inset: var(--race-safe);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: clamp(10px, 2vw, 24px);
+  padding: clamp(10px, 2cqw, 24px);
   gap: 10px;
   color: #f7fbff;
   font-size: var(--font-size-body);
@@ -176,6 +178,7 @@ button {
   gap: 8px;
 }
 .title {
+  margin-right: auto;
   display: grid;
   gap: 2px;
 }
@@ -207,7 +210,6 @@ button.active small {
   color: inherit;
 }
 .challenge {
-  margin-left: auto;
   background: var(--race-lime);
   color: var(--race-ink);
 }
@@ -275,7 +277,7 @@ input {
 .transport span {
   flex: 1;
 }
-@media (max-width: 490px) {
+@container race (max-width: 490px) {
   .transport {
     gap: 3px;
     font-size: var(--font-size-small);
@@ -314,26 +316,99 @@ input {
     font-size: var(--font-size-small);
   }
 }
-@media (max-height: 500px) {
-  header,
-  footer {
-    padding: 5px 10px;
-  }
+@container race (orientation: landscape) and (max-height: 560px) {
   .replay {
-    gap: 3px;
-  }
-  input {
-    margin: 3px 0;
-  }
-  .sectors button {
-    min-height: 24px;
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: 112px 1fr 112px;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    padding: 6px 10px;
     gap: 4px;
   }
-  .telemetry {
-    align-self: flex-start;
+  header,
+  .transport {
+    grid-column: 1 / -1;
+    width: 100%;
     padding: 4px 8px;
+  }
+  header {
+    grid-row: 1;
+  }
+  .telemetry {
+    grid-area: 1 / 2;
+    z-index: 1;
+    justify-self: center;
+    gap: 10px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  footer {
+    display: contents;
+  }
+  .laps,
+  .sectors {
+    grid-row: 2;
+    display: grid;
+    gap: 4px;
+    max-height: 100%;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .laps {
+    grid-column: 1;
+    justify-self: start;
+    margin: 0;
+  }
+  .sectors {
+    grid-column: 3;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .laps button,
+  .sectors button {
+    background: var(--race-glass);
+    min-height: clamp(32px, 12cqh, 46px);
+    flex-direction: column;
+    padding: 2px 6px;
+    font-size: var(--font-size-meta);
+    gap: 0;
+    line-height: 1.2;
+  }
+  .laps button {
+    padding-inline: 14px;
+  }
+  .laps button.active {
+    color: var(--race-lime);
+    background: var(--race-glass);
+    box-shadow: inset 0 0 0 1px var(--race-lime);
+  }
+  .sectors button.active {
+    background: var(--race-lime);
+    color: var(--race-ink);
+  }
+  .transport {
+    grid-row: 3;
+    padding-top: 18px;
+    background: var(--race-glass);
+    border-radius: 10px;
+  }
+  input {
+    grid-area: 3 / 1 / 4 / -1;
+    z-index: 1;
+    align-self: start;
+    margin: 0 10px;
+    height: 18px;
+    width: calc(100% - 20px);
+  }
+}
+@container race (orientation: landscape) and (max-width: 540px) {
+  .title span,
+  .telemetry small {
+    display: none;
+  }
+  .telemetry b {
+    font-size: var(--font-size-title);
   }
 }
 </style>

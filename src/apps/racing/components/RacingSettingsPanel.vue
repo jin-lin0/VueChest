@@ -205,7 +205,7 @@ label {
   padding-block: 10px;
 }
 .field .race-segments {
-  width: clamp(180px, 40vw, 270px);
+  width: clamp(180px, 40cqw, 270px);
 }
 label b {
   color: var(--race-lime);
@@ -261,7 +261,7 @@ kbd {
   font: 700 var(--font-size-control) system-ui;
   overflow-wrap: anywhere;
 }
-@media (max-width: 500px) {
+@container race (max-width: 500px) {
   section {
     margin-top: 12px;
   }
@@ -272,7 +272,7 @@ kbd {
     font-size: var(--font-size-small);
   }
 }
-@media (max-height: 600px) {
+@container race (max-height: 600px) {
   section {
     min-height: 0;
   }

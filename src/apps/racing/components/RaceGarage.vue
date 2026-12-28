@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import {
   ArrowLeft,
   Check,
@@ -13,6 +13,8 @@ import {
   UserRound,
   UsersRound,
 } from '@lucide/vue'
+import LandscapeButton from './LandscapeButton.vue'
+import { raceLandscapeKey } from '../composables/useRaceLandscape'
 import { RACING_CARS, type RacingCar } from '../config'
 import { carRatings, liveryOptionsFor } from '../presentation'
 import type { LiveryId } from '../game'
@@ -38,16 +40,22 @@ const paints = computed(() => liveryOptionsFor(props.first, props.unlocked))
 const multi = computed(() => props.mode === 'multi')
 const slots = computed(() => (multi.value ? [props.first, props.second] : [props.first]))
 const lockHint = ref('')
+const landscape = inject(raceLandscapeKey, null)
+let swipeAxis: 'clientX' | 'clientY' = 'clientX'
 let swipeStart = 0
 let swipePlayer = 1
 
 function startSwipe(event: TouchEvent) {
-  swipeStart = event.touches[0].clientX
-  swipePlayer = multi.value && swipeStart > window.innerWidth / 2 ? 2 : 1
+  const rotated = landscape?.enabled.value && window.matchMedia('(orientation: portrait)').matches
+  swipeAxis = rotated ? 'clientY' : 'clientX'
+  const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const middle = rotated ? box.top + box.height / 2 : box.left + box.width / 2
+  swipeStart = event.touches[0][swipeAxis]
+  swipePlayer = multi.value && swipeStart > middle ? 2 : 1
 }
 
 function finishSwipe(event: TouchEvent) {
-  const distance = event.changedTouches[0].clientX - swipeStart
+  const distance = event.changedTouches[0][swipeAxis] - swipeStart
   if (Math.abs(distance) > 40) emit('cycle', swipePlayer, distance > 0 ? -1 : 1)
 }
 
@@ -80,6 +88,7 @@ function choosePaint(paint: (typeof paints.value)[number]) {
       >
         <Keyboard :size="21" />
       </button>
+      <LandscapeButton labeled />
       <button
         class="race-icon"
         aria-label="车库设置"
@@ -177,9 +186,9 @@ function choosePaint(paint: (typeof paints.value)[number]) {
 
 <style scoped>
 .garage {
-  --edge: clamp(20px, 5vw, 84px);
+  --edge: clamp(20px, 5cqw, 84px);
   position: absolute;
-  inset: 0;
+  inset: var(--race-safe);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: radial-gradient(ellipse at 50% 40%, #2b3b59 0%, #101824 55%, #080d17 85%);
@@ -195,7 +204,7 @@ header {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: clamp(14px, 3vh, 32px) 0;
+  padding: clamp(14px, 3cqh, 32px) 0;
   z-index: 1;
 }
 h1,
@@ -291,14 +300,14 @@ header .race-segments button {
 .dock {
   background: linear-gradient(#101722, #080d16);
   border-top: 1px solid var(--race-line);
-  padding: clamp(18px, 3.7vh, 40px) 0 max(24px, env(safe-area-inset-bottom));
+  padding: clamp(18px, 3.7cqh, 40px) 0 24px;
 }
 .deck,
 .driver {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
   align-items: center;
-  gap: 22px clamp(22px, 4vw, 64px);
+  gap: 22px clamp(22px, 4cqw, 64px);
 }
 .driver {
   grid-template-columns: 0.85fr 1.15fr;
@@ -348,7 +357,7 @@ h2 i {
 .stats {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: clamp(5px, 1vw, 14px);
+  gap: clamp(5px, 1cqw, 14px);
 }
 .stats div {
   display: grid;
@@ -478,13 +487,13 @@ h2 i {
     color: white;
   }
 }
-@media (min-width: 921px) and (max-width: 1100px) {
+@container race (min-width: 921px) and (max-width: 1100px) {
   .multi h2 {
     gap: 6px;
     font-size: var(--font-size-heading);
   }
 }
-@media (max-width: 920px) {
+@container race (max-width: 920px) {
   .garage {
     --edge: 20px;
   }
@@ -505,7 +514,7 @@ h2 i {
     display: none;
   }
 }
-@media (max-width: 740px) {
+@container race (max-width: 740px) {
   .garage {
     --edge: 16px;
   }
@@ -563,10 +572,10 @@ h2 i {
     height: 46px;
   }
   .dock {
-    padding-block: 16px max(16px, env(safe-area-inset-bottom));
+    padding-block: 16px 16px;
   }
 }
-@media (max-width: 480px) {
+@container race (max-width: 480px) {
   .garage:not(.multi) .driver {
     grid-template-columns: 1fr;
     gap: 12px;
@@ -601,7 +610,7 @@ h2 i {
     font-size: var(--font-size-4xl);
   }
 }
-@media (max-height: 600px) {
+@container race (max-height: 600px) {
   .garage {
     --edge: 14px;
     grid-template-rows: auto minmax(120px, 1fr) auto;
@@ -649,7 +658,7 @@ h2 i {
     gap: 2px;
   }
 }
-@media (max-height: 600px) and (min-width: 540px) {
+@container race (max-height: 600px) and (min-width: 440px) and (orientation: landscape) {
   .multi {
     grid-template-rows: auto minmax(72px, 1fr) auto;
   }
@@ -696,7 +705,7 @@ h2 i {
     display: none;
   }
 }
-@media (max-width: 360px) {
+@container race (max-width: 390px) {
   header {
     gap: 5px;
   }
@@ -712,7 +721,12 @@ h2 i {
     font-size: var(--font-size-title);
   }
 }
-@media (max-width: 640px) and (max-height: 600px) and (min-width: 540px) {
+@container race (max-width: 340px) {
+  h1 .race-mark {
+    display: none;
+  }
+}
+@container race (max-width: 640px) and (max-height: 600px) and (min-width: 440px) and (orientation: landscape) {
   .garage {
     --edge: 10px;
   }
@@ -727,6 +741,38 @@ h2 i {
   }
   .cars i {
     display: none;
+  }
+}
+@container race (orientation: landscape) and (max-width: 539px) {
+  .garage {
+    grid-template-rows: auto minmax(72px, 1fr) auto;
+  }
+  .garage:not(.multi) .driver {
+    grid-template-columns: 0.85fr 1.15fr;
+    gap: 6px;
+  }
+  .garage:not(.multi) .identity {
+    display: block;
+  }
+  .driver h2 {
+    font-size: var(--font-size-title);
+    gap: 4px;
+  }
+  .driver h2 small {
+    display: none;
+  }
+  .top-speed {
+    font-size: var(--font-size-meta);
+  }
+  .multi .stats div {
+    grid-template-columns: 1fr;
+  }
+  .deck,
+  .multi .deck {
+    gap: 6px;
+  }
+  .paints {
+    gap: 3px;
   }
 }
 </style>

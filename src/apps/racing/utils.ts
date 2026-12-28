@@ -36,12 +36,9 @@ export interface SplitScreenPlayerView {
 export function renderSplitScreenView(
   camera: THREE.PerspectiveCamera,
   playerData: SplitScreenPlayerView,
-  halfWidth: number,
 ): void {
   const offset = new THREE.Vector3(0, 8, -15)
   offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), playerData.rotation)
   camera.position.set(playerData.position.x + offset.x, offset.y, playerData.position.z + offset.z)
   camera.lookAt(playerData.position.x, 2, playerData.position.z)
-  camera.aspect = halfWidth / window.innerHeight
-  camera.updateProjectionMatrix()
 }

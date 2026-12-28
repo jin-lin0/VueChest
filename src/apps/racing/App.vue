@@ -1,13 +1,10 @@
 <template>
-  <div
-    :class="[
-      'racing-game',
-      {
-        'large-text': racingSettings.largeText,
-        'color-assist': racingSettings.colorAssist,
-        jammed: player1Data.jammedUntil > gameTime,
-      },
-    ]"
+  <RaceViewport
+    :class="{
+      'large-text': racingSettings.largeText,
+      'color-assist': racingSettings.colorAssist,
+      jammed: player1Data.jammedUntil > gameTime,
+    }"
   >
     <canvas ref="gameCanvas"></canvas>
     <RaceGarage
@@ -144,7 +141,9 @@
           >
             <PackageOpen :size="22" />
             <span>{{ heldItemLabel }}</span>
-            <kbd>{{ displayKey(racingSettings.keyBindings.p1Action) }}</kbd>
+            <kbd v-if="!showTouchControls">{{
+              displayKey(racingSettings.keyBindings.p1Action)
+            }}</kbd>
           </button>
         </div>
         <div
@@ -305,7 +304,7 @@
           @mouseleave="stopMobileAction"
         >
           <Zap :size="25" />
-          <span>技能</span>
+          <span>{{ raceConfig.mode === 'item-battle' ? '道具' : '氮气' }}</span>
         </button>
       </div>
     </div>
@@ -466,7 +465,7 @@
       @close="settingsOpen = false"
       @save="applySettings"
     />
-  </div>
+  </RaceViewport>
 </template>
 
 <script setup lang="ts">
@@ -536,6 +535,7 @@ import { usePersonalBests } from './composables/usePersonalBests'
 import ReplayControls from './components/ReplayControls.vue'
 import './racing-ui.css'
 import RacePanel from './components/RacePanel.vue'
+import RaceViewport from './components/RaceViewport.vue'
 import RaceGarage from './components/RaceGarage.vue'
 import RaceSetup from './components/RaceSetup.vue'
 import RacingSettingsPanel from './components/RacingSettingsPanel.vue'
@@ -596,6 +596,9 @@ import {
 
 const goBack = useGameBack()
 const gameCanvas = ref<HTMLCanvasElement>()
+let canvasObserver: ResizeObserver
+let renderWidth = 0
+let renderHeight = 0
 const minimapCanvas = ref<HTMLCanvasElement>()
 
 const showRaceSetup = ref(false)
@@ -1064,22 +1067,9 @@ function initScene() {
   scene.background = new THREE.Color(trackTheme?.sky ?? 0x7fc8f8)
   scene.fog = new THREE.Fog(trackTheme?.fog ?? 0x7fc8f8, 120, 420)
 
-  camera = new THREE.PerspectiveCamera(
-    RACING_CAMERA.FOV_BASE,
-    window.innerWidth / window.innerHeight,
-    0.1,
-    1000,
-  )
+  camera = new THREE.PerspectiveCamera(RACING_CAMERA.FOV_BASE, 1, 0.1, 1000)
   camInitialized = false
-
-  if (gameMode.value === 'multi') {
-    camera2 = new THREE.PerspectiveCamera(
-      RACING_CAMERA.FOV_BASE,
-      window.innerWidth / window.innerHeight,
-      0.1,
-      1000,
-    )
-  }
+  if (gameMode.value === 'multi') camera2 = camera.clone()
 
   // 复用同一个 WebGLRenderer，避免每次开始/重开游戏都 new 一个上下文导致泄漏
   // （反复创建且不 dispose 旧上下文会让浏览器累计超限并封禁该页面，报
@@ -1095,7 +1085,7 @@ function initScene() {
     // 上下文丢失时阻止默认行为，浏览器才会触发后续的 restored 事件让 three 自动重建
     gameCanvas.value.addEventListener('webglcontextlost', (e) => e.preventDefault())
   }
-  renderer.setSize(window.innerWidth, window.innerHeight)
+  resizeCanvas()
   // 上限 1.5 足够清晰；2x + MSAA + 阴影的填充率压力是集成显卡掉上下文的高发原因
   applyRendererQuality()
 
@@ -2562,9 +2552,6 @@ function gameLoop() {
       }
     }
     updateCameraSingle(delta)
-    if (renderer && scene && camera) {
-      renderer.render(scene, camera)
-    }
   } else {
     if (running) {
       updatePlayer(player1Data, car1, readControls(1), 1, delta)
@@ -2599,25 +2586,8 @@ function gameLoop() {
         player2Data.position.z += Math.cos(angle) * 0.5
       }
     }
-
-    if (renderer && camera && camera2) {
-      const halfWidth = window.innerWidth / 2
-
-      renderer.setViewport(0, 0, halfWidth, window.innerHeight)
-      renderer.setScissor(0, 0, halfWidth, window.innerHeight)
-      renderer.setScissorTest(true)
-      renderSplitScreenView(camera, player1Data, halfWidth)
-      renderer.render(scene, camera)
-
-      renderer.setViewport(halfWidth, 0, halfWidth, window.innerHeight)
-      renderer.setScissor(halfWidth, 0, halfWidth, window.innerHeight)
-      renderer.setScissorTest(true)
-      renderSplitScreenView(camera2, player2Data, halfWidth)
-      renderer.render(scene, camera2)
-
-      renderer.setScissorTest(false)
-    }
   }
+  renderRace()
 
   // 表现层动画倒计时期间也运行（金币旋转、门楼呼吸灯）
   animateScene(now / 1000)
@@ -2641,13 +2611,42 @@ const { onKeyDown: handleKeyDown, onKeyUp: handleKeyUp } = createRacingKeyboardH
   onPause: pauseGame,
 })
 
-function handleResize() {
-  if (!camera || !renderer) return
+function renderRace() {
   if (gameMode.value === 'single') {
-    camera.aspect = window.innerWidth / window.innerHeight
-    camera.updateProjectionMatrix()
+    renderer.render(scene, camera)
+    return
   }
-  renderer.setSize(window.innerWidth, window.innerHeight)
+
+  const halfWidth = renderWidth / 2
+  renderer.setScissorTest(true)
+  renderer.setViewport(0, 0, halfWidth, renderHeight)
+  renderer.setScissor(0, 0, halfWidth, renderHeight)
+  renderSplitScreenView(camera, player1Data)
+  renderer.render(scene, camera)
+  renderer.setViewport(halfWidth, 0, halfWidth, renderHeight)
+  renderer.setScissor(halfWidth, 0, halfWidth, renderHeight)
+  renderSplitScreenView(camera2, player2Data)
+  renderer.render(scene, camera2)
+  renderer.setScissorTest(false)
+}
+
+// 仅使用画布的布局尺寸。竖屏浏览器内旋转 90° 时，窗口宽高与渲染宽高正好相反。
+function resizeCanvas() {
+  const canvas = gameCanvas.value
+  if (!canvas || !renderer) return
+  const { clientWidth: width, clientHeight: height } = canvas
+  if (!width || !height) return
+  if (width > height !== renderWidth > renderHeight) clearInputs()
+  renderWidth = width
+  renderHeight = height
+  const split = gameMode.value === 'multi'
+  camera.aspect = (split ? width / 2 : width) / height
+  camera.updateProjectionMatrix()
+  if (split && camera2) {
+    camera2.aspect = camera.aspect
+    camera2.updateProjectionMatrix()
+  }
+  renderer.setSize(width, height, false)
 }
 
 onMounted(() => {
@@ -2656,7 +2655,12 @@ onMounted(() => {
   window.addEventListener('keyup', handleKeyUp)
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('blur', clearInputs)
-  window.addEventListener('resize', handleResize)
+  canvasObserver = new ResizeObserver(() => {
+    if (!renderer || gameState.value === 'menu') return
+    resizeCanvas()
+    if (gameState.value === 'paused' || gameState.value === 'result') renderRace()
+  })
+  if (gameCanvas.value) canvasObserver.observe(gameCanvas.value)
   // 初始就是菜单界面，直接搭建展厅并开始渲染
   ensureShowroom()
 })
@@ -2667,7 +2671,7 @@ onUnmounted(() => {
   window.removeEventListener('keyup', handleKeyUp)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('blur', clearInputs)
-  window.removeEventListener('resize', handleResize)
+  canvasObserver.disconnect()
   disposeShowroom()
   if (animationId) {
     cancelAnimationFrame(animationId)
@@ -2692,12 +2696,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.racing-game {
-  position: fixed;
-  inset: 0;
-  overflow: hidden;
-  background: #070e19;
-}
 canvas {
   display: block;
   width: 100%;
@@ -2739,7 +2737,7 @@ canvas {
 .finish strong {
   display: block;
   font-style: italic;
-  font-size: clamp(var(--font-size-heading), 5vw, var(--font-size-6xl));
+  font-size: clamp(var(--font-size-heading), 5cqw, var(--font-size-6xl));
   font-weight: 900;
 }
 .finish strong:not(.slower),
@@ -2831,7 +2829,7 @@ canvas {
 .result-buttons .race-primary {
   margin-left: auto;
 }
-@media (max-width: 620px) {
+@container race (max-width: 620px) {
   .result-buttons {
     display: grid;
     grid-template-columns: auto 1fr 1.4fr;
@@ -2856,7 +2854,7 @@ canvas {
     font-size: var(--font-size-small);
   }
 }
-@media (max-height: 500px) {
+@container race (max-height: 500px) {
   .pause-menu {
     --panel-width: 500px;
   }
@@ -2877,9 +2875,9 @@ canvas {
 }
 
 .game-hud {
-  --pad: clamp(12px, 2vw, 28px);
+  --pad: clamp(12px, 2cqw, 28px);
   position: absolute;
-  inset: 0;
+  inset: var(--race-safe);
   pointer-events: none;
   z-index: 5;
   color: var(--race-text);
@@ -2984,7 +2982,7 @@ canvas {
   padding: 6px 9px;
 }
 .minimap {
-  width: clamp(105px, 13vw, 170px);
+  width: clamp(105px, 13cqw, 170px);
   aspect-ratio: 1;
   position: absolute;
   right: var(--pad);
@@ -3138,54 +3136,46 @@ canvas {
 
 .mobile-controls {
   position: absolute;
-  inset: 0;
+  inset: var(--race-safe);
   pointer-events: none;
   z-index: 5;
+  --key-width: 65px;
+  --key-height: 65px;
+  --key-gap: 15px;
+  --key-edge: 25px;
+  --key-bottom: 25px;
 }
-
-.control-left,
-.control-right {
+.mobile-controls > div {
   position: absolute;
-  bottom: 25px;
+  bottom: var(--key-bottom);
 }
-
 .control-left {
-  left: 25px;
+  left: var(--key-edge);
 }
-
 .control-right {
-  left: 105px;
+  left: calc(var(--key-edge) + var(--key-width) + var(--key-gap));
 }
-
-.control-gas,
-.control-brake,
-.control-action {
-  position: absolute;
-  bottom: 25px;
-}
-
 .control-gas {
-  right: 105px;
+  right: calc(var(--key-edge) + var(--key-width) + var(--key-gap));
 }
-
 .control-brake {
-  right: 25px;
+  right: var(--key-edge);
 }
-
-.control-action {
-  right: 65px;
-  bottom: 102px;
+.mobile-controls .control-action {
+  right: calc(var(--key-edge) + (var(--key-width) + var(--key-gap)) / 2);
+  bottom: calc(var(--key-bottom) + var(--key-height) + var(--key-gap));
 }
 
 .control-btn {
-  width: 65px;
-  height: 65px;
+  width: var(--key-width);
+  height: var(--key-height);
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.3);
-  font-size: var(--font-size-4xl);
   pointer-events: auto;
   cursor: pointer;
   transition: transform 0.1s;
+  touch-action: none;
+  -webkit-touch-callout: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3200,25 +3190,20 @@ canvas {
   font-weight: 800;
   text-shadow: 0 1px 4px #000;
 }
-
 .control-btn:active {
-  transform: scale(0.9);
+  transform: scale(0.93);
 }
-
 .left-btn,
 .right-btn {
   background: #122138bf;
   color: var(--race-text);
 }
-
 .gas-btn {
   background: rgba(76, 175, 80, 0.6);
 }
-
 .brake-btn {
   background: rgba(244, 67, 54, 0.6);
 }
-
 .action-btn {
   background: linear-gradient(145deg, rgba(77, 211, 255, 0.78), rgba(126, 90, 255, 0.72));
   color: #fff;
@@ -3235,7 +3220,7 @@ canvas {
 }
 
 .loading-card {
-  width: min(420px, calc(100vw - 40px));
+  width: min(420px, calc(100% - 40px));
   display: grid;
   gap: 12px;
   padding: 28px;
@@ -3273,7 +3258,7 @@ canvas {
   font-size: var(--font-size-small);
 }
 
-@media (max-width: 760px), (max-height: 500px) {
+@container race (max-width: 760px) or (max-height: 500px) {
   .game-hud {
     --pad: 10px;
     font-size: var(--font-size-small);
@@ -3300,31 +3285,17 @@ canvas {
   .player-hud {
     padding: 7px;
   }
-  .control-btn {
-    width: 54px;
-    height: 54px;
-  }
-  .control-left {
-    left: 12px;
-  }
-  .control-right {
-    left: 78px;
-  }
-  .control-gas {
-    right: 78px;
-  }
-  .control-brake {
-    right: 12px;
-  }
-  .control-action {
-    bottom: 100px;
-    right: 45px;
+  .mobile-controls {
+    --key-width: 54px;
+    --key-height: 54px;
+    --key-gap: 12px;
+    --key-edge: 12px;
   }
   .tech-meter > div {
     width: 72px;
   }
 }
-@media (max-width: 620px) {
+@container race (max-width: 620px) and (orientation: portrait) {
   .hud-top {
     left: 56px;
     right: 10px;
@@ -3370,15 +3341,97 @@ canvas {
     margin-top: 3px;
   }
 }
-@media (max-height: 500px) {
+@container race (max-height: 500px) {
   .minimap {
     width: 78px;
   }
   .last-lap {
     display: none;
   }
-  .control-action {
-    bottom: 91px;
+}
+@container race (orientation: landscape) and (max-height: 600px) {
+  .mobile-controls {
+    --key-width: clamp(52px, 9.5cqw, 90px);
+    --key-height: clamp(48px, 16cqh, 76px);
+    --key-gap: clamp(8px, 1.5cqw, 16px);
+    --key-edge: clamp(12px, 3cqw, 40px);
+    --key-bottom: clamp(10px, 4cqh, 24px);
+  }
+  .control-btn {
+    flex-direction: column;
+    gap: 3px;
+    border: 1px solid #ffffff55;
+    border-radius: 18px;
+    box-shadow:
+      inset 0 1px 2px #ffffff30,
+      0 3px 8px #050c202e;
+    background: #091222bf;
+  }
+  .control-btn span {
+    position: static;
+    font-size: var(--font-size-meta);
+    color: inherit;
+  }
+  .control-btn:active {
+    box-shadow: inset 0 0 0 2px currentColor;
+  }
+  .gas-btn {
+    color: var(--race-lime);
+    background: #17250dd6;
+    border-color: #ccff5577;
+  }
+  .brake-btn {
+    color: #ffb598;
+    background: #371814ce;
+    border-color: #ff967977;
+  }
+  .action-btn {
+    color: var(--race-blue);
+    background: #062743ce;
+    border-color: #72deff88;
+  }
+  .touch .race-tech-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    bottom: 4cqh;
+    padding: 7px 12px;
+  }
+  .touch .tech-meter,
+  .touch .item-slot {
+    margin-top: 0;
+  }
+  .touch .tech-meter > div {
+    width: clamp(42px, 8cqw, 88px);
+  }
+  .touch .speed-display b {
+    font-size: var(--font-size-4xl);
+  }
+  .touch .speed-display {
+    font-size: var(--font-size-caption);
+  }
+  .touch .tech-meter {
+    gap: 5px;
+  }
+  .touch .item-slot {
+    padding: 3px 6px;
+  }
+  .touch .item-slot svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+@container race (orientation: landscape) and (max-width: 640px) {
+  .touch .tech-meter > span,
+  .score-display {
+    display: none;
+  }
+  .touch .race-tech-bar {
+    padding: 5px 7px;
+    gap: 6px;
+  }
+  .hud-top > div {
+    padding-inline: 6px;
   }
 }
 .racing-game.color-assist .drift-callout::before,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import LandscapeButton from './LandscapeButton.vue'
 import { X } from '@lucide/vue'
 
 defineProps<{ title: string; closeLabel?: string }>()
@@ -40,6 +41,7 @@ onBeforeUnmount(() => dialog.value?.close())
       <header>
         <h2><i class="race-mark"></i>{{ title }}</h2>
         <slot name="tools" />
+        <LandscapeButton />
         <button class="race-icon" :aria-label="closeLabel || '关闭'" @click="emit('close')">
           <X :size="20" />
         </button>
@@ -52,10 +54,12 @@ onBeforeUnmount(() => dialog.value?.close())
 
 <style scoped>
 dialog {
-  --gutter: clamp(16px, 3vw, 30px);
+  --gutter: clamp(16px, 3cqw, 30px);
   position: fixed;
   inset: 0;
-  padding: 12px;
+  --clearance: 12px;
+  padding: max(var(--clearance), var(--safe-top, 0px)) max(var(--clearance), var(--safe-right, 0px))
+    max(var(--clearance), var(--safe-bottom, 0px)) max(var(--clearance), var(--safe-left, 0px));
   margin: 0;
   width: 100%;
   height: 100%;
@@ -133,9 +137,9 @@ footer {
     }
   }
 }
-@media (max-width: 540px), (max-height: 600px) {
+@container race (max-width: 540px) or (max-height: 600px) {
   dialog {
-    padding: 8px;
+    --clearance: 8px;
     --gutter: 14px;
   }
   header,
@@ -153,7 +157,7 @@ footer {
     border-radius: 13px;
   }
 }
-@media (max-height: 440px) {
+@container race (max-height: 440px) {
   header,
   footer,
   .panel-body {
