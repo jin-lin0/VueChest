@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createApp, nextTick, type App } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import Rapids from '../Rapids.vue'
 import OzakiApp from '../App.vue'
-import { loadGameProfile } from '../../game-center/profile'
+import GameCenter from '../../game-center/App.vue'
+import { exportGameArchive, importGameArchive } from '../../game-center/archive'
+import { loadGameProfile, saveGameProfile, scoreCategory } from '../../game-center/profile'
 import { distance, gates, maxHull, Run, type Direction } from '../course'
 import type { RunPose } from '../motion'
-import { airReplay, approachReplays, archReplay, carveReplay, dynoReplay, lockReplay, railReplay, replays, riskReplays, rollReplays, spotReplays, spinReplay, twistReplays } from './replay'
+import { airReplay, approachReplays, archReplay, carveReplay, dynoReplay, lockReplay, railReplay, replays, riskReplays, rollReplays, spotReplays, spinReplay, tubeReplay, twistReplays } from './replay'
 
 const storage = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('@/lib/storage', () => ({
@@ -690,6 +693,7 @@ it('真实入口在第三项关闭后可续关，单项练习与失手都不影�
       for (let n=0; n<750 && frames.size; n++) tick(frameTime+80)
       await nextTick()
       expect(root.textContent).toContain('重试本关')
+      expect(loadGameProfile().highScores.some(item => scoreCategory(item) === 4)).toBe(false)
     }
     expect(loadGameProfile().ozaki).toEqual({completed:i, score:points, seconds})
     await launch()
@@ -699,12 +703,56 @@ it('真实入口在第三项关闭后可续关，单项练习与失手都不影�
     points += result.score
     seconds += result.seconds
     expect(root.textContent).toContain(points + ' 分')
-    expect(loadGameProfile().results.length).toBe(i===7 ? 1 : 0)
+    const profile = loadGameProfile()
+    expect(profile.results.length).toBe(i===7 ? 1 : 0)
+    expect(profile.highScores.filter(item => scoreCategory(item) === i + 1 && !item.metadata?.practice))
+      .toMatchObject([{ score: result.score, duration: result.seconds }])
+    expect(profile.highScores.filter(item => scoreCategory(item) === 'ozaki')).toEqual(profile.results)
     if(i!==2) await click('.launch')
   }
   expect(loadGameProfile().results[0]).toMatchObject({ gameId:'ozaki', score:points, duration:seconds })
   expect(root.textContent).toContain('八项最佳')
   expect(root.textContent).toContain('激流漂流')
+})
+
+it('从游戏中心进入冲浪试练，通关分数在单项榜和导入后的主界面一致，保留连闯进度', async () => {
+  app.unmount()
+  const progress = { completed: 2, score: 10900, seconds: 98 }
+  saveGameProfile({ ...loadGameProfile(), ozaki: progress })
+  app = createApp(OzakiApp, { startSurf: true })
+  app.mount(root)
+  expect(root.textContent).toContain('水之生灵')
+  await launch()
+  sendRecording(3, airReplay)
+  await nextTick()
+  const run: Run = renderer.render.mock.lastCall![0]
+  expect(run.phase).toBe('won')
+  expect(root.textContent).toContain('试练成功')
+  expect(root.querySelector('dl div:last-child dd')?.textContent).toBe(String(run.score))
+  const formatted = run.score.toLocaleString('zh-CN')
+  await click('.rank-button')
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.querySelector('[role="combobox"]')?.textContent).toContain('水之生灵')
+  expect(dialog.querySelector('.rank-score')?.textContent).toBe(formatted + '分')
+  key('keydown', 'Space')
+  expect(root.querySelector('.running')).toBeNull()
+  app.unmount()
+
+  const archive = JSON.stringify(exportGameArchive())
+  storage.clear()
+  importGameArchive(JSON.parse(archive))
+  expect(loadGameProfile()).toMatchObject({
+    ozaki: progress, results: [], highScores: [{
+      gameId: 'ozaki', score: run.score, duration: run.seconds, metadata: { stage: 4, practice: true },
+    }],
+  })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: GameCenter }] })
+  app = createApp(GameCenter).use(router)
+  app.mount(root)
+  expect(root.querySelector('.feature')?.textContent).toContain('最高 ' + formatted + ' 分')
+  expect(root.querySelector('.feature')?.textContent).toContain('继续八项')
+  expect(root.querySelector('.rank-list li')?.textContent).toContain('水之生灵')
+  expect(root.querySelector('.rank-score')?.textContent).toBe(formatted + '分')
 })
 
 it('同一物理步内按下和释放也能触发一次起跳', async () => {
@@ -782,6 +830,48 @@ it('冲浪试练能连续甩尾、穿筒，试练成绩独立', async () => {
   sendRecording(3,airReplay)
   expect(renderer.render.mock.lastCall![0]).toMatchObject({phase:'won',feats:9,risks:4,links:4,passed:8})
   expect(finish).not.toHaveBeenCalled()
+})
+
+it('冲浪满六组时标记达标，继续计数到八组，实时分数跟随比赛', async () => {
+  await click('.practice')
+  await click('.roster button:nth-child(4)')
+  await launch()
+  const { apply } = mobilePad()
+  const counts = new Set<string>()
+  tick(100)
+  for (const keys of railReplay) {
+    apply(keys,frameTime)
+    tick(frameTime+100)
+    tick(frameTime+100)
+    await nextTick()
+    const count = root.querySelector('.status .met')
+    if (count) counts.add(count.textContent!.replace(/\s/g,''))
+    if (counts.has('✓8/8')) break
+  }
+  expect([...counts]).toEqual(['✓6/8','✓7/8','✓8/8'])
+  expect(root.querySelector('.live-score')?.textContent).toMatch(/[\d,]+ 分/)
+})
+
+it('触控穿筒后腾跃键可蹬浪冲刺，计分后恢复腾跃', async () => {
+  await click('.practice')
+  await click('.roster button:nth-child(4)')
+  await launch()
+  const { apply, trick } = mobilePad()
+  tick(100)
+  for (const keys of tubeReplay) {
+    apply(keys,frameTime)
+    tick(frameTime+100)
+    tick(frameTime+100)
+    await nextTick()
+    if (trick!.textContent === '冲刺') break
+  }
+  expect(trick!.getAttribute('aria-label')).toBe('冲刺')
+  apply(new Set(['Space']),frameTime)
+  tick(frameTime+100)
+  await nextTick()
+  expect(root.querySelector('.bonus')?.textContent).toContain('蹬浪冲刺')
+  expect(root.querySelector('.bonus')?.textContent).toContain('+2250')
+  expect(trick!.textContent).toBe('腾跃')
 })
 
 it('冲浪时姿态键由下蹲变成抓板，松手提示和落板奖励都出现在本次腾跃', async () => {

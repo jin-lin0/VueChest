@@ -10,7 +10,7 @@ import { surfboard } from './surfboard'
 import { air, bedrock, boulders, crags, mesh, patch, type SetPiece, type View } from './outdoors'
 import { clamp, foamLine, riskLines, stages } from './routes'
 import { boardTrail, trailShader } from './boardTrail'
-import { breakerProfile, curl, shoulderHeight, surface, waveHeight } from './surf'
+import { breakerProfile, curl, shoulderHeight, surface, surfBurst, waveEnergy, waveHeight, windWaves } from './surf'
 import { edgeSpray } from './wake'
 import { immersion, swimPath } from './immersion'
 import { castShadow } from './shadow'
@@ -30,8 +30,8 @@ function breakers(ctx: SetPiece, surf: boolean) {
       uniform float uTime;
       attribute float foam;
       #ifdef SURF
-        attribute vec3 flow;
-        varying vec3 vFlow;
+        attribute vec4 flow;
+        varying vec4 vFlow;
       #endif
       void main(){
         vN = normal;
@@ -44,11 +44,16 @@ function breakers(ctx: SetPiece, surf: boolean) {
         #endif
         #ifdef SURF
           vFlow = flow;
-          // 只在破碎的浪唇和落水处扰动几何，滑行区的两列涌浪与板底采样保持一致。
-          float lip = smoothstep(.18,.94,flow.y);
-          float heave = .16*sin(a-b+flow.x*.91)+.095*sin(3.*b+a*1.8);
-          p += normal*heave*max(lip,smoothstep(.42,.95,foam));
-          p.y += lip*lip*.21*sin(p.z*3.8+uTime*4.);
+          vec2 slope = .068*vec2(.42,.75)*cos(a) + .044*vec2(.57,-.31)*cos(b);
+          ${windWaves}
+          vN = normalize(normal-vec3(slope.x,0.,slope.y)*normal.y);
+          // 浪唇向外抛出，薄水帘沿切线破碎。可滑行区域只叠加与板底相同的行波。
+          float lip = smoothstep(.12,.96,flow.y);
+          float phase = p.z*.43+uTime*1.84;
+          float roll = .54*sin(phase)+.29*sin(2.6*phase+p.z*.32)+.17*sin(p.z*3.8+uTime*4.);
+          p.x -= lip*(.54+.36*flow.w)*roll;
+          p.y += lip*(.38*roll+.43*sin(p.z*.32+uTime*2.15))*(1.-flow.z*lip);
+          p += vN*lip*lip*(.21*sin(a-b+flow.x*.91)+.16*sin(3.*b+a*1.8));
         #endif
         vP = p;
         vFoam = foam;
@@ -68,7 +73,7 @@ function breakers(ctx: SetPiece, surf: boolean) {
       varying float vFoam;
       ${air}
       #ifdef SURF
-        varying vec3 vFlow;
+        varying vec4 vFlow;
         uniform vec4 uBuoys[2];
         ${trailShader}
         ${castShadow}
@@ -80,7 +85,8 @@ function breakers(ctx: SetPiece, surf: boolean) {
           // 沿浪面弧长搬运泡沫，翻到背光面时纹理仍朝浪唇流动。
           float lip = vFlow.y;
           float cover = vFlow.z;
-          p.x = vFlow.x - 4.1*lip*lip - uTime*2.86;
+          p.x = vFlow.x - uTime*3.2;
+          p.y += .37*sin(p.x*.42+.74*vP.z) + .16*sin(1.41*vP.z+uTime*1.87);
         #endif
         vec3 a = texture2D(uWater,p*.075+vec2(.06,-.27)*uTime).rgb;
         vec3 b = texture2D(uWater,p*.219-vec2(-.11,.164)*uTime).rgb;
@@ -95,6 +101,14 @@ function breakers(ctx: SetPiece, surf: boolean) {
           float impact = smoothstep(0.,.053,t)*(1.-smoothstep(.31,.94,t))*uSplash.w;
           float ring = 1.-smoothstep(.08,.64,abs(front));
           ripple.xz += offset/max(.01,radius)*ring*cos(front*17.)*.51*impact;
+        #endif
+        #ifdef SURF
+          // 水帘沿弧线拉长，细流在下落时同时改变局部反光和透光。
+          float sheet = smoothstep(.33,.84,lip);
+          vec3 rivulet = texture2D(uWater,p*vec2(.057,.83)+.096*b.gr).rgb;
+          ripple.z += sheet*.39*(rivulet.g-.5);
+          ripple -= dot(n,ripple)*n;
+          ripple *= mix(.52,1.12,sheet);
         #endif
         n = normalize(n+ripple);
         float fresnel = .048+.952*pow(1.-max(0.,dot(-ray,n)),4.4);
@@ -122,16 +136,19 @@ function breakers(ctx: SetPiece, surf: boolean) {
         vec3 froth = mix(vec3(.19,.38,.49),vec3(1.82,1.59,1.24),streak*light + .22*crest);
         #ifdef SURF
           float back = pow(max(0.,dot(ray,uSun)),3.);
-          float comb = smoothstep(.34,.95,lip);
-          float lace = texture2D(uWater,p*vec2(.084,.58)+.15*b.gr).b;
-          float veil = smoothstep(.48,.91,.58*lace+.42*streak+.28*comb);
-          float thin = smoothstep(.19,.87,lip)*(.44+.56*lace);
-          vec3 transmit = vec3(.035,.57,.44) * thin*(.36+1.75*back);
-          color = mix(color,body*.6+transmit+sky*.18,comb*.66);
-          color += transmit*.56;
-          color *= mix(vec3(1.),vec3(.29,.60,.73),cover*(1.-comb));
-          froth *= mix(vec3(1.),vec3(.40,.64,.83),cover*(1.-comb));
-          roil = max(roil,veil*comb);
+          float lace = smoothstep(.22,.95,.72*rivulet.b+.28*a.b);
+          float shade = cover*(1.-.74*sheet);
+          // 水越薄，逆光的青绿越亮。筒内反射的是对侧深水，只在掠射角留出天光。
+          vec3 tint = mix(vec3(.003,.064,.105),vec3(.018,.32,.26),crest);
+          vec3 transmit = vec3(.018,.56,.43)*(.22+1.25*back)*(.16+.84*lace);
+          vec3 curtain = tint*(.46+.7*lace)+transmit+sky*(.035+.19*fresnel);
+          color = mix(color,curtain,.82*sheet);
+          color *= mix(vec3(1.),vec3(.18,.46,.63),shade);
+          // 白沫集中在破碎边沿和撞水带。帘内只留随水流下坠的细丝。
+          froth = mix(vec3(.11,.34,.45),vec3(1.39,1.56,1.53),.51*streak+.24*light+.16*crest);
+          froth *= mix(vec3(1.),vec3(.34,.64,.78),shade);
+          float strands = smoothstep(.66,.96,.72*rivulet.b+.28*c.b+.06*vFlow.w);
+          roil = max(roil,strands*(.10+.32*sheet));
           vec3 offset = vP - uDeck;
           if (offset.z > .10 && offset.z < 6. && lip < .01) {
             vec4 path = sampleTrail(-vP.z);
@@ -195,28 +212,33 @@ function basin(ctx: SetPiece) {
 function tube(ctx: SetPiece) {
   const cols = 80, rows = 1940, start = -12, spacing = .4
   const foam = new THREE.BufferAttribute(new Float32Array((cols+1)*(rows+1)),1)
-  const flow = new THREE.BufferAttribute(new Float32Array(foam.count*3),3)
+  const flow = new THREE.BufferAttribute(new Float32Array(foam.count*4),4)
+  const last = new THREE.Vector3()
+  let arc = 0
   let profile = breakerProfile(start)
   const wave = patch(cols,rows,(p,c,r) => {
     const d = start + r*spacing
     if (!c) profile = breakerProfile(d)
-    const { center, w, cover } = profile
+    const { center, w, cover, energy, impactX, wash } = profile
     const i = r*(cols+1)+c
     if (c <= 46) {
       const dx = w*(c-28)/18
       const x = dx - Math.max(0,13-c)**2*.23
-      const white = .11+.26*Math.max(0,-dx/w)+.58*cover*Math.exp(-.31*(x+w+.9)**2)
+      const white = .046+.15*Math.max(0,-dx/w)+.86*wash*Math.exp(-.38*(x-impactX)**2)
         +.36*shoulderHeight(x,d)
       p.set(center+x,waveHeight(x,d),-d)
       foam.setX(i,white)
-      flow.setXYZ(i,x,0,cover)
+      arc = x
+      flow.setXYZW(i,arc,0,cover,energy)
     } else {
       const t = (c-46)/34
       const lip = profile.lip(t)
       p.set(lip.x,lip.y,-d)
-      foam.setX(i,.11+.87*t**4)
-      flow.setXYZ(i,w+t*16,t,cover)
+      arc += p.distanceTo(last)
+      foam.setX(i,.046+(.82+.16*energy)*t**(8+12*cover))
+      flow.setXYZW(i,arc,t,cover,energy)
     }
+    last.copy(p)
   })
   wave.setAttribute('foam',foam)
   wave.setAttribute('flow',flow)
@@ -227,12 +249,12 @@ function tube(ctx: SetPiece) {
   for (const [key,value] of Object.entries(wave.attributes)) far.setAttribute(key,value)
   far.setIndex(gridIndex(cols, rows, 4))
   mesh(ctx.scene,far,material,'barrel-far')
-  vapor(ctx,177,.56,0xfff4df,(i,p,size) => {
+  vapor(ctx,177,.40,0xdaf4f6,(i,p,size) => {
     const d = i*4.2
     const { lip,cover } = breakerProfile(d)
     const spray = lip(.982)
     p.set(spray.x,spray.y+.16,-d)
-    size.set(7+hash(i+341)*6-cover*5.5,3.6+hash(i+86)*2.4)
+    size.set(5+hash(i+341)*4-cover*2.8,2.4+hash(i+86)*1.8-cover*1.35)
   })
   return (d: number) => {
     const row = (d-start)/spacing
@@ -294,24 +316,29 @@ export function surfing(ctx: SetPiece): View {
       deck.quaternion.slerp(orientation.setFromEuler(airborneAngles),air)
     }
     const cover = curl(d)
+    const burst = Math.sin(Math.PI*run.burst/surfBurst.duration)
     const exposure = 1-.74*cover
     ctx.uniforms.uExposure.value = exposure
     ctx.sunlight.intensity = 3.25*exposure
     const contact = run.y<=.01
     trace(d,track.set(x,lean,contact ? clamp(.61+push+sink+Math.abs(lean)*.29,0,1) : 0,run.tuck))
     rider.pose(run,time,Math.min(1.15,push*2.2+.84*run.effort+.91*sink+.47*air))
-    trailSpray(deck,run,contact,.16+push+sink,reduced)
-    wash.position.set(x,height-.41,-d+7.65-3.2*(1-run.charge))
+    trailSpray(deck,run,contact,.16+push+sink+.7*burst,reduced)
+    wash.position.set(x,height-.42,-d+1.42+run.charge*7.4)
     wash.scale.x = 1+4*(1-run.charge)
     wash.visible = run.charge < .78
-    spray.value = reduced ? .15 : .58+.44*push+.45*sink-.43*air
+    spray.value = reduced ? .12 : .19+.28*waveEnergy(d)+.32*cover+.44*push+.45*sink+.44*burst-.16*air
     const drop = reduced ? 0 : run.crouch*.45+push*.25+.13*sink
     const lift = run.y*(reduced ? .81 : .54)
-    const trail = 3.22 + intro*1.46 + .33*run.y - (reduced ? 0 : push*.34+run.crouch*.35)
+    const trail = 3.42 + intro*1.46 + .33*run.y - (reduced ? 0 : push*.34+run.crouch*.35+.31*burst)
     const follow = .5*level+.25*(waveHeight(offset,d-3)+waveHeight(offset,d+3))
-    const eye = Math.max(x-.53-intro*1.42*Math.min(1,camera.aspect),foamLine(d-trail)-4.92)
-    camera.position.set(eye,Math.max(follow+1.82-drop+lift,surface(eye,d-trail,time)+.96),-d+trail)
-    camera.lookAt(x+.13*run.speed*run.pitch,follow+1.05+intro*.85-.72*drop+.94*run.y,-d-7)
+    const eye = Math.max(x-.66-intro*1.6*Math.min(1,camera.aspect),foamLine(d-trail)-4.34)
+    const rush = reduced ? 0 : THREE.MathUtils.smoothstep(run.speed,12,21)
+    const chop = reduced ? 0 : (.04*rush+.06*cover)*Math.sin(time*7.6+d*.06)
+    const water = surface(eye,d-trail,time)
+    const heave = .48*(height-level)
+    camera.position.set(eye,Math.max(follow+heave+1.82-drop+lift+chop,water+.95),-d+trail)
+    camera.lookAt(x+.13*run.speed*run.pitch,follow+heave+1.05+intro*.85-.72*drop+.94*run.y+chop*.75,-d-7)
     if (!reduced) camera.rotateZ(lean*-.106+incline*.14)
   }
 }

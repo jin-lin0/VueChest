@@ -9,7 +9,10 @@ vi.mock('@/lib/storage', () => ({
   setStorage: (key: string, value: unknown) => mocks.storage.set(key, value),
 }))
 
-import { applyGameResult, dailyChallenge, normalizeGameProfile } from '../profile'
+import {
+  applyGameResult, bestGameResults, dailyChallenge, loadGameProfile, normalizeGameProfile,
+  saveGameProfile, scoreCategory,
+} from '../profile'
 import { exportGameArchive, importGameArchive } from '../archive'
 import { gameForPath, gameIds } from '../routes'
 
@@ -50,6 +53,45 @@ describe('game center profile', () => {
     expect(result.results[0].score).toBe(1234)
     expect(Object.keys(result.dailyCompletions)).toContain('2026-08-24')
     expect(result.streak.current).toBe(1)
+  })
+
+  it('builds a highest-score leaderboard per game and uses the latest tie', () => {
+    const profile = normalizeGameProfile({
+      results: [
+        { id: 'old', gameId: 'rhythm', score: 900, playedAt: 10 },
+        { id: 'best', gameId: 'rhythm', score: 1200, playedAt: 20 },
+        { id: 'tie', gameId: 'racing', score: 800, playedAt: 30 },
+        { id: 'tie-new', gameId: 'racing', score: 800, playedAt: 40 },
+        { id: 'empty', gameId: 'snake', playedAt: 50 },
+      ],
+    })
+    expect(bestGameResults(profile).map(item => [item.gameId, item.id])).toEqual([
+      ['rhythm', 'best'], ['racing', 'tie-new'],
+    ])
+  })
+
+  it('单项、连闯和其他游戏各留前十，最近 200 局滚动和存档往返不挤掉高分', () => {
+    const highScores = Array.from({ length: 13 }, (_, index) => ({
+      id: 'surf-' + index, gameId: 'ozaki', playedAt: index, score: 1300 - index,
+      metadata: { stage: 4, practice: index % 2 === 0 },
+    }))
+    let profile = normalizeGameProfile({ highScores })
+    profile = applyGameResult(profile, 'ozaki', { score: 65535, metadata: { stages: 8 } })
+    profile = applyGameResult(profile, 'racing', { score: 999 })
+    for (let i = 0; i < 200; i++) {
+      profile = applyGameResult(profile, 'racing', { score: i })
+    }
+    saveGameProfile(profile)
+    const archive = JSON.stringify(exportGameArchive())
+    mocks.storage.clear()
+    importGameArchive(JSON.parse(archive))
+    const restored = loadGameProfile()
+    expect(restored.results).toHaveLength(200)
+    expect(restored.results.every(item => item.gameId === 'racing' && item.score! < 200)).toBe(true)
+    expect(restored.highScores.filter(item => scoreCategory(item) === 4)).toEqual(highScores.slice(0, 10))
+    expect(restored.highScores.filter(item => scoreCategory(item) === 'ozaki')).toMatchObject([{ score: 65535 }])
+    expect(restored.highScores.filter(item => item.gameId === 'racing').map(item => item.score))
+      .toEqual([999, 199, 198, 197, 196, 195, 194, 193, 192, 191])
   })
 
   it('exports and restores every game store through one IndexedDB-shaped archive', () => {

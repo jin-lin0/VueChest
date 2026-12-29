@@ -7,7 +7,7 @@ import {
 } from './routes'
 import { canBrakeTwist, canSeal, canTwist, diveError, entryAngle } from './dive'
 import { canCatch, canClearGap, carveTiming, kickSpeed, railTiming, skiEntry } from './physics'
-import { aerial, canLaunch, inTube, nextShoulder, tubeAt, tubeLength, tubes } from './surf'
+import { aerial, canLaunch, inTube, nextShoulder, surfBurst, tubeAt, tubeLength, tubes } from './surf'
 
 export const units = ['旗门', '穿环', '穿环', '浮标', '穿环', '旗门', '抓点', '入水角']
 export const actions = ['漂流', '跳伞', '定点跳伞', '冲浪', '飞行', '滑雪', '攀岩', '跳水']
@@ -253,6 +253,20 @@ export function instrument(run: Run, touch = false) {
       } else if (run.offBalance && run.seconds-run.landingTime<.6) {
         alert = true
         cue = '落板失衡'
+      } else if (run.canBurst) {
+        prompt = 'Space'
+        active = !run.holdingKick
+        action = '冲刺'
+        cue = active ? press + ' · 冲刺' : releaseKey
+        line = ''
+        meter = '出浪'
+        fill = 1-(run.seconds-run.exitAt)/surfBurst.window
+      } else if (run.burst > 0) {
+        prompt = ''
+        active = false
+        cue = ''
+        meter = '冲刺'
+        fill = run.burst / surfBurst.duration
       } else if (shoulder && (run.primed || run.canAerial)) {
         prompt = 'Space'
         active = !run.primed && !run.holdingKick

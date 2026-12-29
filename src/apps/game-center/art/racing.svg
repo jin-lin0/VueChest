@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 240">
+  <defs>
+    <linearGradient id="sky" x2=".2" y2="1"><stop stop-color="#552555"/><stop offset=".5" stop-color="#ff8151"/><stop offset=".75" stop-color="#ffce7e"/></linearGradient>
+    <linearGradient id="body" x2=".2" y2="1"><stop stop-color="#fff0a0"/><stop offset=".15" stop-color="#ff963a"/><stop offset=".6" stop-color="#ff4333"/><stop offset=".82" stop-color="#921829"/></linearGradient>
+    <g id="wheel"><ellipse fill="#120e22" rx="20" ry="30"/><ellipse rx="13" ry="23" fill="#382739" stroke="#ff7345" stroke-width="2"/><ellipse rx="9" ry="18" fill="#181125"/><ellipse rx="3" ry="6" fill="#f78551"/></g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h400v240H0z"/>
+  <circle cx="102" cy="100" r="64" fill="#fff2aa"/>
+  <path fill="#b54b53" d="M0 70l41 3 4 45 87 11V99h17v10h19V85h21V71h28v39h21V51h25v54h14V73h33V50h14V13h35v70h15V55h26v118H0z"/>
+  <path fill="#4d2345" d="M0 93h50l8 30h29v21l131-23 71-18V76h18v22l71-29V38h22v149H0z"/>
+  <path fill="#1f172c" d="m0 151 400-50v139H0z"/>
+  <path fill="#fd8d50" d="m0 201 183-43L0 211zm0-53 400-64v8zm400-76-241 42 241-51zM60 240l213-71-145 71z"/>
+  <path fill="#fff4ce" d="m0 175 128-22L0 171zm0-21 130-20L0 158zm267-39 133-22v6zm13 95 120-50v13z"/>
+  <g transform="rotate(-8 202 138)">
+    <ellipse cx="199" cy="191" rx="155" ry="10" fill="#100c20"/>
+    <path fill="url(#body)" d="m47 163 9-28 15-7 78-14 57-29q37-6 74 0l32 24 32 10 9 39-28 13-59 9-62 11-148-5z"/>
+    <path fill="#24182a" d="m165 115 45-27q27-3 36 0l-28 29zm62 1 23-28h22l22 24z"/>
+    <path fill="#b45245" d="m191 113 43-24h9l-29 26z"/>
+    <path fill="#ffcb67" d="m69 133 80-17 68 5-56 11 52 1-14 8-125-2z"/>
+    <path fill="#190e1d" d="m51 155 31 4 9 6 55 2 13-9 36-1 4 19-19 11-123-4-8-5z"/>
+    <path fill="#fff8cc" d="m53 141 39 7 6 6-39-5zm92 8 57-6-16 10-47 2z"/>
+    <path fill="#ff9564" d="m53 177 98 6 28-4-9 5-26 3-88-6zm201-4 54-34-6 17-48 20z"/>
+    <path fill="#611627" d="m253 160 62-36-61 21zm61-53 14-11 21 2-5 5-21 1-3 7z"/>
+    <use href="#wheel" transform="translate(228 168) skewX(-7)"/><use href="#wheel" transform="translate(326 150) scale(.76 .85)"/>
+  </g>
+</svg>

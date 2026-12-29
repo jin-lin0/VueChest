@@ -1,123 +1,48 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  CarFront,
-  ChevronLeft,
-  Crosshair,
-  Download,
-  Flame,
-  Gamepad2,
-  Gauge,
-  Medal,
-  Music2,
-  Play,
-  RefreshCw,
-  Sparkles,
-  Target,
-  Trophy,
-  Upload,
-  Waves,
+  ArrowRight, CarFront, Check, ChevronLeft, Crosshair, Download, Flame, Gamepad2,
+  Medal, Music2, Play, RefreshCw, Sparkles, Target, Trophy, Upload, Waves,
 } from '@lucide/vue'
 import { getStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { loadRacingSave } from '@/apps/racing/storage'
-import { loadSettings as loadRhythmSettings } from '@/apps/rhythm/core/settings'
+import Toast from '@/components/common/Toast.vue'
+import Leaderboard from './Leaderboard.vue'
+import { games, gameFor } from './catalog'
 import {
   dailyChallenge,
+  scoreCategory,
   isDailyChallengeComplete,
   loadGameProfile,
   type GameCenterProfile,
-  type GameId,
+  type GameResult,
 } from './profile'
 import { exportGameArchive, importGameArchive } from './archive'
 
 defineOptions({ name: 'GameCenterView' })
 
-interface GameCard {
-  id: GameId
-  name: string
-  route: string
-  description: string
-  meta: string[]
-  tone: string
-  icon: typeof CarFront
-}
-
+const toast = ref<InstanceType<typeof Toast>>()
+const today = ref(new Date())
+const covers = games.map(game => ({
+  ...game, src: new URL(`./art/${game.id}.svg`, import.meta.url).href,
+}))
 const router = useRouter()
 const profile = ref<GameCenterProfile>(loadGameProfile())
 const racing = ref(loadRacingSave())
-const rhythm = ref(loadRhythmSettings())
 const survivorBest = ref(getStorage<number>(STORAGE_KEYS.SURVIVOR_BEST_SCORE, 0) || 0)
-const todayChallenge = computed(() => dailyChallenge(new Date()))
+const todayChallenge = computed(() => dailyChallenge(today.value))
 const archiveInput = ref<HTMLInputElement | null>(null)
-const challengeCompleted = computed(() => isDailyChallengeComplete(profile.value))
-
-const games: GameCard[] = [
-  {
-    id: 'ozaki',
-    name: '尾崎八项',
-    route: '/ozaki',
-    description: '从峡谷激流到悬崖一跃',
-    meta: ['3D 极限运动', '八项连闯', '单项试练'],
-    tone: 'teal',
-    icon: Waves,
-  },
-  {
-    id: 'racing',
-    name: '3D 赛车',
-    route: '/racing',
-    description: '竞速、计时赛、淘汰赛、道具赛与锦标赛',
-    meta: ['本地双人', 'AI 对手', '幽灵记录'],
-    tone: 'cyan',
-    icon: CarFront,
-  },
-  {
-    id: 'neon-survivor',
-    name: '星渊幸存者',
-    route: '/neon-survivor',
-    description: '自由搭配武器，争夺补给或挑战裂隙',
-    meta: ['自动射击', '三阶段 Boss', '武器进化'],
-    tone: 'violet',
-    icon: Crosshair,
-  },
-  {
-    id: 'rhythm',
-    name: '音游',
-    route: '/rhythm',
-    description: '分析本地或在线音乐并自动生成谱面',
-    meta: ['4 键下落', '自动谱面', '延迟校准'],
-    tone: 'pink',
-    icon: Music2,
-  },
-  {
-    id: 'snake',
-    name: 'PK 贪吃蛇',
-    route: '/snake',
-    description: '本地双人对战与人机对战',
-    meta: ['本地对战', 'AI 对战', '触屏控制'],
-    tone: 'lime',
-    icon: Gamepad2,
-  },
-]
-
-const gameMap = new Map(games.map((game) => [game.id, game]))
+const challengeCompleted = computed(() => isDailyChallengeComplete(profile.value, today.value))
+const surfBest = computed(() => profile.value.highScores.find(item => scoreCategory(item) === 4))
 const racingRecords = computed(() => Object.values(racing.value.records))
 const racingGolds = computed(
   () => racingRecords.value.filter((item) => item.medal === 'gold').length,
 )
 const completedRuns = computed(() => profile.value.results.length)
-const recentResults = computed(() =>
-  profile.value.results
-    .slice(0, 12)
-    .map((result) => ({ ...result, game: gameMap.get(result.gameId) })),
-)
-const recentGames = computed(() =>
-  profile.value.recent
-    .map((item) => ({ ...item, game: gameMap.get(item.gameId) }))
-    .filter((item) => item.game),
-)
-
+const recentResults = computed(() => profile.value.results.slice(0,12))
+const recentGames = computed(() => profile.value.recent.slice(0,4))
 const achievements = computed(() => [
   {
     id: 'explorer',
@@ -188,12 +113,13 @@ const unlockedCount = computed(() => achievements.value.filter((item) => item.un
 function reloadProfile() {
   profile.value = loadGameProfile()
   racing.value = loadRacingSave()
-  rhythm.value = loadRhythmSettings()
+  today.value = new Date()
   survivorBest.value = getStorage<number>(STORAGE_KEYS.SURVIVOR_BEST_SCORE, 0) || 0
 }
 
-function openGame(route: string) {
-  router.push(route)
+function refresh() {
+  reloadProfile()
+  toast.value?.addToast('success','记录已刷新')
 }
 
 function relativeTime(value: number) {
@@ -225,224 +151,135 @@ function importArchive(event: Event) {
     try {
       importGameArchive(JSON.parse(String(reader.result || '{}')))
       reloadProfile()
+      toast.value?.addToast('success','存档已导入')
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : '存档导入失败')
+      toast.value?.addToast('error',error instanceof Error ? error.message : '存档导入失败')
     }
   }
+  reader.onerror = () => toast.value?.addToast('error','存档读取失败')
   reader.readAsText(file)
   input.value = ''
 }
 
-function resultSummary(result: (typeof recentResults.value)[number]) {
-  if (result.gameId === 'rhythm')
-    return `${result.rank || '--'} · ${Number(result.score || 0).toLocaleString()} 分`
-  if (result.gameId === 'racing')
-    return `第 ${result.rank || '--'} 名 · ${Number(result.score || 0).toLocaleString()} 分`
-  if (result.gameId === 'snake') return result.won ? '胜利' : '对局完成'
-  return `${Number(result.score || 0).toLocaleString()} 分`
+function resultSummary(result: GameResult) {
+  const score = Number.isFinite(result.score) ? result.score!.toLocaleString('zh-CN')+' 分' : '—'
+  if (result.gameId === 'rhythm' && result.rank) return `${result.rank} · ${score}`
+  if (result.gameId === 'racing' && result.rank) return `第 ${result.rank} 名 · ${score}`
+  if (result.gameId === 'snake' && result.won) return '胜利 · '+score
+  return score
 }
-
-onMounted(reloadProfile)
-onActivated(reloadProfile)
 </script>
 
 <template>
   <div class="game-center">
-    <div class="game-grid-bg" aria-hidden="true"></div>
+    <Toast ref="toast" />
     <header class="center-header">
-      <div class="header-left">
-        <button type="button" aria-label="返回工作台" @click="router.push('/')">
-          <ChevronLeft :size="20" />
-        </button>
-        <span class="header-mark"><Gamepad2 :size="22" /></span>
-        <span><strong>游戏中心</strong><small>本机记录与挑战</small></span>
-      </div>
+      <button class="back" type="button" aria-label="返回工作台" @click="router.push('/')"><ChevronLeft :size="20" /></button>
+      <h1><Gamepad2 :size="28" />游戏中心</h1>
       <div class="header-tools">
-        <button type="button" @click="exportArchive"><Download :size="15" />导出存档</button>
-        <button type="button" @click="archiveInput?.click()"><Upload :size="15" />导入存档</button>
-        <button class="refresh-button" type="button" @click="reloadProfile">
-          <RefreshCw :size="15" />刷新记录
-        </button>
-        <input
-          ref="archiveInput"
-          type="file"
-          accept="application/json,.json"
-          hidden
-          @change="importArchive"
-        />
+        <button type="button" title="导出存档" aria-label="导出存档" @click="exportArchive"><Download :size="17" /><span>导出存档</span></button>
+        <button type="button" title="导入存档" aria-label="导入存档" @click="archiveInput?.click()"><Upload :size="17" /><span>导入存档</span></button>
+        <button type="button" aria-label="刷新记录" title="刷新记录" @click="refresh"><RefreshCw :size="16" /></button>
+        <input ref="archiveInput" type="file" accept="application/json,.json" hidden @change="importArchive" />
       </div>
     </header>
 
     <main class="center-shell">
-      <section class="overview-strip" aria-label="游戏数据概览">
-        <article>
-          <span><Play :size="17" /></span>
-          <div>
-            <small>完成局数</small><strong>{{ completedRuns }}</strong>
-          </div>
-        </article>
-        <article>
-          <span><Medal :size="17" /></span>
-          <div>
-            <small>连续挑战</small><strong>{{ profile.streak.current }} 天</strong>
-          </div>
-        </article>
-        <article>
-          <span><Trophy :size="17" /></span>
-          <div>
-            <small>已解锁成就</small><strong>{{ unlockedCount }}/{{ achievements.length }}</strong>
-          </div>
-        </article>
-        <article>
-          <span><Crosshair :size="17" /></span>
-          <div>
-            <small>幸存者最高分</small><strong>{{ survivorBest.toLocaleString() }}</strong>
-          </div>
-        </article>
-      </section>
-
-      <div class="center-layout">
-        <section class="game-library">
-          <div class="section-heading">
-            <div>
-              <h1>游戏</h1>
-              <small>{{ games.length }} 款本地游戏</small>
-            </div>
-          </div>
-          <div class="game-cards">
-            <article v-for="game in games" :key="game.id" :class="['game-card', game.tone]">
-              <div class="card-visual">
-                <component :is="game.icon" :size="48" :stroke-width="1.35" />
-                <i></i><i></i>
-              </div>
-              <div class="card-body">
-                <div class="card-title">
-                  <span
-                    ><strong>{{ game.name }}</strong
-                    ><small>启动 {{ profile.launches[game.id] }} 次</small></span
-                  ><Gauge :size="18" />
-                </div>
-                <p>{{ game.description }}</p>
-                <div class="game-tags">
-                  <span v-for="tag in game.meta" :key="tag">{{ tag }}</span>
-                </div>
-                <button type="button" @click="openGame(game.route)">
-                  <Play :size="15" fill="currentColor" />开始游戏
-                </button>
-              </div>
-            </article>
+      <div class="spotlight">
+        <section class="feature" aria-label="水之生灵">
+          <div class="series"><Waves :size="19" />尾崎八项 <i /> 04 / 08</div>
+          <h2>水之生灵</h2>
+          <p>巨浪冲浪 <i /> 540 m <template v-if="surfBest"><i /> 最高 {{ surfBest.score.toLocaleString('zh-CN') }} 分</template></p>
+          <div class="feature-actions">
+            <button class="surf-play" @click="router.push('/ozaki?practice=surf')"><Play :size="16" fill="currentColor" />冲浪试练</button>
+            <button @click="router.push('/ozaki')">{{ profile.ozaki.completed ? '继续八项' : '八项连闯' }}<ArrowRight :size="16" /></button>
           </div>
         </section>
-
-        <aside class="center-sidebar">
-          <section class="side-card challenge-card" :class="{ completed: challengeCompleted }">
-            <header>
-              <span><Target :size="18" /></span>
-              <div>
-                <strong>每日挑战</strong><small>{{ new Date().toLocaleDateString('zh-CN') }}</small>
-              </div>
-            </header>
-            <h2>{{ todayChallenge.title }}</h2>
-            <p>{{ todayChallenge.detail }}</p>
-            <button
-              v-if="!challengeCompleted"
-              type="button"
-              @click="openGame(todayChallenge.route)"
-            >
-              打开游戏 <Play :size="13" fill="currentColor" />
-            </button>
-            <strong v-else class="challenge-done"
-              >✓ 今日已完成 · 最佳连续 {{ profile.streak.best }} 天</strong
-            >
-          </section>
-
-          <section class="side-card record-card">
-            <header>
-              <span><CarFront :size="18" /></span>
-              <div><strong>赛车档案</strong><small>本机存档</small></div>
-            </header>
-            <div class="record-grid">
-              <span
-                ><small>金牌</small><strong>{{ racingGolds }}</strong></span
-              >
-              <span
-                ><small>锦标赛冠军</small><strong>{{ racing.championshipWins }}</strong></span
-              >
-              <span
-                ><small>已解锁涂装</small
-                ><strong>{{ racing.unlockedLiveries.length }}</strong></span
-              >
-              <span
-                ><small>最佳记录</small><strong>{{ racingRecords.length }}</strong></span
-              >
-            </div>
-            <button class="text-link" @click="openGame('/racing')">
-              查看赛车 <Play :size="12" />
-            </button>
-          </section>
-
-          <section v-if="recentGames.length" class="side-card recent-card">
-            <header>
-              <span><Gauge :size="18" /></span>
-              <div>
-                <strong>最近游戏</strong><small>{{ recentGames.length }} 条</small>
-              </div>
-            </header>
-            <button
-              v-for="item in recentGames.slice(0, 4)"
-              :key="item.gameId"
-              @click="openGame(item.game!.route)"
-            >
-              <component :is="item.game!.icon" :size="16" /><span
-                ><strong>{{ item.game!.name }}</strong
-                ><small>{{ relativeTime(item.openedAt) }}</small></span
-              ><Play :size="12" />
-            </button>
-          </section>
-        </aside>
+        <Leaderboard class="panel" :scores="profile.highScores" />
       </div>
 
-      <section class="achievement-section">
-        <div class="section-heading">
-          <div>
-            <h2>本机成就</h2>
-            <small>根据现有游戏记录自动计算</small>
+      <section class="library">
+        <div class="section-head">
+          <h2>游戏库</h2>
+          <div class="stats">
+            <span><Play :size="14" />结算 {{ completedRuns }} 局</span>
+            <span><Flame :size="16" />连续 {{ profile.streak.current }} 天</span>
+            <span><Medal :size="16" />成就 {{ unlockedCount }}/{{ achievements.length }}</span>
           </div>
         </div>
-        <div class="achievement-grid">
-          <article
-            v-for="achievement in achievements"
-            :key="achievement.id"
-            :class="{ unlocked: achievement.unlocked }"
-          >
-            <span><component :is="achievement.icon" :size="20" /></span>
+        <div class="game-cards">
+          <button v-for="game in covers" :key="game.id" class="game-card" :style="{ '--tone':game.color }"
+            :aria-label="'开始游戏 · '+game.name" @click="router.push('/'+game.id)">
+            <img :src="game.src" alt="" />
+            <span class="game-info">
+              <span>
+                <strong>{{ game.name }}</strong>
+                <small>{{ game.genre }}<template v-if="profile.launches[game.id]"> · {{ profile.launches[game.id] }} 次</template></small>
+              </span>
+              <span class="play"><Play :size="14" fill="currentColor" /></span>
+            </span>
+          </button>
+        </div>
+        <div v-if="recentGames.length" class="recent">
+          <span>最近游戏</span>
+          <button v-for="item in recentGames" :key="item.gameId" @click="router.push('/'+item.gameId)">
+            <component :is="gameFor(item.gameId).icon" :size="15" :color="gameFor(item.gameId).color" />
+            {{ gameFor(item.gameId).name }}<small>{{ relativeTime(item.openedAt) }}</small>
+          </button>
+        </div>
+      </section>
+
+      <div class="highlights">
+        <section class="panel daily">
+          <div class="section-head">
+            <h2><Target :size="20" />每日挑战</h2>
+            <small>{{ today.toLocaleDateString('zh-CN') }}</small>
+          </div>
+          <div class="daily-body">
             <div>
-              <strong>{{ achievement.name }}</strong
-              ><small>{{ achievement.detail }}</small>
+              <strong>{{ todayChallenge.title }}</strong>
+              <small v-if="challengeCompleted">最佳连续 {{ profile.streak.best }} 天</small>
+              <small v-else>{{ todayChallenge.detail }}</small>
             </div>
-            <b>{{ achievement.unlocked ? '已解锁' : '未解锁' }}</b>
+            <span v-if="challengeCompleted" class="done"><Check :size="17" />已完成</span>
+            <button v-else @click="router.push(todayChallenge.route)">去挑战<ArrowRight :size="15" /></button>
+          </div>
+        </section>
+        <section class="panel garage">
+          <div class="section-head">
+            <h2><CarFront :size="20" />赛车档案</h2>
+            <button @click="router.push('/racing')">查看赛车<ArrowRight :size="15" /></button>
+          </div>
+          <div class="record-grid">
+            <span><strong>{{ racingGolds }}</strong><small>金牌</small></span>
+            <span><strong>{{ racing.championshipWins }}</strong><small>锦标赛冠军</small></span>
+            <span><strong>{{ racing.unlockedLiveries.length }}</strong><small>已解锁涂装</small></span>
+            <span><strong>{{ racingRecords.length }}</strong><small>最佳记录</small></span>
+          </div>
+        </section>
+      </div>
+
+      <section class="achievements">
+        <div class="section-head"><h2>本机成就</h2><small>已解锁 {{ unlockedCount }} / {{ achievements.length }}</small></div>
+        <div class="achievement-grid">
+          <article v-for="item in achievements" :key="item.id" :class="{ unlocked: item.unlocked }">
+            <span><component :is="item.icon" :size="21" /></span>
+            <div><strong>{{ item.name }}</strong><small>{{ item.detail }}</small></div>
+            <Check v-if="item.unlocked" aria-label="已解锁" :size="16" />
           </article>
         </div>
       </section>
 
-      <section class="result-history-section">
-        <div class="section-heading">
-          <div>
-            <h2>最近结算</h2>
-            <small>保留最近 200 局真实游戏结果</small>
-          </div>
-        </div>
-        <div v-if="recentResults.length" class="result-history-grid">
+      <section class="history">
+        <div class="section-head"><h2>最近结算</h2><small>幸存者最高分 {{ survivorBest.toLocaleString('zh-CN') }}</small></div>
+        <div v-if="recentResults.length" class="history-grid">
           <article v-for="result in recentResults" :key="result.id">
-            <span><component :is="result.game?.icon || Gamepad2" :size="17" /></span>
-            <div>
-              <strong>{{ result.game?.name || result.gameId }}</strong
-              ><small>{{ relativeTime(result.playedAt) }}</small>
-            </div>
+            <component :is="gameFor(result.gameId).icon" :size="18" :color="gameFor(result.gameId).color" />
+            <div><strong>{{ gameFor(result.gameId).name }}</strong><small>{{ relativeTime(result.playedAt) }}</small></div>
             <b :class="{ win: result.won }">{{ resultSummary(result) }}</b>
           </article>
         </div>
-        <div v-else class="result-history-empty">完成一局游戏后，结算会记录在这里。</div>
+        <div v-else class="empty">暂无结算</div>
       </section>
     </main>
   </div>
@@ -450,542 +287,230 @@ onActivated(reloadProfile)
 
 <style scoped>
 .game-center {
-  /* 本页背景固定为暗色，次级文字使用本页配色，避免继承全局浅色主题值。 */
-  --gc-muted: #8795aa;
-  position: relative;
+  --mint: #79f3db;
+  --sub: #a1b1c3;
+  --line: #aacbeb22;
+  --surface: #101e2c;
+  --gap: clamp(14px, 1.6vw, 24px);
+  --gutter: clamp(16px, 4vw, 72px);
   min-height: 100%;
-  overflow: hidden;
-  background: #0c1019;
-  color: #edf3ff;
+  color: #f5f9fc;
+  background: radial-gradient(ellipse 76% 600px at 28% 4%, #0b3740aa, transparent),
+    linear-gradient(155deg, #091420, #080f1a 76%);
+  font-size: var(--font-size-body);
+  font-variant-numeric: tabular-nums;
 }
-.game-grid-bg {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.35;
-  background-image:
-    linear-gradient(rgba(104, 125, 162, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(104, 125, 162, 0.08) 1px, transparent 1px),
-    radial-gradient(circle at 75% 10%, rgba(61, 200, 255, 0.16), transparent 28%),
-    radial-gradient(circle at 5% 85%, rgba(137, 91, 255, 0.14), transparent 28%);
-  background-size:
-    36px 36px,
-    36px 36px,
-    100% 100%,
-    100% 100%;
+.game-center * { box-sizing: border-box; }
+.center-header, .center-shell {
+  width: min(1280px, 100% - 2 * var(--gutter));
+  margin: auto;
 }
-.center-header,
-.center-shell {
-  position: relative;
-  z-index: 1;
-  width: min(1380px, calc(100% - 40px));
-  margin-inline: auto;
-}
-.center-header {
-  min-height: 72px;
+.center-shell { display: grid; gap: clamp(22px, 2.3vw, 36px); padding-bottom: 54px; }
+.center-shell > * { min-width: 0; }
+.center-header, h1, h2, button, .header-tools, .feature-actions, .series, .feature p, .game-info,
+.section-head, .stats, .stats span, .recent, .daily-body, .done, article, .play {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 9px;
 }
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.header-left > button,
-.refresh-button,
-.header-tools > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-  color: #dfe8f7;
+h1, h2, p { margin: 0; color: inherit; }
+h1, h2 { font-weight: 800; font-size: var(--font-size-heading); letter-spacing: .035em; }
+h1 svg, .series, .done, .daily h2 svg { color: var(--mint); }
+small { display: block; color: var(--sub); font-size: var(--font-size-meta); font-weight: 500; }
+button {
+  border: 0;
+  padding: 0;
+  font-size: var(--font-size-control);
+  background: transparent;
+  color: inherit;
   cursor: pointer;
+  justify-content: center;
+  white-space: nowrap;
 }
-.header-tools {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.header-tools > button {
-  padding: 8px 10px;
-  font-size: var(--font-size-meta);
-}
-.header-left > button {
-  width: 38px;
+button:focus-visible { outline: 3px solid var(--mint); outline-offset: 4px; }
+.center-header { min-height: 84px; gap: 18px; }
+.back, .header-tools button, .daily button {
+  padding: 0 13px;
   height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: #deebf2;
+  background: #e8f5ff06;
 }
-.header-mark {
+.back, .header-tools button:last-of-type { width: 38px; padding: 0; }
+.header-tools { margin-left: auto; }
+.spotlight, .highlights, .game-cards, .achievement-grid, .history-grid {
   display: grid;
-  width: 39px;
-  height: 39px;
-  place-items: center;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #178fc4, #6753d8);
-  box-shadow: 0 8px 26px rgba(23, 143, 196, 0.25);
+  gap: var(--gap);
 }
-.header-left > span:last-child {
-  display: flex;
-  flex-direction: column;
-}
-.header-left strong {
-  font-size: var(--font-size-title-lg);
-}
-.header-left small {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
-}
-.refresh-button {
-  padding: 8px 11px;
-}
-.center-shell {
-  padding: 18px 0 48px;
-}
-.overview-strip {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-}
-.overview-strip article {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 14px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
-  background: rgba(17, 23, 36, 0.8);
-}
-.overview-strip article > span {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border-radius: 10px;
-  background: rgba(74, 160, 255, 0.12);
-  color: #6bc8ff;
-}
-.overview-strip div {
-  display: flex;
-  flex-direction: column;
-}
-.overview-strip small {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
-}
-.overview-strip strong {
-  font-size: var(--font-size-heading);
-}
-.center-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 16px;
-  margin-top: 22px;
-}
-.section-heading {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.section-heading h1,
-.section-heading h2 {
-  margin: 0;
-  font-size: var(--font-size-heading);
-}
-.section-heading small {
-  color: var(--gc-muted);
-}
-.game-cards {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.game-card {
-  display: grid;
-  grid-template-columns: 155px minmax(0, 1fr);
-  min-height: 220px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 20px;
-  background: rgba(17, 23, 36, 0.86);
-  transition: 0.22s ease;
-}
-.game-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(107, 200, 255, 0.28);
-  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.25);
-}
-.card-visual {
+.spotlight { grid-template-columns: minmax(0, 1fr) clamp(330px, 29vw, 396px); }
+.panel, .feature { border-radius: 22px; border: 1px solid var(--line); }
+.panel { background: linear-gradient(118deg, #162738, var(--surface)); padding: 18px 22px; }
+.feature {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(25px, 3.6vw, 56px);
+  min-height: 340px;
+  isolation: isolate;
+  background: #064357 url('./art/breaker.svg') 66% 50% / cover;
+  text-shadow: 0 3px 14px #011a2d80;
   overflow: hidden;
-  color: #fff;
 }
-.card-visual::before {
+.feature::before {
+  content: '';
   position: absolute;
   inset: 0;
-  content: '';
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.17), transparent 50%);
+  z-index: -1;
+  background: linear-gradient(95deg, #04162df2, #061d31ce 35%, transparent 62%),
+    linear-gradient(0deg, #021525a6, transparent 35%);
 }
-.card-visual > svg {
-  position: relative;
-  z-index: 2;
-  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.28));
+.series { font-weight: 750; letter-spacing: .09em; }
+.feature i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .7; }
+.feature h2 {
+  font-size: clamp(42px, 4.65vw, 74px);
+  font-weight: 1000;
+  line-height: 1.12;
+  transform: skewX(-7deg);
+  margin: 14px 0 12px;
+  letter-spacing: .055em;
+  text-shadow: 0 4px #053c5488, 0 6px 22px #06192970;
 }
-.card-visual i {
-  position: absolute;
-  width: 130px;
-  height: 130px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 50%;
-}
-.card-visual i:last-child {
-  width: 78px;
-  height: 78px;
-}
-.game-card.cyan .card-visual {
-  background: linear-gradient(145deg, #075985, #0e7490);
-}
-.game-card.teal .card-visual {
-  background: linear-gradient(145deg, #104757, #0a9582);
-}
-.game-card.violet .card-visual {
-  background: linear-gradient(145deg, #4c1d95, #6d28d9);
-}
-.game-card.pink .card-visual {
-  background: linear-gradient(145deg, #9d174d, #be185d);
-}
-.game-card.lime .card-visual {
-  background: linear-gradient(145deg, #3f6212, #4d7c0f);
-}
-.card-body {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 18px;
-}
-.card-title {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-}
-.card-title > span {
-  display: flex;
-  flex-direction: column;
-}
-.card-title strong {
-  font-size: var(--font-size-title-lg);
-}
-.card-title small,
-.card-body p {
-  color: var(--gc-muted);
-}
-.card-title small {
-  margin-top: 2px;
-  font-size: var(--font-size-caption);
-}
-.card-body p {
-  margin: 13px 0;
-  font-size: var(--font-size-meta);
-  line-height: 1.6;
-}
-.game-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.game-tags span {
-  padding: 4px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 6px;
-  color: #91a0b7;
-  font-size: var(--font-size-caption);
-}
-.card-body > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  width: 112px;
-  margin-top: auto;
-  padding: 8px;
-  border: 0;
-  border-radius: 8px;
-  background: #eaf2ff;
-  color: #111827;
-  cursor: pointer;
-  font-weight: 800;
-}
-.center-sidebar {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-}
-.side-card {
-  padding: 17px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 18px;
-  background: rgba(17, 23, 36, 0.86);
-}
-.side-card header {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.side-card header > span {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border-radius: 10px;
-  background: rgba(107, 200, 255, 0.11);
-  color: #6bc8ff;
-}
-.side-card header > div {
-  display: flex;
-  flex-direction: column;
-}
-.side-card header small {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
-}
-.challenge-card h2 {
-  margin: 18px 0 5px;
-  font-size: var(--font-size-heading);
-}
-.challenge-card > p {
-  color: var(--gc-muted);
-  font-size: var(--font-size-meta);
-}
-.challenge-card > button,
-.text-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 15px;
-  border: 0;
-  background: transparent;
-  color: #6bc8ff;
-  cursor: pointer;
-  font-weight: 800;
-}
-.challenge-card.completed {
-  border-color: rgba(107, 200, 255, 0.34);
-  background: rgba(35, 93, 118, 0.2);
-}
-.challenge-done {
-  display: block;
-  margin-top: 15px;
-  color: #6bc8ff;
-  font-size: var(--font-size-meta);
-}
-.record-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 7px;
-  margin-top: 14px;
-}
-.record-grid span {
-  display: flex;
-  flex-direction: column;
-  padding: 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.035);
-}
-.record-grid small {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
-}
-.record-grid strong {
-  margin-top: 3px;
-}
-.recent-card > button {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 0;
-  border: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  background: transparent;
-  color: #dfe8f7;
-  cursor: pointer;
-  text-align: left;
-}
-.recent-card > button span {
-  display: flex;
-  flex-direction: column;
-}
-.recent-card > button small {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
-}
-.achievement-section {
-  margin-top: 24px;
-}
-.achievement-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 9px;
-}
-.achievement-grid article {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 9px;
-  padding: 13px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+.feature p { color: #dbf2f7; font-weight: 600; }
+.feature-actions { margin-top: 36px; gap: 12px; }
+.feature-actions button {
+  height: 48px;
+  padding: 0 22px;
+  color: #fcffff;
   border-radius: 13px;
-  background: rgba(17, 23, 36, 0.7);
-  opacity: 0.48;
+  font-weight: 750;
+  border: 1px solid #dafcfe66;
+  background: #051e30b8;
 }
-.achievement-grid article.unlocked {
-  border-color: rgba(107, 200, 255, 0.22);
-  opacity: 1;
-}
-.achievement-grid article > span {
-  display: grid;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--gc-muted);
-}
-.achievement-grid article.unlocked > span {
-  background: rgba(107, 200, 255, 0.11);
-  color: #6bc8ff;
-}
-.achievement-grid article > div {
+.feature-actions .surf-play { background: var(--mint); color: #062a30; border-color: transparent; box-shadow: 0 4px 24px #0cf4d324; }
+.section-head, .game-info, .daily-body { justify-content: space-between; }
+.section-head { margin: 0 0 16px; }
+.stats, .recent { color: var(--sub); font-size: var(--font-size-meta); }
+.stats { gap: 21px; }
+.stats span { gap: 5px; }
+.stats svg { color: #c0cedd; }
+.game-cards { grid-template-columns: repeat(5,minmax(0,1fr)); gap: clamp(12px,1.3vw,20px); }
+.game-card {
+  position: relative;
+  display: block;
+  text-align: left;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  background: linear-gradient(125deg, color-mix(in srgb,var(--tone) 10%, var(--surface)), #0d1926);
+  border-radius: 17px;
+  overflow: hidden;
+  border: 1px solid var(--line);
 }
-.achievement-grid small {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
-}
-.achievement-grid b {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
-}
-.achievement-grid .unlocked b {
-  color: #6bc8ff;
-}
-.result-history-section {
-  margin-top: 24px;
-}
-.result-history-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.result-history-grid article {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 9px;
-  padding: 11px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 11px;
-  background: rgba(17, 23, 36, 0.72);
-}
-.result-history-grid article > span {
-  display: grid;
+.game-card img { width: 100%; aspect-ratio: 5/3; object-fit: cover; display: block; }
+.game-info { position: relative; padding: 13px 15px 15px; }
+.game-info strong { font-size: var(--font-size-title); font-weight: 750; }
+.game-info small { margin-top: 4px; }
+.play {
   width: 32px;
   height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb,var(--tone) 12%,transparent);
+  color: var(--tone);
+  justify-content: center;
+}
+.recent { flex-wrap: wrap; margin-top: 14px; gap: 6px 18px; }
+.recent button { gap: 6px; padding: 6px 0; color: #dae6ec; }
+.highlights { grid-template-columns: 1fr 1.2fr; }
+.panel h2 { font-size: var(--font-size-title); }
+.daily { background: linear-gradient(110deg, #12373d, #102531); }
+.daily button { background-color: #74ffe214; color: var(--mint); font-weight: 700; }
+.daily-body strong, .record-grid strong { font-size: var(--font-size-heading); }
+.garage h2 svg { color: #ffbd86; }
+.garage button { color: #c3d6e6; }
+.record-grid { display: grid; grid-template-columns: repeat(4,1fr); text-align: center; }
+.record-grid span + span { border-left: 1px solid var(--line); }
+.achievement-grid { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; }
+.achievement-grid article { color: #c0cbd6; }
+.achievement-grid span {
+  border-radius: 50%;
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  background: #ffffff09;
+  color: #91a4b7;
+  display: grid;
   place-items: center;
-  border-radius: 9px;
-  background: rgba(107, 200, 255, 0.09);
-  color: #6bc8ff;
 }
-.result-history-grid article > div {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+.achievement-grid .unlocked { color: #fcdf99; background: #352c21; }
+.unlocked span { background: #fbcd7226; color: #ffce7a; }
+.unlocked > svg, .history b { margin-left: auto; }
+.history-grid { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; }
+.history b { text-align: right; }
+.win { color: var(--mint); }
+.empty { text-align: center; color: var(--sub); padding: 24px; background: #101e2caa; border-radius: 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  button, .play, .game-card img { transition: transform .2s ease, background-color .2s, border-color .2s, color .2s; }
+  button:active { transform: scale(.97); }
 }
-.result-history-grid small {
-  color: var(--gc-muted);
-  font-size: var(--font-size-caption);
+@media (hover: hover) {
+  button:hover { border-color: #c4efff6b; color: white; background-color: #ffffff1c; }
+  .surf-play:hover { color: #001a20; background-color: #acffef; }
+  .game-card:hover { transform: translateY(-4px); border-color: var(--tone); }
+  .game-card:hover img { transform: scale(1.045); }
+  .game-card:hover .play { color: #0b1520; background: var(--tone); }
 }
-.result-history-grid b {
-  color: #91a0b7;
-  font-size: var(--font-size-caption);
+@media (max-width: 1050px) {
+  .game-center { --gutter: 22px; }
+  .game-info { padding: 12px; }
+  .achievement-grid, .history-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .panel { padding: 16px; }
 }
-.result-history-grid b.win {
-  color: #6bc8ff;
-}
-.result-history-empty {
-  padding: 28px;
-  border: 1px dashed rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  color: var(--gc-muted);
-  text-align: center;
-}
-@media (max-width: 1100px) {
-  .center-layout {
-    grid-template-columns: 1fr;
-  }
-  .center-sidebar {
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .achievement-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .result-history-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+@media (max-width: 900px) {
+  .game-center { --gutter: 16px; }
+  .spotlight { grid-template-columns: 1fr; }
+  .feature { min-height: 296px; }
+  .game-info { padding: 10px; }
+  .play { display: none; }
 }
 @media (max-width: 760px) {
-  .center-header,
-  .center-shell {
-    width: calc(100% - 24px);
-  }
-  .overview-strip {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .game-cards {
-    grid-template-columns: 1fr;
-  }
-  .center-sidebar {
-    grid-template-columns: 1fr;
-  }
-  .achievement-grid {
-    grid-template-columns: 1fr;
-  }
-  .game-card {
-    grid-template-columns: 120px 1fr;
-  }
-  .refresh-button,
-  .header-tools > button {
-    font-size: 0;
-  }
-  .refresh-button svg,
-  .header-tools > button svg {
-    font-size: initial;
-  }
-  .result-history-grid {
-    grid-template-columns: 1fr;
-  }
+  .center-header { gap: 10px; min-height: 70px; }
+  h1, h2 { font-size: var(--font-size-title); gap: 7px; }
+  .header-tools { gap: 6px; }
+  .header-tools button { padding: 0; width: 38px; }
+  .header-tools span { display: none; }
+  .panel, .feature { border-radius: 17px; }
+  .game-cards { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .highlights { grid-template-columns: 1fr; }
+  .stats { gap: 10px; }
 }
-@media (max-width: 480px) {
-  .game-card {
-    grid-template-columns: 1fr;
-  }
-  .card-visual {
-    min-height: 130px;
-  }
-  .overview-strip article {
-    padding: 11px;
-  }
-  .overview-strip strong {
-    font-size: var(--font-size-title);
-  }
+@media (max-width: 560px) {
+  .game-center { --gutter: 13px; }
+  .center-shell { gap: 18px; padding-bottom: 30px; }
+  .feature { padding: 22px 18px; min-height: 265px; background-position: 56% center; }
+  .feature::before { background: linear-gradient(90deg,#05162cea, #042335bc 44%, transparent 72%), linear-gradient(0deg,#031526ab,transparent 49%); }
+  .feature h2 { font-size: clamp(32px, 9.3vw, 50px); margin: 12px 0 10px; }
+  .feature-actions { margin-top: 38px; gap: 9px; }
+  .feature-actions button { height: 43px; padding-inline: 14px; gap: 6px; }
+  .feature p, .series { font-size: var(--font-size-meta); gap: 6px; }
+  .section-head { margin-bottom: 12px; }
+  .game-cards, .achievement-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .game-card { border-radius: 14px; }
+  .play { display: flex; width: 27px; height: 27px; }
+  .game-card:first-child { grid-column: 1/-1; display: flex; justify-content: flex-start; gap: 0; }
+  .game-card:first-child img { width: calc(50% - 5px); }
+  .game-card:first-child .game-info { flex: 1; }
+  .history-grid { grid-template-columns: 1fr; }
+  .achievement-grid article { flex-direction: column; padding: 14px 9px; text-align: center; gap: 6px; position: relative; }
+  .unlocked > svg { position: absolute; right: 12px; }
+  .recent { gap: 2px 12px; }
+  .recent small { display: none; }
+}
+@media (max-width: 389px) {
+  h1 svg, .stats svg, .play { display: none; }
+  .game-center { --gutter: 10px; }
+  .panel, .feature { padding-inline: 13px; }
+  .feature-actions button { padding-inline: 12px; }
 }
 </style>

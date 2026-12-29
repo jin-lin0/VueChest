@@ -669,6 +669,38 @@ it.each([false,true])('冲浪板前后脚掌踩实防滑垫，三片尾鳍都从
   world.dispose()
 })
 
+it('四处浪筒的白沫集中在浪唇触水线，悬空段下方和水帘中部保留清水', () => {
+  const world = scene(3)
+  const { geometry } = world.scene.getObjectByName('barrel') as THREE.Mesh
+  const { position, flow, foam } = geometry.attributes
+  let peak = 0, curtain = 0, open = 0
+  const checked = new Set<number>()
+  for (let i=0; i<position.count; i++) {
+    const lip = flow.getY(i), cover = flow.getZ(i)
+    if (lip === 0 && flow.getX(i) < 0) {
+      if (cover === 0) open = Math.max(open,foam.getX(i))
+      if (foam.getX(i) > foam.getX(peak)) peak = i
+    }
+    if (lip > .5 && lip < .85) curtain = Math.max(curtain,foam.getX(i))
+    if (lip !== 1) continue
+    const d = -position.getZ(i)
+    const tube = tubes.find(t => Math.abs(t.center-d) < .21)
+    if (tube) {
+      // 用网格末段与浪底的交点核对拍水位置。
+      const t = (position.getY(peak)-position.getY(i))/(position.getY(i-1)-position.getY(i))
+      const impact = THREE.MathUtils.lerp(position.getX(i),position.getX(i-1),t)
+      expect(foam.getX(peak)).toBeGreaterThan(.85)
+      expect(Math.abs(impact-position.getX(peak))).toBeLessThan(.65)
+      checked.add(tube.center)
+    }
+    peak = i+1
+  }
+  expect(checked.size).toBe(4)
+  expect(curtain).toBeLessThan(.32)
+  expect(open).toBeLessThan(.32)
+  world.dispose()
+})
+
 it('穿筒下蹲时手指贴住板沿，浪壁不挡镜头，远近网格连续', () => {
   const world = scene(3)
   const deck = world.scene.getObjectByName('board') as THREE.Mesh

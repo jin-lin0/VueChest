@@ -8,18 +8,20 @@ import { bestTime, finishChapter } from './journey'
 
 defineOptions({ name: 'OzakiApp' })
 
+defineProps<{ startSurf?: boolean }>()
 const goBack = useGameBack()
 const profile = shallowRef(loadGameProfile())
 const best = computed(() => bestTime(profile.value))
 
-function save(run: Run) {
+function save(run: Run, practice = false) {
   if (run.phase !== 'won') return
   const current = loadGameProfile()
-  const next = finishChapter(current, run)
+  const next = finishChapter(current, run, practice)
   if (next !== current) profile.value = saveGameProfile(next)
 }
 </script>
 
 <template>
-  <Rapids :best="best" :progress="profile.ozaki" @finish="save" @exit="goBack" />
+  <Rapids :best="best" :progress="profile.ozaki" :scores="profile.highScores" :start-surf="startSurf"
+    @finish="save" @practice-finish="save($event, true)" @exit="goBack" />
 </template>

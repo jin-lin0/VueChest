@@ -1,14 +1,14 @@
 import { type Run } from './course'
 
 const fields = ['meters', 'x', 'y', 'speed', 'drift', 'vertical', 'lean', 'effort', 'pitch', 'flare',
-  'charge', 'rotation', 'spin', 'twist', 'twistSpeed', 'seconds', 'cooldown', 'tuck', 'crouch', 'riser', 'seal', 'stride'] as const
+  'charge', 'rotation', 'spin', 'twist', 'twistSpeed', 'seconds', 'cooldown', 'tuck', 'crouch', 'riser', 'seal', 'stride', 'burst'] as const
 export type RunPose = Pick<Run, typeof fields[number] | 'phase' | 'immunity' | 'deployed' | 'passed' |
   'anchor' | 'previousAnchor' | 'jumping' | 'landingTime' | 'landingForce' | 'braceAt' | 'braceSide' | 'deployAt'> & { stage: Run['stage'] }
 
 function initialPose(): RunPose {
   return {
     meters: 0, x: 0, y: 0, speed: 0, drift: 0, vertical: 0, lean: 0, effort: 0, pitch: 0, stride: 0,
-    charge: 1, rotation: 0, spin: 0, twist: 0, twistSpeed: 0, seconds: 0, immunity: 0, cooldown: 0, phase: 'ready', flare: 0, braceAt: -1, braceSide: 0, tuck: 0,
+    charge: 1, burst: 0, rotation: 0, spin: 0, twist: 0, twistSpeed: 0, seconds: 0, immunity: 0, cooldown: 0, phase: 'ready', flare: 0, braceAt: -1, braceSide: 0, tuck: 0,
     stage: 0, deployed: false, deployAt: 0, passed: 0, anchor: 0, previousAnchor: 0, jumping: false, landingTime: -1, landingForce: 0, riser: 0, seal: 0, crouch: 0,
   }
 }

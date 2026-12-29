@@ -72,6 +72,10 @@ export class OutdoorScene {
     }
     if (!reduced && run.stage === 4) change += 3.2*Math.max(0,-run.pitch)
     if (!reduced && run.stage === 5) change -= 2.2*run.pitch
+    if (!reduced && run.stage === 3) {
+      // 高速时徐徐拉开视野，减少动态效果时保持固定视角。
+      change += 6.3*THREE.MathUtils.smoothstep(run.speed, 12, 21)
+    }
     const fov = base + portrait*31 + change
     if (Math.abs(this.camera.fov - fov) > .05) {
       this.camera.fov = fov

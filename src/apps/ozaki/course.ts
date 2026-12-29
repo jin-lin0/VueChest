@@ -1,7 +1,7 @@
 import { descend, ride, glide, ski, climb } from './physics'
 import { center, command, type Command, type Stick } from './controls'
 import { arches } from './arches'
-import { canLaunch, nextShoulder, tubeAt, tubeLength } from './surf'
+import { canLaunch, nextShoulder, surfBurst, tubeAt, tubeLength } from './surf'
 import { approach, archFlight, barrelRoll, barrelWidth, carve, clamp, dyno, feats, foamLine, gates, heelTarget, landings, lockOff, riskLines, skiCenter, skiFloor, skiHalfWidth, stages, waveRamps, type Direction, type Effect, type Phase, type Stage } from './routes'
 
 export { clamp, distance, gateRadius, gates, stages, type Direction, type Effect, type Phase } from './routes'
@@ -123,6 +123,8 @@ export class Run {
   tuck = 0
   crouch = 0
   tubeMeters = 0
+  exitAt = -Infinity
+  burst = 0
   grabTime = 0
   carve: 'idle' | 'holding' | 'released' | 'missed' = 'idle'
   carveSide = 0
@@ -171,6 +173,7 @@ export class Run {
   pause() {
     if (this.phase === 'running') this.phase = 'paused'
     this.tubeMeters = 0
+    this.exitAt = -Infinity
     this.diving = false
     if (this.spot!=='idle') this.spot = 'missed'
     this.diveMeters = 0
@@ -360,7 +363,7 @@ export class Run {
         this.downHeld = stance
         if (stance) this.launchAt = 0
         else if (kick && this.canAerial) this.launchAt = nextShoulder(this.meters)!
-        const effect = ride(this, dt, side, action, stance, this.launchAt)
+        const effect = ride(this, dt, side, action, stance, this.launchAt, kick)
         // 侧向蹬浪的冲量先作用在板尾，板头随后转入新的滑行方向。
         this.pitch += (Math.atan2(this.drift,Math.max(this.speed,5))-this.pitch)*(1-Math.exp(-dt*10))
         if (this.meters >= this.launchAt) this.launchAt = 0
@@ -453,6 +456,10 @@ export class Run {
   get canExitTube() {
     const tube = tubeAt(this.meters)
     return !!tube && this.meters >= tube.open && this.tubeMeters >= tubeLength
+  }
+
+  get canBurst() {
+    return this.seconds-this.exitAt <= surfBurst.window && !this.jumping && !this.downHeld
   }
 
   get canFold() {

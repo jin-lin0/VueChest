@@ -27,6 +27,7 @@ export interface GameCenterProfile {
   launches: Record<GameId, number>
   recent: Array<{ gameId: GameId; openedAt: number }>
   results: GameResult[]
+  highScores: ScoredResult[]
   dailyCompletions: Record<string, { gameId: GameId; completedAt: number; resultId: string }>
   streak: { current: number; best: number; lastDate: string }
 }
@@ -44,6 +45,7 @@ export const DEFAULT_GAME_PROFILE: GameCenterProfile = {
   launches: { racing: 0, rhythm: 0, snake: 0, 'neon-survivor': 0, ozaki: 0 },
   recent: [],
   results: [],
+  highScores: [],
   dailyCompletions: {},
   streak: { current: 0, best: 0, lastDate: '' },
 }
@@ -58,15 +60,45 @@ function previousDateKey(key: string) {
   return dateKey(date)
 }
 
+export type ScoredResult = GameResult & { score: number }
+export type ScoreCategory = GameId | number
+export const leaderboardLimit = 10
+
+function validResult(item: GameResult) {
+  return Boolean(item && gameIds.includes(item.gameId) &&
+    typeof item.id === 'string' && item.id && Number.isFinite(item.playedAt) &&
+    Number.isFinite(new Date(item.playedAt).getTime()))
+}
+
+// 八项连闯和各单项分别排名，单项使用 1 至 8 的关卡编号。
+export function scoreCategory(item: GameResult): ScoreCategory {
+  const stage = item.metadata?.stage
+  return item.gameId === 'ozaki' && typeof stage === 'number' && Number.isInteger(stage) &&
+    stage >= 1 && stage <= 8 ? stage : item.gameId
+}
+
+function rankScores(entries: GameResult[]) {
+  const seen = new Set<string>()
+  const counts = new Map<ScoreCategory, number>()
+  return entries
+    .filter((item): item is ScoredResult => validResult(item) && Number.isFinite(item.score))
+    .sort((a, b) => b.score - a.score || b.playedAt - a.playedAt)
+    .filter((item) => {
+      if (seen.has(item.id)) return false
+      seen.add(item.id)
+      const key = scoreCategory(item)
+      const count = counts.get(key) ?? 0
+      if (count >= leaderboardLimit) return false
+      counts.set(key, count + 1)
+      return true
+    })
+}
+
 export function normalizeGameProfile(value: unknown): GameCenterProfile {
   if (!value || typeof value !== 'object') return structuredClone(DEFAULT_GAME_PROFILE)
   const raw = value as Partial<GameCenterProfile>
   const results = Array.isArray(raw.results)
-    ? raw.results
-        .filter((item): item is GameResult =>
-          Boolean(item && gameIds.includes(item.gameId) && Number.isFinite(item.playedAt)),
-        )
-        .slice(0, 200)
+    ? raw.results.filter(validResult).slice(0, 200)
     : []
   const dailyCompletions = Object.fromEntries(
     Object.entries(raw.dailyCompletions || {}).filter(([, item]) =>
@@ -93,6 +125,7 @@ export function normalizeGameProfile(value: unknown): GameCenterProfile {
           .slice(0, 12)
       : [],
     results,
+    highScores: rankScores([...results, ...(Array.isArray(raw.highScores) ? raw.highScores : [])]),
     dailyCompletions,
     streak: {
       current: Math.max(0, Number(raw.streak?.current) || 0),
@@ -130,6 +163,18 @@ export function recordGameResult(
   return saveGameProfile(applyGameResult(loadGameProfile(), gameId, result))
 }
 
+export function bestGameResults(profile: Pick<GameCenterProfile, 'highScores'>) {
+  const best = new Map<GameId, ScoredResult>()
+  for (const item of profile.highScores) {
+    if (!best.has(item.gameId)) best.set(item.gameId, item)
+  }
+  return [...best.values()]
+}
+
+export function addHighScore(profile: GameCenterProfile, result: GameResult) {
+  return { ...profile, highScores: rankScores([result, ...profile.highScores]) }
+}
+
 export function applyGameResult(
   value: GameCenterProfile,
   gameId: GameId,
@@ -148,7 +193,7 @@ export function applyGameResult(
     profile.streak.best = Math.max(profile.streak.best, profile.streak.current)
     profile.streak.lastDate = today
   }
-  return profile
+  return addHighScore(profile, entry)
 }
 
 export function isDailyChallengeComplete(profile: GameCenterProfile, date = new Date()) {

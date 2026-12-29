@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 240">
+  <defs>
+    <radialGradient id="a" cy=".36" r=".66"><stop stop-color="#eb66f5"/><stop offset=".42" stop-color="#773dd7"/><stop offset=".86" stop-color="#241355"/><stop offset="1" stop-color="#120e36"/></radialGradient>
+    <linearGradient id="b" x2=".2" y2="1"><stop stop-color="#ffb2ff"/><stop offset=".3" stop-color="#ab46fa"/><stop offset=".7" stop-color="#412483"/><stop offset="1" stop-color="#15103c"/></linearGradient>
+    <path id="shard" d="M0 0 9-64 19 0 10 21Z"/><path id="star" d="M0-10 2-2 8 0 2 2 0 10-2 2-8 0-2-2Z"/>
+  </defs>
+  <path fill="url(#a)" d="M0 0h400v240H0z"/>
+  <circle cx="200" cy="100" r="91" fill="url(#b)"/>
+  <circle cx="200" cy="100" r="73" fill="#211456" stroke="#eb9bff" stroke-width="3"/>
+  <path fill="#050937" d="M129 84q67-97 143 7-20 64-75 70z"/>
+  <g stroke="#f9b8ff" fill="none" transform="rotate(-24 200 110)">
+    <ellipse cx="200" cy="110" rx="192" ry="26"/><ellipse cx="200" cy="110" rx="143" ry="24" stroke-width="3"/>
+    <ellipse cx="200" cy="110" rx="153" ry="28"/>
+  </g>
+  <path fill="#1c0e43" stroke="#ca8bff" stroke-width="2" d="m118 110-29-66 68 46 17-41 28 20 29-20 12 43 69-51-30 70-25 15-58 67-55-67z"/>
+  <path fill="url(#b)" d="m166 82 35-13 33 12 10 40-44 53-42-55zm-64-22 50 41-19 7zm201 0-53 40 19 8z"/>
+  <path fill="#230d51" d="m166 103 35 8 35-8-35 56Z"/>
+  <path fill="#7affff" d="m165 103 31 9-5 7zm71 0-31 9 5 7zm-40-13 5-10 5 10-5 13z"/>
+  <path fill="#0b0b30" d="m0 91 74 72 81 21 40 17 70-19 95-52 40-82v192H0z"/>
+  <g fill="#aa69ff">
+    <use href="#shard" transform="translate(48 170) rotate(-21)"/><use href="#shard" transform="translate(335 161) rotate(34)"/>
+    <use href="#shard" transform="translate(92 169) scale(.52) rotate(-20)"/><use href="#shard" transform="translate(301 190) scale(.6) rotate(27)"/>
+  </g>
+  <g fill="#b0f9ff">
+    <use href="#star" x="69" y="35"/><use href="#star" x="334" y="78"/><use href="#star" x="288" y="25"/>
+    <use href="#star" x="86" y="115"/><use href="#star" x="154" y="161"/><use href="#star" x="24" y="95"/>
+    <path d="m180 230 25-46 53-43-48 48-19 39z"/>
+  </g>
+</svg>

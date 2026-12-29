@@ -2,7 +2,7 @@ import { canopyHitsWall } from './parachute'
 import { diveError, scoreDive, somersault } from './dive'
 import type { Run } from './course'
 import { arches, hitsArch } from './arches'
-import { aerial, canLaunch, inTube, railGrab, tubeAt, waveHeight } from './surf'
+import { aerial, canLaunch, curl, inTube, maxLead, railGrab, surfBurst, tubeAt, waveEnergy, waveHeight } from './surf'
 import {
   approach, archFlight, barrelRoll, barrelWidth, carve, clamp, climbRate, crevasses, diveTwist, dyno,
   foamLine, gapLength, grabDuration, heelTarget, holds, landings, lockOff, lowFlight, shaftRadius, shaftX, shaftY,
@@ -203,7 +203,8 @@ function surfAir(run: Run, dt: number, side: number, duck: boolean): Effect | un
 }
 
 // 在浪面横切。压板的冲量有恢复时间，持续卡在浪底或浪唇会被白浪追上。
-export function ride(run: Run, dt: number, side: number, pump: boolean, duck: boolean, launch: number): Effect | undefined {
+export function ride(run: Run, dt: number, side: number, pump: boolean, duck: boolean, launch: number, kick: boolean): Effect | undefined {
+  run.burst = Math.max(0,run.burst-dt)
   run.effort = relax(run.effort,launch ? 1 : 0,launch ? 6 : 10,dt)
   // 阻力随下蹲迅速建立，手臂与髋部则需要完整的行程。
   if (run.jumping) return surfAir(run,dt,side,duck)
@@ -221,9 +222,17 @@ export function ride(run: Run, dt: number, side: number, pump: boolean, duck: bo
   run.x += run.drift * dt
   let skill: Effect | undefined
   if (exit) {
+    run.exitAt = run.seconds
     run.speed = Math.sqrt(run.speed**2 + 2*gravity*edge*2.9)
     run.charge = Math.min(1,run.charge+.21)
     run.cooldown = Math.max(run.cooldown,.36)
+  } else if (kick && run.canBurst) {
+    // 每次穿筒后只给一次蹬板窗口。借右侧浪壁的落差向左下切。
+    run.exitAt = -Infinity
+    run.burst = surfBurst.duration
+    run.drift -= clamp(offset*.55,0,2.1)
+    run.cooldown = 1.26
+    skill = run.skill('蹬浪冲刺',surfBurst.bonus)
   } else if (pump && !duck && run.tuck < .4 && run.cooldown === 0) {
     // 浪壁高处换刃，先向浪心回切再压板，把落差转为前进速度。
     if (edge >= .58 && run.lean*offset < -1.15 && run.drift*offset < -2) {
@@ -235,9 +244,11 @@ export function ride(run: Run, dt: number, side: number, pump: boolean, duck: bo
     run.cooldown = 1.26
   }
   run.speed += dt * (2.62 - (0.022+.004*run.tuck) * run.speed ** 2 - 2.65 * edge ** 2 - 0.019 * run.drift ** 2)
-  run.speed = clamp(run.speed, 5, 22)
+  run.speed = clamp(run.speed + dt*13.5*run.burst/surfBurst.duration, 5, 22)
   run.meters = Math.min(run.chapter.length, d + run.speed * dt)
-  run.charge = Math.min(1, run.charge + (run.speed - 12.15) * dt / 21)
+  // 大浪和封筒时的白水推进更快。贴住筒壁可避开落水区。
+  const whitewater = 11.65 + waveEnergy(d) + curl(d) * (run.tubeMeters ? .18 : 1.75)
+  run.charge = clamp(run.charge + (run.speed - whitewater) * dt / maxLead,0,1)
   const across = run.x - foamLine(run.meters)
   const tube = tubeAt(run.meters)
   if (duck && run.tuck >= .6 && tube && (d < tube.center || run.tubeMeters > 0) && inTube(run.x,run.meters)) {

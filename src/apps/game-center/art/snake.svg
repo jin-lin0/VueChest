@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 240">
+  <defs>
+    <pattern id="tiles" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 0h32v32H0z" fill="none" stroke="#7ceabe" stroke-opacity=".21" stroke-width="2"/></pattern>
+    <radialGradient id="field"><stop stop-color="#318261"/><stop offset="1" stop-color="#093c43"/></radialGradient>
+    <path id="path" d="M-30 192h116q31 0 31-31t-31-31H63q-34 0-34-34t34-34h66q29 0 29 29v21" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+    <g id="snake">
+      <use href="#path" stroke="#092937" stroke-width="48" transform="translate(0 6)"/>
+      <use href="#path" stroke="currentColor" stroke-width="37"/>
+      <use href="#path" stroke="#efffbc" stroke-width="5" stroke-dasharray="15 14" transform="translate(0 -7)"/>
+      <rect x="130" y="88" width="56" height="60" rx="22" fill="currentColor" stroke="#092937" stroke-width="5"/>
+      <path fill="#16353d" d="M138 113h11v16h-11zm29 0h11v16h-11z"/>
+      <path fill="#fffbd8" d="M140 114h5v5h-5zm29 0h5v5h-5z"/>
+      <path stroke="#092937" stroke-width="3" d="M151 134q7 8 14 0" fill="none"/>
+    </g>
+  </defs>
+  <path fill="url(#field)" d="M0 0h400v240H0z"/>
+  <path fill="url(#tiles)" d="M0 0h400v240H0z"/>
+  <g transform="rotate(-9 200 120)">
+    <use href="#snake" color="#b5ee50"/><use href="#snake" color="#3be3d2" transform="rotate(180 200 120)"/>
+    <path fill="#ff675d" stroke="#142f3e" stroke-width="3" d="M194 115h13v13h-13zM65 99h15v15H65zm260 23h16v16h-16z"/>
+    <path fill="#f6ef8a" d="M175 13h16v16h-16zm-63 81h10v10h-10zm170 36h10v10h-10zm-71 89h14v14h-14z"/>
+  </g>
+</svg>

@@ -5,14 +5,26 @@ export const tubes = riskLines[3].map(({ at }) => ({
   start: at - 14, center: at, open: at + 1, end: at + 10,
 }))
 export const tubeLength = 9
+export const surfBurst = { window: .72, duration: 1.15, bonus: 750 }
+export const maxLead = 21
 export const tubeAt = (d: number) => tubes.find(t => d >= t.start && d <= t.end)
 
 export function curl(d: number) {
+  // 起点就在上一道破浪的出口。先从浪帘下冲到开阔浪肩，再遇到第一处计分筒。
+  if (d < 26) {
+    const t = clamp((26-d)/19,0,1)
+    return t*t*(3-2*t)
+  }
   for (const { start, end } of tubes) {
     const t = clamp(1 - Math.max(start-d, d-end) / 17, 0, 1)
     if (t > 0) return t*t*(3-2*t)
   }
   return 0
+}
+
+// 长涌浪叠着短周期风浪，决定浪峰的明暗和镜头的压迫感。
+export function waveEnergy(d: number) {
+  return clamp(.54 + .24*Math.sin(d*.021-.8) + .14*Math.sin(d*.047+1.6) + .08*Math.cos(d*.009), 0, 1)
 }
 
 export const inTube = (x: number, d: number) => {
@@ -53,29 +65,66 @@ export function swell(x: number, d: number, time: number) {
     .044*Math.sin(x*.57+time*2.63+d*.31)
 }
 
+// 传播方向以世界坐标 x、z 计。CPU 浮标和板底与顶点着色器使用同一组相位、振幅和波数。
+// 长波负责托起整块板，短的交叉风浪负责板刃处的起伏。
+const trains = [
+  { amplitude: .31, x: .26, z: .093, frequency: 1.64 },
+  { amplitude: .13, x: .41, z: -.19, frequency: 2.10 },
+  { amplitude: .047, x: .94, z: .38, frequency: 3.15 },
+]
+
 export function surface(x: number, d: number, time: number) {
-  return waveHeight(x - foamLine(d), d) + swell(x,d,time)
+  let height = waveHeight(x - foamLine(d), d) + swell(x,d,time)
+  for (const wave of trains) {
+    height += wave.amplitude*Math.sin(wave.x*x-wave.z*d+wave.frequency*time)
+  }
+  return height
 }
 
-// 浪壁截面由下向上卷曲，最后一段浪唇脱离圆弧，落到可行路线的外侧。
+export const windWaves = trains.map(({ amplitude, x, z, frequency }) => /* glsl */`
+  {
+    vec2 k = vec2(${x}, ${z});
+    float phase = dot(p.xz,k) + uTime * ${frequency.toFixed(2)};
+    p.y += ${amplitude} * sin(phase);
+    slope += ${amplitude} * k * cos(phase);
+  }
+`).join('')
+
+// 顺浪肩抬升，越过浪峰后水帘按抛物线下落。破碎带从外侧逐渐封闭，卷筒中央仍留有净空。
 export function breakerProfile(d: number) {
   const cover = curl(d)
   const center = foamLine(d)
   const w = barrelWidth(d)
   const base = waveHeight(w,d)
-  const crest = 3.45 + .55*Math.sin(d*.086) + .23*Math.cos(d*.18)
-  const open = 2.12 + .58*Math.sin(d*.049) + .37*Math.sin(d*.11)
-  const end = open+(Math.PI-.13-open)*cover
-  const width = 4.64+1.02*Math.sin(d*.064)
-  const radius = width+((2*w+1.14+.27*Math.sin(.32*d))/(Math.cos(.52)-Math.cos(end))-width)*cover
-  const drop = (base-waveHeight(-w,d)+.38+(Math.sin(end)+Math.sin(.52))*crest)*cover
+  const energy = waveEnergy(d)
+  const rise = 3.2 + 2.55*energy + .78*Math.sin(.077*d) + .41*Math.sin(.155*d) + .65*cover
+  const slope = .116*(w+2.62)
+  const reach = 1.23 + 1.34*energy + .53*Math.sin(d*.096)
+  const crown = w - 1.25 - .68*energy
+  const pitch = .18 + .14*Math.sin(d*.085+.4) + .09*energy
+  const fall = pitch + (1-pitch)*cover
+  const impact = -w-1.15-.29*Math.sin(.35*d)
+  const height = base + rise - waveHeight(impact,d)
+  const drop = height + .62
+  // 让弧线与抛物线在冠顶相切，按长度分配采样点。
+  const throwDistance = (crown-impact)*fall
+  const split = 3*reach/(3*reach+throwDistance)
+  // 抛物线末端略沉入浪底。取与浪底的交点作为拍水带中心，浪唇悬空时不在下方铺白沫。
+  const contact = Math.sqrt(height/drop)
+  const clearance = height-drop*fall*fall
   return {
-    center, w, cover,
+    center, w, cover, energy,
+    impactX: crown+(impact-crown)*contact,
+    wash: clamp(1-clearance/1.5,0,1),
     lip(t: number) {
-      const a = (end+.52)*t-.52
-      const x = w + (Math.cos(a)-Math.cos(.52))*radius
-      const y = base + (Math.sin(a)+Math.sin(.52))*crest - drop*t**6
-      return { x: center+x, y }
+      if (t < split) {
+        const u = t/split, v = 1-u
+        const x = w*v*v*v + 3*(w+reach)*u*v*v + 3*(crown+reach)*v*u*u + crown*u*u*u
+        const y = base + 3*slope*reach*u*v*v + rise*u*u*(3-2*u)
+        return { x: center+x, y }
+      }
+      const flight = (t-split)/(1-split)*fall
+      return { x: center+crown+(impact-crown)*flight, y: base+rise-drop*flight*flight }
     },
   }
 }

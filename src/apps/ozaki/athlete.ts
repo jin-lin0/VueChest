@@ -131,7 +131,8 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
   function pose(run: RunPose, time: number, compression = 0, groundedFor = 0) {
     const settle = THREE.MathUtils.smoothstep(groundedFor,0,.58)
     const turn = run.lean*(1-settle)
-    const crouch = surf ? THREE.MathUtils.smoothstep(run.crouch,0,1) : 0
+    // 抓板时后手要绕膝，分散行程中段的峰值速度，避免急浪上手腕突然折向板沿。
+    const crouch = surf ? .24*run.crouch+.76*THREE.MathUtils.smoothstep(run.crouch,0,1) : 0
     const aerial = surf ? THREE.MathUtils.smoothstep(run.y,0,1.36) : 0
     const twist = surf ? THREE.MathUtils.degToRad(run.rotation) : 0
     // 冲浪板顺着浪壁侧倾，脚踝贴板，髋部向坡上移动。躯干以重力方向为参照配平。
