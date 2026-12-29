@@ -12,6 +12,17 @@ import { AthleteShadow } from './shadow'
 
 const build = { 1: freefall, 2: freefall, 3: surfing, 4: wingsuit, 5: slalom, 6: climbing, 7: plunge }
 
+// 开场取景的放大倍率和主体在画面中的高度（自上而下）。跳伞下方留出第一道环。
+const openings = {
+  1: { zoom: 1.76, height: .46 },
+  2: { zoom: 1.62, height: .43 },
+  3: { zoom: 1.38, height: .57 },
+  4: { zoom: 1.8, height: .59 },
+  5: { zoom: 1.85, height: .54 },
+  6: { zoom: 1.46, height: .47 },
+  7: { zoom: 1.52, height: .52 },
+}
+
 export class OutdoorScene {
   readonly camera: THREE.PerspectiveCamera
   readonly scene: THREE.Scene
@@ -51,6 +62,7 @@ export class OutdoorScene {
   update(run: RunPose, time: number, intro: number, reduced: boolean, pixels: number) {
     this.ctx.uniforms.uTime.value = time
     this.ctx.uniforms.uPixels.value = pixels
+    if (this.camera.view?.enabled) this.camera.clearViewOffset()
     const portrait = clamp(1.12-this.camera.aspect,0,.84)
     const base = [0,77,79,73,74,71,75,76][run.stage]
     let change = reduced ? 0 : Math.min(4,run.speed*.11)
@@ -67,6 +79,26 @@ export class OutdoorScene {
     }
     this.view(run,time,intro,reduced)
     if (run.stage === 1 || run.stage === 2 || run.stage === 4 || run.stage === 7) this.frameRings(run)
+    if (intro > 0 && run.stage !== 0) this.frameOpening(run.stage, intro)
+  }
+
+  // 在跟拍构图上平移取景框，横屏给左侧标题留白，竖屏把人物放在标题和操作之间。
+  // 不动机位与视线，开赛时还原完整视锥，穿环预判和碰撞检测始终使用原始机位。
+  private frameOpening(stage: Exclude<Stage, 0>, intro: number) {
+    const { camera, subject } = this
+    const { zoom, height } = openings[stage]
+    const aspect = camera.aspect
+    const wide = aspect > 1
+    const blend = THREE.MathUtils.smoothstep(intro, 0, 1)
+    // 竖屏跳水的落点在跳台左侧，放大时保留入水方向。
+    const magnification = !wide && stage === 7 ? 1.18 : zoom
+    const size = 1 / (1 + (magnification - 1) * blend)
+    camera.updateMatrixWorld()
+    this.focus.getWorldPosition(subject).project(camera)
+    const x = .5 * subject.x - size * (wide ? .19 : 0)
+    const y = -.5 * subject.y - size * ((wide ? height : .54) - .5)
+    const inset = (1 - size) / 2
+    camera.setViewOffset(aspect, 1, (inset + x * blend) * aspect, inset + y * blend, size * aspect, size)
   }
 
   // 以穿环平面上的预计偏差构图。沿视轴拉开跟拍距离，再平移到人物和环心都能看见的位置。

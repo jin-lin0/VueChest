@@ -26,6 +26,24 @@ describe('第一关三维场景', () => {
     scene.updateMatrixWorld()
   }
 
+  it('开场横屏艇首在标题右侧，竖屏对准航道，均留出底部操作区', () => {
+    const run = new Run()
+    for (const aspect of [16 / 9, 4 / 3, 390 / 844]) {
+      camera.aspect = aspect
+      camera.updateProjectionMatrix()
+      for (const reduced of [true, false]) {
+        world.update(run, 0, 1, reduced, 720)
+        camera.updateMatrixWorld()
+        raft.root.updateMatrixWorld()
+        const bow = new THREE.Vector3(0, .622, -1.65).applyMatrix4(raft.root.matrixWorld).project(camera)
+        if (aspect > 1) expect(bow.x).toBeGreaterThan(.15)
+        else expect(Math.abs(bow.x)).toBeLessThan(.1)
+        expect(bow.y).toBeGreaterThan(-.42)
+        expect(bow.y).toBeLessThan(0)
+      }
+    }
+  })
+
   it('横竖屏都从艇内看向航道，艇首留在画面下半部', () => {
     const run = new Run()
     run.start()

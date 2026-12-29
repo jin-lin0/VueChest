@@ -318,10 +318,10 @@ export function wingsuit(ctx: SetPiece): View {
     const panoramic = Math.min(1,camera.aspect)
     const skim = reduced ? 0 : 1-THREE.MathUtils.smoothstep(y-wingFloor(d),8,31)
     // 高位越肩跟拍，使穿窗时双翼、溪床和出口分开，避免沿纵轴把身形压成一点。
-    const trail = 3.2 + 2.6*(1-panoramic) + intro*3.4 - .26*skim - .58*framing
-    const eyeY = y + 1.51 + trail*.31 - .29*skim + (1-panoramic)*1.65 + .55*framing
+    const trail = 3.2 + 2.6*(1-panoramic) + intro*1.9 - .26*skim - .58*framing
+    const eyeY = y + 1.51 + trail*.31 + intro*.33 - .29*skim + (1-panoramic)*1.65 + .55*framing
     const eyeD = d - trail
-    camera.position.set(x-bank*.42+intro*panoramic*3, eyeY, -eyeD)
+    camera.position.set(x-bank*.42-intro*panoramic*1.5, eyeY, -eyeD)
     camera.lookAt(x+.18*run.drift,y-7.2+run.pitch*2.4-9*framing,-d-27)
     camera.rotateZ(-bank*.153)
     snow.value = reduced ? 0 : .36
@@ -451,7 +451,7 @@ export function slalom(ctx: SetPiece): View {
     tracks(gear,run,air < .045,pressure,edge)
     powder(gear,run,air < .09,pressure,reduced)
     const grab = reduced ? 0 : run.pitch
-    camera.position.set(x+(intro*2.44-.24*lean+.53*grab)*Math.min(camera.aspect,1),
+    camera.position.set(x+(-intro*2.44-.24*lean+.53*grab)*Math.min(camera.aspect,1),
       y+2.37+intro*.48-.14*recoil-.24*grab,-d+3.59+intro*2.55-.29*grab)
     camera.lookAt(x+run.drift*.13, skiFloor(d+12)+.64+air*.7-.24*recoil,-d-12)
     if (!reduced) camera.rotateZ(-.058*lean + .032*impact*Math.sin(run.seconds*29))

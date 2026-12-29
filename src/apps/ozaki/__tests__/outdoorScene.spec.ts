@@ -24,6 +24,33 @@ function scene(stage: 1 | 2 | 3 | 4 | 5 | 6 | 7) {
   return new OutdoorScene(stage, false, new StageMaps(undefined,{load: () => new THREE.Texture()}), model)
 }
 
+it.each([1, 2, 3, 4, 5, 6, 7] as const)('第 %i 项开场避开标题与操作区，开赛后复原跟拍视野', stage => {
+  const world = scene(stage)
+  const { camera } = world
+  const run = new Run(stage)
+  const landmarks = (stage === 6 ? ['left-glove', 'right-glove', 'next-hold']
+    : ['head', 'wristL', 'wristR', 'ankleL', 'ankleR']).map(name => world.scene.getObjectByName(name)!)
+  const point = new THREE.Vector3()
+  for (const aspect of [16 / 9, 4 / 3, 1, 390 / 844]) {
+    camera.aspect = aspect
+    camera.updateProjectionMatrix()
+    for (const reduced of [true, false]) {
+      world.update(run, 0, 1, reduced, 720)
+      world.scene.updateMatrixWorld(true)
+      const box = new THREE.Box3()
+      for (const landmark of landmarks) box.expandByPoint(landmark.getWorldPosition(point).project(camera))
+      expect(box.min.x).toBeGreaterThan(aspect > 1 ? .06 : -.85)
+      expect(box.max.x).toBeLessThan(.85)
+      expect(box.min.y).toBeGreaterThan(-.52)
+      expect(box.max.y).toBeLessThan(aspect > 1 ? .52 : .32)
+      world.update(run, 0, 0, reduced, 720)
+      const full = new THREE.PerspectiveCamera(camera.fov, aspect, camera.near, camera.far)
+      expect(camera.projectionMatrix.equals(full.projectionMatrix)).toBe(true)
+    }
+  }
+  world.dispose()
+})
+
 it.each([1,2,5] as const)('第 %i 项握紧拉环或雪杖后全身仍有单位法线，原始模型不变', stage => {
   const original = (model.getObjectByName('suit') as THREE.SkinnedMesh).geometry
   const source = original.getAttribute('normal')

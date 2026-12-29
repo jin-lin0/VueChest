@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
 import {
-  ArrowRight, ChevronLeft, Flag, MountainSnow, Pause,
+  ArrowRight, ChevronLeft, Flag, Kayak, MountainSnow, Pause,
   Play, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Waves, Wind, Snowflake, Mountain, Cloud, Sunrise, X, Compass,
 } from '@lucide/vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
@@ -30,12 +30,10 @@ const choosing = ref(false)
 const chapter = computed(() => run.value.chapter)
 const won = computed(() => run.value.phase === 'won')
 const last = computed(() => run.value.stage === stages.length - 1)
-const totals = computed(() => advance(checkpoint.value, run.value))
 const touchControls = useMediaQuery('(any-pointer: coarse), (max-width: 760px)')
 const portrait = useMediaQuery('(orientation: portrait)')
 const hud = computed(() => instrument(run.value, touchControls.value))
-const icons = [Waves, Cloud, Mountain, Waves, Wind, Snowflake, Mountain, Sunrise]
-const distance = computed(() => run.value.stage === 6 ? '24 点' : chapter.value.length + ' m')
+const icons = [Kayak, Cloud, Mountain, Waves, Wind, Snowflake, Mountain, Sunrise]
 const title = computed(() => {
   if (ready.value) return chapter.value.title
   if (paused.value) return '已暂停'
@@ -55,6 +53,11 @@ const loading = ref(false)
 const playing = computed(() => run.value.phase === 'running')
 const ready = computed(() => run.value.phase === 'ready')
 const paused = computed(() => run.value.phase === 'paused')
+const cumulative = computed(() => {
+  if (practice.value) return null
+  if (won.value) return advance(checkpoint.value, run.value)
+  return ready.value && props.progress.completed ? props.progress : null
+})
 const buttons = [
   ['ArrowLeft', '←'], ['ArrowRight', '→'], ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['Space', '空格'],
 ] as const
@@ -252,6 +255,11 @@ function keyDown(event: KeyboardEvent) {
     return
   }
   const code = event.key === ' ' ? 'Space' : event.key
+  // 也要拦住长按和按钮原生的空格点击，避免暂停后误恢复。
+  if (paused.value && code === 'Space') {
+    event.preventDefault()
+    return
+  }
   const direction = directions.value.find(([key]) => key === code)?.[0]
   if (direction && playing.value) {
     event.preventDefault()
@@ -349,15 +357,15 @@ onBeforeUnmount(() => {
         </button>
         <strong class="brand"><MountainSnow />尾崎八项</strong>
       </template>
-      <template v-else>
+      <div v-else class="status">
         <div v-if="run.stage === 0 || run.stage === 5" class="hull" :aria-label="(run.stage ? '防护' : '艇身耐久') + ' ' + run.hull + ' / ' + maxHull" role="img">
           <Shield :size="18" />
           <i v-for="part in maxHull" :key="part" :class="{ intact: part <= run.hull }" />
         </div>
         <span v-else>0{{ run.stage + 1 }} / 08</span>
-        <span v-if="chapter.quota"><Flag :size="17" />{{ run.passed }}/{{ chapter.quota }}</span>
+        <span v-if="chapter.quota && run.stage !== 6" :class="{ met: run.passed >= chapter.quota }"><Flag :size="17" />{{ run.passed }}/{{ chapter.quota }}</span>
         <span><Timer :size="17" />{{ formatTime(run.seconds) }}</span>
-      </template>
+      </div>
       <button class="sound" :aria-label="muted ? '开启声音' : '静音'" @pointerdown.prevent @click="toggleSound">
         <VolumeX v-if="muted" :size="20" /><Volume2 v-else :size="20" />
       </button>
@@ -368,9 +376,11 @@ onBeforeUnmount(() => {
     <template v-else-if="playing">
       <div class="progress">
         <span>{{ hud.distance }}</span>
-        <div class="track">
+        <div class="track" role="progressbar" aria-label="赛程" :aria-valuenow="Math.round(hud.progress * 100)">
           <div :style="{ transform: 'scaleX(' + hud.progress + ')' }" />
-          <i v-for="gate in chapter.marks" :key="gate.at" :style="{ left: gate.at / chapter.length * 100 + '%' }" />
+          <i v-for="gate in chapter.marks" :key="gate.at" :class="{ behind: gate.at <= run.meters }"
+            :style="{ left: gate.at / chapter.length * 100 + '%' }" />
+          <b :style="{ left: hud.progress * 100 + '%' }" />
         </div>
         <span>{{ hud.speed }}</span>
       </div>
@@ -407,7 +417,7 @@ onBeforeUnmount(() => {
         <button aria-label="关闭" @click="choosing = false"><X /></button>
       </div>
       <div class="roster">
-        <button v-for="(item, index) in stages" :key="item.title" @click="select(index, true)">
+        <button v-for="(item, index) in stages" :key="item.title" :aria-current="index === run.stage ? 'step' : undefined" @click="select(index, true)">
           <b>0{{ index + 1 }}</b>
           <span>{{ item.title }}<small>{{ item.sport }}</small></span>
           <component :is="icons[index]" :size="22" />
@@ -416,15 +426,21 @@ onBeforeUnmount(() => {
       <button class="secondary" @click="select(progress.completed, false)">返回八项挑战</button>
     </section>
 
-    <section v-else>
+    <section v-else class="briefing">
       <div class="chapter">
         <b>0{{ run.stage + 1 }}</b> / 0{{ stages.length }}
-        <i v-for="(item, index) in stages" :key="item.title" :class="{ current: index === run.stage, done: !practice && index < progress.completed }" />
-        <span v-if="practice">试练</span>
+        <i v-for="(item, index) in stages" :key="item.title"
+          :class="{ current: index === run.stage, done: !practice && index < (cumulative?.completed ?? progress.completed) }" />
+        <span v-if="!ready">{{ chapter.title }}</span>
+        <span v-if="practice" class="training">试练</span>
       </div>
-      <h1>{{ title }}</h1>
+      <h1><Pause v-if="paused" fill="currentColor" />{{ title }}</h1>
       <div v-if="ready" class="course">
-        <component :is="icons[run.stage]" :size="20" /> {{ chapter.sport }} <span>{{ distance }}</span> {{ chapter.goal }}
+        <span>
+          <component :is="icons[run.stage]" :size="20" />{{ chapter.sport }}
+          <b v-if="run.stage !== 6">{{ chapter.length }} m</b>
+        </span>
+        <span>{{ chapter.goal }}</span>
       </div>
       <dl v-else>
         <div><dt>{{ chapter.sport }}</dt><dd>{{ run.stage === 6 ? run.passed + ' 点' : Math.floor(run.meters) + ' m' }}</dd></div>
@@ -442,24 +458,28 @@ onBeforeUnmount(() => {
         <template v-if="!ready && run.risks"> · 险线 {{ run.risks }}/{{ riskLines[run.stage].length }}</template>
         <template v-if="!ready && run.links"> · 连招 {{ run.links }}</template>
       </p>
-      <p v-if="!practice && (won || ready && progress.completed)" class="record">
-        八项累计 {{ formatTime(won ? totals.seconds : progress.seconds) }} · {{ won ? totals.score : progress.score }} 分
-      </p>
-      <p v-if="!practice && Number.isFinite(best)" class="record"><Trophy :size="16" />八项最佳 {{ formatTime(best) }}</p>
-      <div class="options">
-        <button class="launch" :disabled="loading" :aria-busy="loading" @click="start">
-          <Play v-if="ready || paused || won" :size="18" fill="currentColor" /><RotateCcw v-else :size="18" />
-          {{ loading ? '准备中' : launchText }} <ArrowRight :size="20" />
-        </button>
-        <button v-if="!paused" class="secondary practice" :disabled="loading" @click="choosing = true"><Compass :size="18" />单项试练</button>
-        <button v-else class="secondary" @click="select(run.stage, practice)"><RotateCcw :size="17" />重试本关</button>
-      </div>
-      <div v-if="!touchControls && (ready || paused)" class="bindings">
-        <kbd>←</kbd><kbd>→</kbd> {{ run.stage === 6 ? '横移' : '转向' }}
-        <template v-for="[direction, label] in directions.slice(2)" :key="direction">
-          <kbd>{{ label }}</kbd> {{ chapter.controls.labels[direction] }}
-        </template>
-        <kbd>Esc</kbd> 暂停
+      <div class="commands">
+        <div v-if="cumulative || !practice && Number.isFinite(best)" class="scores">
+          <p v-if="cumulative" class="record">
+            八项累计 {{ formatTime(cumulative.seconds) }} · {{ cumulative.score }} 分
+          </p>
+          <p v-if="Number.isFinite(best)" class="record"><Trophy :size="16" />八项最佳 {{ formatTime(best) }}</p>
+        </div>
+        <div class="options">
+          <button class="launch" :disabled="loading" :aria-busy="loading" @click="start">
+            <Play v-if="ready || paused || won" :size="18" fill="currentColor" /><RotateCcw v-else :size="18" />
+            {{ loading ? '准备中' : launchText }} <ArrowRight :size="20" />
+          </button>
+          <button v-if="!paused" class="secondary practice" :disabled="loading" @click="choosing = true"><Compass :size="18" />单项试练</button>
+          <button v-else class="secondary" @click="select(run.stage, practice)"><RotateCcw :size="17" />重试本关</button>
+        </div>
+        <div v-if="!touchControls && (ready || paused)" class="bindings">
+          <span><kbd>←</kbd><kbd>→</kbd> {{ run.stage === 6 ? '横移' : '转向' }}</span>
+          <span v-for="[direction, label] in directions.slice(2)" :key="direction">
+            <kbd>{{ label }}</kbd> {{ chapter.controls.labels[direction] }}
+          </span>
+          <span><kbd>Esc</kbd> {{ paused ? '继续' : '暂停' }}</span>
+        </div>
       </div>
     </section>
   </div>
@@ -467,16 +487,23 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .rapids {
-  --gold: #ffca62;
+  --gold: #ffce67;
+  --mint: #88f3d1;
+  --glass: #071e2bdd;
+  --rim: #dff6ff42;
   --edge: clamp(16px, 3.5vmin, 40px);
+  --left: max(var(--edge), env(safe-area-inset-left));
+  --right: max(var(--edge), env(safe-area-inset-right));
+  --top: max(var(--edge), env(safe-area-inset-top));
   position: fixed;
   inset: 0;
   isolation: isolate;
   overflow: hidden;
-  color: #fffbea;
-  background: #123846;
+  color: #fffdf5;
+  background: radial-gradient(ellipse at 78% 30%, #275466, #091d29 85%);
   font-size: var(--font-size-body);
   font-variant-numeric: tabular-nums;
+  touch-action: none;
   user-select: none;
 }
 canvas, .rapids::before, .impact {
@@ -490,13 +517,14 @@ canvas { z-index: -2; }
 .rapids::before {
   content: '';
   z-index: -1;
-  background: #061f2dd6;
+  background: linear-gradient(90deg, #03121cf7, #041925e8 25%, #04162285 49%, #03152129 74%),
+    linear-gradient(0deg, #02121c70, transparent 33%);
 }
 .ready::before {
-  background: linear-gradient(90deg, #061d29ed, #082533a3 32%, transparent 63%),
-    linear-gradient(0deg, #03273580, transparent 25%);
+  background: linear-gradient(90deg, #031521ee, #061e2bba 26%, #061e2b70 42%, transparent 62%),
+    linear-gradient(0deg, #03162080, transparent 25%);
 }
-.running::before { background: linear-gradient(#032331dc, #04263491 80px, transparent 155px); }
+.running::before { background: linear-gradient(#041724db, #041d2cb3 83px, transparent 150px); }
 @media (prefers-reduced-motion: no-preference) {
   :is(.finale,.landing):not(.choosing)::before, :is(.finale,.landing):not(.choosing) section {
     animation: surface 2.14s ease-out both;
@@ -506,8 +534,14 @@ canvas { z-index: -2; }
     0%, 66% { opacity: 0; visibility: hidden; }
     100% { opacity: 1; visibility: visible; }
   }
+  button, .launch svg:last-child { transition: transform .16s ease, border-color .16s ease, background-color .16s ease; }
+  .bonus { animation: award .18s ease-out; }
+  @keyframes award { from { translate: 0 6px; opacity: .4; } }
 }
-header, header span, .brand, .hull, .progress, button, .chapter, .course, .record, .bindings, dl, .bonus {
+.rapids :is(button, section, div) { box-sizing: border-box; }
+.rapids :is(dd, p, h2) { margin-inline: 0; }
+header, .status, header span, .brand, .hull, .progress, button, .chapter, .course, .course span,
+.scores, .record, .options, .bindings, .bindings span, dl, .bonus, .points {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -515,30 +549,31 @@ header, header span, .brand, .hull, .progress, button, .chapter, .course, .recor
 header {
   position: relative;
   z-index: 1;
-  margin: max(var(--edge), env(safe-area-inset-top)) max(var(--edge), env(safe-area-inset-right)) 0
-    max(var(--edge), env(safe-area-inset-left));
-  gap: clamp(10px, 2vw, 28px);
+  margin: var(--top) var(--right) 0 var(--left);
+  gap: 14px;
   font-size: var(--font-size-title);
   font-weight: 800;
 }
-.brand { letter-spacing: 0.16em; }
-.brand svg, .record, header span svg, .hull svg, .course svg { color: var(--gold); }
+.brand { letter-spacing: .16em; text-shadow: 0 2px 6px #041724ae; }
+.brand svg, .scores svg, .status svg, .course svg, .chapter b, .feat, h1 svg { color: var(--gold); }
 button {
   justify-content: center;
   width: 44px;
   height: 44px;
-  border: 1px solid #fff6df4a;
+  border: 1px solid var(--rim);
   border-radius: 50%;
-  background: #082534ad;
+  background: #061d2ac7;
   color: inherit;
   font-size: var(--font-size-control);
   cursor: pointer;
   touch-action: manipulation;
 }
 button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
-button:active { transform: scale(0.96); }
+button:active { transform: scale(.96); }
+button:disabled { cursor: wait; opacity: .7; }
 @media (hover: hover) {
-  button:hover { border-color: var(--gold); filter: brightness(1.13); }
+  button:enabled:hover { border-color: var(--gold); background-color: #143a4c; }
+  .launch:enabled:hover svg:last-child { transform: translateX(4px); }
 }
 .sound { margin-left: auto; }
 section, [role='alert'] {
@@ -548,190 +583,327 @@ section, [role='alert'] {
   flex-direction: column;
   justify-content: safe center;
   align-items: center;
-  padding: max(86px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+  padding: calc(var(--top) + 56px) var(--right) max(28px, env(safe-area-inset-bottom)) var(--left);
   overflow-y: auto;
+  touch-action: pan-y;
 }
-.ready section {
+section > * { flex-shrink: 0; }
+.briefing {
   align-items: flex-start;
-  padding-left: max(8vw, env(safe-area-inset-left));
+  padding-left: max(7vw, var(--left));
+  text-shadow: 0 2px 8px #03141fbd;
 }
 .chapter {
   gap: 5px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
+  font-weight: 750;
+  letter-spacing: .06em;
+  color: #d4e4eb;
+  white-space: nowrap;
 }
-.chapter b { color: var(--gold); font-size: var(--font-size-heading); }
+.chapter b { font-size: var(--font-size-heading); font-style: italic; }
+.chapter span { margin-left: 8px; }
+.training {
+  padding: 1px 7px;
+  font-size: var(--font-size-meta);
+  border: 1px solid var(--rim);
+  border-radius: 4px;
+}
 .chapter i, .hull i {
-  width: 14px;
-  height: 7px;
+  width: 15px;
+  height: 6px;
+  border-radius: 1px;
   background: #e7faf549;
   transform: skewX(-18deg);
 }
 .chapter i:first-of-type { margin-left: 10px; }
-.chapter i.current { background: var(--gold); }
-.chapter i.done { background: #84ecd3; }
+.chapter i.current { width: 28px; background: var(--gold); box-shadow: 0 0 14px #ffbd4340; }
+.chapter i.done { background: var(--mint); }
 h1 {
-  margin: 1.5vh 0 2.2vh;
-  font-size: clamp(36px, min(7.5vw, 12vh), 108px);
-  font-weight: 1000;
-  letter-spacing: 0.035em;
-  line-height: 1.16;
-  transform: skewX(-9deg);
-  text-shadow: 0 4px #082c39, 0 8px 26px #07253570;
-}
-.course { font-weight: 700; font-size: var(--font-size-title); }
-.course span { padding: 0 14px; margin: 0 6px; border-inline: 1px solid #ffffff63; line-height: 1; }
-dl { gap: clamp(12px, 4vw, 44px); text-align: center; }
-dt { color: #bfd8d9; font-size: var(--font-size-meta); }
-dd { font-size: var(--font-size-heading); font-weight: 800; }
-.record { margin-top: 1.8vh; font-weight: 700; flex-wrap: wrap; justify-content: center; }
-.options {
   display: flex;
   align-items: center;
-  gap: 18px;
-  margin-top: clamp(20px, 5vh, 50px);
+  margin: clamp(8px, 1.6vh, 18px) 0 clamp(14px, 2.8vh, 32px);
+  font-size: clamp(36px, min(7.5vw, 12vh), 108px);
+  font-weight: 1000;
+  letter-spacing: .04em;
+  line-height: 1.12;
+  transform: skewX(-8deg);
+  text-shadow: 0 4px #06253888, 0 8px 28px #03152175;
 }
+h1 svg { width: .78em; height: .78em; margin-right: .14em; }
+.lost h1 { font-size: clamp(32px, min(5.8vw, 10vh), 84px); }
+.course {
+  flex-wrap: wrap;
+  column-gap: 16px;
+  row-gap: 4px;
+  font-weight: 700;
+  font-size: var(--font-size-title);
+}
+.course b { color: #d0e4ec; font-size: var(--font-size-body); }
+.course span + span { padding-left: 16px; border-left: 1px solid #ffffff5e; }
+.record { font-weight: 700; }
+.briefing .feat { margin-top: clamp(6px, 1.4vh, 16px); }
+dl {
+  gap: 0;
+  padding-block: 12px;
+  border-block: 1px solid var(--rim);
+  text-align: left;
+}
+dl div + div { border-left: 1px solid var(--rim); padding-left: clamp(10px, 1.5vw, 24px); }
+dl div:not(:last-child) { padding-right: clamp(10px, 1.5vw, 24px); }
+dt { color: #c9dfe7; font-size: var(--font-size-meta); }
+dd { font-size: var(--font-size-heading); font-weight: 800; white-space: nowrap; }
+dl div:last-child dd { color: var(--gold); }
+.commands { margin-top: clamp(24px, 5vh, 54px); }
+.scores {
+  gap: 6px 18px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  color: #e4f3fa;
+  font-size: var(--font-size-meta);
+}
+.options { gap: 14px; }
 .launch {
-  flex-shrink: 0;
   width: clamp(212px, 19vw, 276px);
-  height: clamp(48px, 7vh, 66px);
-  padding: 0 24px;
-  gap: 14px;
-  border: 0;
+  height: clamp(48px, 7vh, 64px);
+  padding: 0 22px;
+  gap: 12px;
+  border: 1px solid #ffe5a0;
   border-radius: 10px;
-  color: #122c34;
-  background: linear-gradient(115deg, #ffdc7b, #ffab3f);
-  box-shadow: 0 4px #ce621c, 0 10px 30px #061e2a70;
+  color: #112937;
+  background: linear-gradient(110deg, #ffe08a, #ffb044);
+  box-shadow: 0 3px #b96522, 0 9px 24px #020f1c66;
   font-weight: 900;
-  letter-spacing: 0.12em;
+  letter-spacing: .09em;
 }
 .launch svg:last-child { margin-left: auto; }
-.bindings { margin-top: 30px; gap: 5px; font-size: var(--font-size-meta); }
-kbd {
-  border: 1px solid #e0fff95c;
-  border-bottom-width: 2px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: #042031a3;
-  font: 700 var(--font-size-control) var(--font-sans);
-  line-height: 1.5;
-}
-kbd:nth-child(n+3) { margin-left: 10px; }
-.hull { gap: 4px; }
-.hull i { height: 14px; width: clamp(10px, 1.4vw, 20px); }
-.hull .intact { background: var(--gold); }
-.progress {
-  margin: 10px max(var(--edge), env(safe-area-inset-right)) 0 max(var(--edge), env(safe-area-inset-left));
-  gap: 16px;
-  font-weight: 700;
-  text-shadow: 0 1px 4px #072c37;
-}
-.track { position: relative; height: 5px; background: #061f2e99; flex: 1; }
-.track div { height: 100%; background: var(--gold); transform-origin: left; }
-.track i { position: absolute; top: -2px; width: 2px; height: 9px; background: #fffbea; }
-.impact { box-shadow: inset 0 0 12vmin #f0451dcc; }
-.bonus {
-  position: absolute;
-  top: max(102px, 18%);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 5px 16px;
-  border-radius: 24px;
-  background: #083345db;
-  color: var(--gold);
-  font-size: var(--font-size-heading);
-  pointer-events: none;
-}
-.points { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.bonus small { font-size: var(--font-size-meta); color: #9af6ce; }
-.feat { color: var(--gold); }
-button:disabled { cursor: wait; opacity: .7; }
-@media (orientation: portrait) {
-  .ready::before { background: linear-gradient(#061e2ec2, #05263675 46%, transparent 66%); }
-  .ready section { padding: max(14vh, 86px) 12px 20px; justify-content: flex-start; align-items: center; }
-  h1 { font-size: clamp(40px, 12vw, 90px); }
-  .options { margin-top: 3vh; }
-}
-@media (max-width: 520px) {
-  header { gap: 8px; font-size: var(--font-size-control); }
-  header span { gap: 3px; }
-  .progress { gap: 8px; font-size: var(--font-size-meta); }
-  dd { font-size: var(--font-size-title); }
-  .course { flex-wrap: wrap; justify-content: center; font-size: var(--font-size-body); }
-}
-@media (max-width: 380px) {
-  header span svg, .hull svg { display: none; }
-}
-@media (max-height: 520px) {
-  section { padding-block: 66px 16px; }
-  .bindings { display: none; }
-  .options { margin-top: 14px; }
-  .record { margin-top: 4px; }
-  .progress { margin-top: 0; }
-}
-.rapids { touch-action: none; }
-.rapids :is(button, section, div) { box-sizing: border-box; }
-.rapids :is(dd, p, h2) { margin-inline: 0; }
 .secondary, .roster button {
   padding: 0 18px;
   width: auto;
   border-radius: 10px;
   font-weight: 700;
-  background: #082534b8;
+  background: var(--glass);
 }
-.choosing::before { background: #041825cf; }
-.rapids .itinerary {
-  align-items: center;
-  justify-content: safe center;
-  padding: 82px 14px max(24px, env(safe-area-inset-bottom));
-  gap: 18px;
-  touch-action: pan-y;
+.options .secondary { height: clamp(48px, 7vh, 64px); }
+.bindings {
+  margin-top: clamp(18px, 3.8vh, 36px);
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  color: #e0edf2;
+  font-size: var(--font-size-meta);
 }
-.roster, .roster-title { width: min(100%, 650px); }
-.roster-title { display: flex; align-items: center; justify-content: space-between; }
-h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
-.roster { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.roster button { height: clamp(62px, 10vh, 94px); gap: 20px; text-align: left; font-size: var(--font-size-title); }
-.roster b { color: var(--gold); font-size: var(--font-size-heading); }
-.roster small { display: block; color: #abd1dc; font-size: var(--font-size-meta); margin-top: 3px; }
-.roster svg { margin-left: auto; }
+.bindings span { gap: 5px; }
+kbd {
+  border: 1px solid #e0fff95c;
+  border-bottom-width: 2px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: #041b28b5;
+  font: 700 var(--font-size-control) var(--font-sans);
+  line-height: 1.5;
+}
+.status {
+  gap: 0;
+  height: 40px;
+  padding-inline: 14px;
+  border: 1px solid var(--rim);
+  border-radius: 12px;
+  background: #041926ad;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.status > * + * {
+  padding-left: 14px;
+  margin-left: 14px;
+  border-left: 1px solid var(--rim);
+}
+.met, .met svg { color: var(--mint); }
+.hull { gap: 4px; }
+.hull i { height: 14px; width: clamp(10px, 1.4vw, 20px); }
+.hull .intact { background: var(--gold); }
+.progress {
+  margin: 8px var(--right) 0 var(--left);
+  gap: 16px;
+  font-weight: 700;
+  text-shadow: 0 1px 4px #02131d;
+  pointer-events: none;
+}
+.progress span { min-width: 8em; }
+.progress span:last-child { min-width: 5em; text-align: right; }
+.track {
+  position: relative;
+  height: 5px;
+  background: #02172391;
+  box-shadow: 0 0 0 1px #d8f3ff38;
+  border-radius: 4px;
+  flex: 1;
+}
+.track div {
+  height: 100%;
+  background: linear-gradient(90deg, #ff9c40, var(--gold));
+  border-radius: inherit;
+  transform-origin: left;
+}
+.track i, .track b {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 9px;
+  border-radius: 2px;
+  background: #fffbea;
+}
+.track i.behind { background: #593216a6; height: 5px; }
+.track b {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--gold);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #4828158f, 0 0 10px #ffd47399;
+}
+.impact { box-shadow: inset 0 0 12vmin #f0451dcc; }
+.bonus {
+  position: absolute;
+  top: max(110px, 18%);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 16px;
+  border-radius: 9px;
+  background: var(--glass);
+  border: 1px solid #ffce6770;
+  font-size: var(--font-size-heading);
+  pointer-events: none;
+}
+.points { white-space: nowrap; color: var(--gold); }
+.bonus small { font-size: var(--font-size-meta); color: var(--mint); }
 .instruments {
   position: absolute;
-  right: max(var(--edge), env(safe-area-inset-right));
-  top: max(110px, 16%);
+  right: var(--right);
+  top: max(calc(var(--top) + 88px), 16%);
   display: grid;
   justify-items: center;
   gap: 6px;
   font-size: var(--font-size-control);
   font-weight: 700;
   text-shadow: 0 1px 5px #00182f;
+  pointer-events: none;
 }
 .instruments :is(span, strong) {
   padding: 5px 10px;
   border-radius: 6px;
-  background: #061e30cc;
+  background: var(--glass);
 }
 .instruments .track { width: 100%; }
 .instruments.now strong { color: #082534; background: var(--gold); text-shadow: none; }
-.instruments.urgent strong, .instruments.urgent .track div { background: #cc401a; color: white; }
+.instruments.urgent strong, .instruments.urgent .track div { background: #bb3814; color: white; }
 .dial {
   display: grid;
   place-items: center;
   width: 86px;
   height: 86px;
-  border: 1px solid #ffffff80;
+  border: 1px solid #ffffff90;
   border-radius: 50%;
   background: linear-gradient(transparent 49%, #ffffff45 50%, transparent 51%),
-    linear-gradient(90deg, transparent 49%, #ffffff45 50%, transparent 51%), #052437a8;
+    linear-gradient(90deg, transparent 49%, #ffffff45 50%, transparent 51%),
+    radial-gradient(circle, #0524378a 42%, #061f30df 72%);
+  box-shadow: 0 3px 12px #0416224a;
 }
-.dial::before, .dial i { grid-area: 1 / 1; display: block; border-radius: 50%; }
+.dial::before, .dial::after, .dial i { grid-area: 1 / 1; display: block; border-radius: 50%; }
 .dial::before { content: ''; width: 26px; height: 26px; border: 1px solid white; }
-.dial i { width: 10px; height: 10px; background: var(--gold); box-shadow: 0 0 6px #070e1a; }
-.dial.aligned::before { background: #41c89a94; }
+.dial::after {
+  content: '';
+  width: 100%;
+  height: 100%;
+  background: repeating-conic-gradient(#fff9 0 2deg, transparent 2deg 30deg);
+  mask-image: radial-gradient(transparent 60%, #000 62%);
+}
+.dial i { z-index: 1; width: 10px; height: 10px; background: var(--gold); box-shadow: 0 0 6px #070e1a; }
+.dial.aligned { border-color: var(--mint); }
+.dial.aligned::before { background: #41c89a94; border-color: var(--mint); }
 .dial.aligned i { background: white; }
+.choosing::before { background: #041825cf; }
+.itinerary { gap: 18px; }
+.roster, .roster-title { width: min(100%, 650px); }
+.roster-title { display: flex; align-items: center; justify-content: space-between; }
+h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
+.roster { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.roster button {
+  height: clamp(62px, 10vh, 94px);
+  gap: 20px;
+  text-align: left;
+  font-size: var(--font-size-title);
+  background-image: linear-gradient(115deg, #7497ad1c, transparent 70%);
+}
+.roster button[aria-current] { border-color: var(--gold); box-shadow: inset 3px 0 var(--gold); }
+.roster b { color: var(--gold); font-size: var(--font-size-heading); font-style: italic; }
+.roster small { display: block; color: #abd1dc; font-size: var(--font-size-meta); margin-top: 3px; }
+.roster svg { margin-left: auto; color: #d2edf5; }
+@media (max-width: 960px), (orientation: portrait) {
+  .course { flex-direction: column; align-items: inherit; font-size: var(--font-size-body); }
+  .course span + span { padding: 0; border: 0; }
+  .bindings { gap: 8px; }
+  .briefing { padding-left: max(5vw, var(--left)); }
+}
+@media (orientation: portrait) {
+  .rapids:is(.ready, .paused, .won, .lost):not(.choosing)::before {
+    background: linear-gradient(#041420e8, #061d2abb 28%, transparent 47%, transparent 66%, #031826cb 86%, #02111bf2);
+  }
+  .briefing {
+    align-items: center;
+    justify-content: flex-start;
+    padding: max(11vh, calc(var(--top) + 56px)) var(--right) max(5vh, env(safe-area-inset-bottom)) var(--left);
+    text-align: center;
+  }
+  h1 { font-size: clamp(38px, min(12.6vw, 8.5vh), 88px); }
+  .lost h1 { font-size: clamp(32px, 10vw, 76px); }
+  .commands { margin-top: auto; padding-top: 16px; }
+  .options, .scores, .bindings { justify-content: center; }
+  .briefing .feat { justify-content: center; }
+}
+@media (max-width: 560px) {
+  .rapids { --edge: 14px; }
+  header { gap: 8px; font-size: var(--font-size-control); }
+  .status { padding-inline: 9px; }
+  .status > * + * { padding-left: 8px; margin-left: 8px; }
+  header span { gap: 4px; }
+  .progress { gap: 9px; font-size: var(--font-size-meta); }
+  .progress span { min-width: auto; }
+  .progress span:last-child { min-width: 4.6em; }
+  .commands { width: 100%; }
+  .options { gap: 10px; }
+  .launch { width: min(56vw, 222px); padding-inline: 12px; letter-spacing: .02em; gap: 6px; }
+  .secondary { padding-inline: 12px; gap: 4px; white-space: nowrap; }
+  .roster { gap: 8px; }
+  .roster button { font-size: var(--font-size-control); padding: 0 6px; gap: 10px; }
+  .roster svg { display: none; }
+  .instruments { font-size: var(--font-size-meta); }
+  .chapter { gap: 4px; }
+  .chapter i { width: 10px; }
+  .chapter i.current { width: 18px; }
+  .chapter span { margin-left: 4px; }
+  .briefing .feat { font-size: var(--font-size-meta); }
+  dd { font-size: var(--font-size-title); }
+  dl { padding-block: 8px; }
+  dl div + div { padding-left: 8px; }
+  dl div:not(:last-child) { padding-right: 8px; }
+}
+@media (max-width: 400px) {
+  .status svg { display: none; }
+  .scores { gap: 4px 10px; }
+  h1 { margin-block: 6px 10px; }
+}
+@media (max-width: 350px) {
+  .status { padding-inline: 6px; font-size: var(--font-size-meta); }
+  .status > * + * { margin-left: 6px; padding-left: 6px; }
+  .chapter .training { display: none; }
+  .launch { padding-inline: 8px; }
+  .launch svg:last-child { display: none; }
+  .roster button { gap: 6px; }
+  dl div + div { padding-left: 6px; }
+  dl div:not(:last-child) { padding-right: 6px; }
+}
 @media (max-width: 560px), (max-height: 380px) {
   .bonus {
-    left: max(var(--edge), env(safe-area-inset-left));
+    left: var(--left);
     transform: none;
     font-size: var(--font-size-control);
     padding: 5px 10px;
@@ -740,42 +912,28 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
     justify-content: center;
     row-gap: 0;
     text-align: center;
-    border-radius: 14px;
   }
-}
-@media (max-width: 560px) {
-  .options { gap: 12px; }
-  .launch { width: min(51vw, 208px); padding-inline: 14px; letter-spacing: .02em; gap: 6px; }
-  .secondary { padding-inline: 12px; gap: 4px; }
-  .roster { gap: 8px; }
-  .roster button { font-size: var(--font-size-control); padding: 0 6px; gap: 10px; }
-  .roster svg { display: none; }
-  .course span { padding: 0 6px; margin: 0; }
-  .course { gap: 6px; max-width: 300px; }
-  .instruments { font-size: var(--font-size-meta); }
-  .chapter { gap: 4px; }
-  .chapter i { width: 11px; }
-  dl { gap: 10px; }
-  dt { max-width: 6em; }
 }
 @media (max-height: 520px) {
-  .instruments { top: 96px; gap: 2px; }
+  .rapids { --top: max(8px, env(safe-area-inset-top)); }
+  section { padding-block: calc(var(--top) + 52px) max(12px, env(safe-area-inset-bottom)); }
+  h1 { margin-block: 6px 10px; }
+  .bindings { display: none; }
+  .briefing .feat { margin-top: 4px; }
+  .commands { margin-top: 14px; }
+  .scores { margin-bottom: 8px; }
+  .progress { margin-top: 0; }
+  .instruments { top: calc(var(--top) + 80px); gap: 2px; }
   .instruments :is(span, strong) { padding: 2px 6px; }
+  .itinerary { gap: 8px; }
+  .roster button { height: 52px; }
 }
 @media (max-height: 460px) {
-  .instruments { top: 84px; font-size: var(--font-size-meta); }
+  .instruments { top: calc(var(--top) + 76px); font-size: var(--font-size-meta); }
   .dial { transform: scale(.8); margin-block: -8px; }
-  header { margin-top: max(8px, env(safe-area-inset-top)); }
-  .rapids .itinerary { justify-content: flex-start; padding-top: 60px; }
-  .roster button { height: 52px; }
-  h1 { margin-block: 6px; }
+  dl { padding-block: 6px; }
 }
 @media (min-width: 540px) and (max-height: 520px) {
-  .rapids .itinerary {
-    justify-content: safe center;
-    gap: 8px;
-    padding: 60px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-  }
   .roster { grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .roster button { gap: 5px; padding: 0 4px; font-size: var(--font-size-control); }
   .roster b { font-size: var(--font-size-title); }

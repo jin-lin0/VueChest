@@ -391,6 +391,56 @@ it('切到后台不消耗帧，回到前台不自动开船或计入暂停时长'
   expect(renderer.render.mock.lastCall![4]).toBe(0)
 })
 
+it.each(['Enter', 'Escape'])('暂停时空格和长按都不继续，%s 可以恢复', async resume => {
+  await launch()
+  tick(100)
+  tick(200)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))
+  await nextTick()
+  expect(root.querySelector('.paused')).toBeTruthy()
+  const resumeButton = root.querySelector<HTMLButtonElement>('.launch')!
+  for (const target of [document.body, resumeButton]) {
+    target.focus()
+    for (const repeat of [false, true]) {
+      const event = new KeyboardEvent('keydown', { key: ' ', code: 'Space', repeat, bubbles: true, cancelable: true })
+      target.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    }
+    target.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true }))
+    await nextTick()
+    expect(root.querySelector('.paused')).toBeTruthy()
+    expect(frames.size).toBe(0)
+  }
+  resumeButton.blur()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: resume }))
+  await nextTick()
+  expect(root.querySelector('.running')).toBeTruthy()
+  expect(frames.size).toBe(1)
+})
+
+it('滑雪失焦暂停后，空格不会继续或带入动作，点击继续后仍能用空格转体', async () => {
+  await click('.practice')
+  await click('.roster button:nth-child(6)')
+  await launch()
+  tick(100)
+  window.dispatchEvent(new Event('blur'))
+  await nextTick()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space' }))
+  await nextTick()
+  expect(root.querySelector('.paused')).toBeTruthy()
+  const steps = vi.spyOn(Run.prototype, 'step')
+  await launch()
+  tick(5000)
+  tick(5020)
+  expect(steps.mock.lastCall![1].size).toBe(0)
+  const press = new KeyboardEvent('keydown', { key: ' ', code: 'Space' })
+  Object.defineProperty(press, 'timeStamp', { value: 5022 })
+  window.dispatchEvent(press)
+  tick(5040)
+  expect(steps.mock.lastCall![1].has('Space')).toBe(true)
+})
+
 function sendRecording(index: number, recording = replays[index], hz?: number, stopAtFinish = false) {
   let next = 0
   let held = new Set<Direction>()

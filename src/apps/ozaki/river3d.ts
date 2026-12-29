@@ -118,6 +118,7 @@ export class RiverScene {
 
     const camera = this.camera
     const portrait = clamp(1.2 - camera.aspect, 0, 0.9)
+    const reveal = intro * THREE.MathUtils.smoothstep(camera.aspect, .92, 1.7)
     const motion = reducedMotion ? 0 : 1
     const eye = 0.235 + intro * 0.55
     const shake = impact * Math.sin(run.seconds * 34) * motion
@@ -125,10 +126,10 @@ export class RiverScene {
     const crest = reducedMotion ? .12+.76*Math.max(0,standingWave(x,d+1.7),standingWave(x,d),standingWave(x,d-1.7)) : 0
     const rise = reducedMotion ? crest + Math.max(0,run.y-crest)*flight : heave * (.79+.08*flight)
     const height = 1.30 + intro * 0.16 + lift + rise + shake * .049
-    camera.position.set(x + Math.sin(yaw) * eye - intro * 0.18, height, -d + Math.cos(yaw) * eye)
+    camera.position.set(x + Math.sin(yaw) * eye - reveal * 0.18, height, -d + Math.cos(yaw) * eye)
     camera.rotation.set(
-      -0.092 - portrait * 0.028 + (reducedMotion ? .042 : boat.rotation.x * .32),
-      yaw - steer * 0.098 + intro * (0.26 - portrait * 0.27),
+      -0.092 - portrait * 0.028 - reveal * .065 + (reducedMotion ? .042 : boat.rotation.x * .32),
+      yaw - steer * 0.098 + reveal * .32,
       motion * (-steer * 0.0245 + boat.rotation.z * 0.22 + shake * 0.019), 'YXZ',
     )
     const fov = 67 + portrait * 28 + motion * (Math.max(0, run.speed - 11) * 0.31 + current * 1.3)
