@@ -28,6 +28,8 @@ vi.mock('../river3d', () => ({
 let app: App
 let root: HTMLDivElement
 let motionPreference: MediaQueryList
+let touchPreference: MediaQueryList
+let portraitPreference: MediaQueryList
 const frames = new Map<number, FrameRequestCallback>()
 const finish = vi.fn()
 const exit = vi.fn()
@@ -47,6 +49,47 @@ function key(type: 'keydown' | 'keyup', direction: Direction, time = frameTime) 
   window.dispatchEvent(event)
 }
 
+function mobilePad() {
+  const joystick = root.querySelector<HTMLButtonElement>('.joystick')!
+  const action = root.querySelector<HTMLButtonElement>('.mobile-action.primary')!
+  const stance = root.querySelector<HTMLButtonElement>('.stance')
+  const trick = root.querySelector<HTMLButtonElement>('.trick')
+  const rail = joystick.classList.contains('rail')
+  const buttons: [Direction, HTMLButtonElement][] = [[rail ? 'ArrowUp' : 'Space', action]]
+  if (stance) buttons.push(['ArrowDown', stance])
+  if (trick) buttons.push(['Space', trick])
+  joystick.setPointerCapture = vi.fn()
+  for (const [, button] of buttons) button.setPointerCapture = vi.fn()
+  vi.spyOn(joystick, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 500, 140, 140))
+  function pointer(target: HTMLElement, type: string, id: number, at: number, dx = 0, dy = 0) {
+    const event = new PointerEvent(type, { pointerId: id, pointerType: 'touch', button: 0 })
+    Object.defineProperties(event, {
+      clientX: { value: 90 + dx }, clientY: { value: 570 + dy }, timeStamp: { value: at },
+    })
+    target.dispatchEvent(event)
+  }
+  let dragging = false
+  let pressed = new Set<Direction>()
+  function apply(keys: ReadonlySet<Direction>, at: number) {
+    const horizontal = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'))
+    const vertical = rail ? 0 : Number(keys.has('ArrowDown')) - Number(keys.has('ArrowUp'))
+    const moving = !!(horizontal || vertical)
+    if (moving || dragging) {
+      pointer(joystick, !moving ? 'pointerup' : dragging ? 'pointermove' : 'pointerdown', 9, at, horizontal * 50, vertical * 50)
+      dragging = moving
+    }
+    buttons.forEach(([key, button], index) => {
+      if (pressed.has(key) !== keys.has(key)) pointer(button, keys.has(key) ? 'pointerdown' : 'pointerup', 4 + index, at)
+    })
+    pressed = new Set(keys)
+  }
+  return { joystick, action, stance, trick, pointer, apply }
+}
+
+function changeMedia(media: MediaQueryList, matches: boolean) {
+  media.dispatchEvent(Object.assign(new Event('change'), { matches }))
+}
+
 async function launch() {
   await Promise.resolve()
   await nextTick()
@@ -61,7 +104,14 @@ beforeEach(() => {
   vi.clearAllMocks()
   frameTime = 0
   motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
-  vi.spyOn(window, 'matchMedia').mockReturnValue(motionPreference)
+  touchPreference = window.matchMedia('(any-pointer: coarse)')
+  portraitPreference = window.matchMedia('(orientation: portrait)')
+  Object.defineProperty(touchPreference, 'matches', { value: true })
+  vi.spyOn(window, 'matchMedia').mockImplementation(query => {
+    if (query.includes('any-pointer')) return touchPreference
+    if (query.includes('orientation')) return portraitPreference
+    return motionPreference
+  })
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
     frames.set(++nextId, fn)
     return nextId
@@ -218,18 +268,12 @@ it('帧间隔不均时按发生时刻处理短按，补算和插值都与逐步�
 it('两帧之间的触控按下和取消只作用于对应的步，暂停不保留待处理的按键', async () => {
   await launch()
   tick(100)
-  const button = root.querySelector<HTMLButtonElement>('[aria-label="向右"]')!
-  button.setPointerCapture = vi.fn()
-  const pointer = (type: string, time: number) => {
-    const event = new PointerEvent(type, { pointerId: 9, button: 0 })
-    Object.defineProperty(event, 'timeStamp', { value: time })
-    button.dispatchEvent(event)
-  }
+  const { joystick, pointer } = mobilePad()
   const steps = vi.spyOn(Run.prototype, 'step')
-  pointer('pointerdown', 120)
-  pointer('pointercancel', 150)
+  pointer(joystick, 'pointerdown', 9, 120, 50)
+  pointer(joystick, 'pointercancel', 9, 150)
   tick(180)
-  expect(steps.mock.calls.map(([, held]) => held.has('ArrowRight'))).toEqual([false, true, true, false])
+  expect(steps.mock.calls.map(([, , stick]) => stick?.x)).toEqual([0, 1, 1, 0])
   key('keydown', 'ArrowLeft', 185)
   window.dispatchEvent(new Event('blur'))
   await nextTick()
@@ -389,6 +433,34 @@ it('同一画布连续完成八项，切换时保留静音，完成后回到起�
   }
   expect(root.textContent).toContain('开始漂流')
   expect(renderer.dispose).not.toHaveBeenCalled()
+})
+
+it('八项连续用摇杆和动作键完成险线，与相同指令的固定步进结果一致', async () => {
+  const recordings = [riskReplays[0], rollReplays[1], spotReplays[2], railReplay, archReplay, carveReplay, lockReplay, riskReplays[7]]
+  for (const [stage, recording] of recordings.entries()) {
+    await launch()
+    const reference = new Run(stage as Run['stage'])
+    reference.start()
+    const { apply, joystick, action } = mobilePad()
+    expect(root.querySelectorAll('.mobile-controls button')).toHaveLength([3, 5, 6].includes(stage) ? 4 : 2)
+    expect(joystick.classList.contains('rail')).toBe([0, 3, 5, 6].includes(stage))
+    expect(joystick.querySelector('.joystick-knob')?.getAttribute('style')).toContain('translate(0px, 0px)')
+    expect(action.classList.contains('active')).toBe(false)
+    tick(frameTime + 100)
+    for (const keys of recording) {
+      const start = frameTime
+      apply(keys, start)
+      for (let step = 0; step < 12; step++) reference.step(1 / 60, keys)
+      for (const delta of [27, 94, 122, 200]) tick(start + delta)
+      if (reference.phase !== 'running') break
+    }
+    await nextTick()
+    expect(reference.phase).toBe('won')
+    expect(finish).toHaveBeenCalledTimes(stage + 1)
+    expect(finish.mock.lastCall![0]).toEqual(reference)
+    expect(root.querySelector('.mobile-controls')).toBeNull()
+    await click('.launch')
+  }
 })
 
 it.each([30,144,undefined])('%s Hz 及不规则帧间隔下八项险线与固定步进同分，每关只有一条帧循环', async hz => {
@@ -662,33 +734,30 @@ it('冲浪试练能连续甩尾、穿筒，试练成绩独立', async () => {
   expect(finish).not.toHaveBeenCalled()
 })
 
-it('触控抓板时按键保持捕获，松手提示和落板奖励都出现在本次腾跃', async () => {
+it('冲浪时姿态键由下蹲变成抓板，松手提示和落板奖励都出现在本次腾跃', async () => {
   await click('.practice')
   await click('.roster button:nth-child(4)')
   await launch()
-  const button = root.querySelector<HTMLButtonElement>('[aria-label="下蹲"]')!
-  button.setPointerCapture = vi.fn()
-  function send(direction: Direction, down: boolean, time: number) {
-    if (direction!=='ArrowDown') return key(down ? 'keydown' : 'keyup',direction,time)
-    expect(button.getAttribute('aria-label')).toBe(down ? '抓板' : '松手')
-    const event = new PointerEvent(down ? 'pointerdown' : 'pointerup',{pointerId:4,button:0})
-    Object.defineProperty(event,'timeStamp',{value:time})
-    button.dispatchEvent(event)
-  }
+  const { joystick, stance, trick, apply } = mobilePad()
+  const down = stance!
+  expect(down.textContent).toBe('下蹲')
   let held = new Set<Direction>()
   tick(100)
   for (let i=0;i<16;i++) {
     const current = railReplay[i], at = 100+i*200
-    for (const k of held) if (!current.has(k)) send(k,false,at)
-    for (const k of current) if (!held.has(k)) send(k,true,at)
+    if (held.has('ArrowDown') !== current.has('ArrowDown')) {
+      expect(down.textContent).toBe(current.has('ArrowDown') ? '抓板' : '松手')
+    }
+    apply(current, at)
     for (const step of [37,92,163,200]) {
       tick(at+step)
       await nextTick()
     }
     held = current
   }
-  expect(button.setPointerCapture).toHaveBeenCalledWith(4)
-  expect(button.getAttribute('aria-label')).toBe('下蹲')
+  expect(joystick.setPointerCapture).toHaveBeenCalledWith(9)
+  expect(trick!.setPointerCapture).toHaveBeenCalledWith(6)
+  expect(down.textContent).toBe('下蹲')
   expect(root.querySelector('.bonus')?.textContent).toContain('抓板甩尾')
   expect(finish).not.toHaveBeenCalled()
 })
@@ -713,36 +782,144 @@ it('滑雪试练的空格转体和抱板在不均匀帧间隔下能连续完成'
   expect(finish).not.toHaveBeenCalled()
 })
 
-it('双指转向和压刃时各自捕获触点，松刃后下键恢复抱板', async () => {
+it('滑雪一边转向一边压刃，松刃后姿态键恢复抱板', async () => {
   await click('.practice')
   await click('.roster button:nth-child(6)')
   await launch()
-  const controls = Array.from(root.querySelectorAll<HTMLButtonElement>('.controls button'))
-  for (const button of controls) button.setPointerCapture = vi.fn()
-  const down = controls[3]
-  const keys: Direction[] = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space']
+  const { joystick, apply, stance } = mobilePad()
+  const down = stance!
   let held = new Set<Direction>()
   tick(100)
   for (let i=0;i<21;i++) {
     const current = carveReplay[i], at = 100+i*200
-    for (const [index,k] of keys.entries()) {
-      if (held.has(k)===current.has(k)) continue
-      if (k==='ArrowDown') expect(down.getAttribute('aria-label')).toBe(current.has(k) ? '压刃' : '松刃')
-      const event = new PointerEvent(current.has(k) ? 'pointerdown' : 'pointerup',{pointerId:index+1,button:0})
-      Object.defineProperty(event,'timeStamp',{value:at})
-      controls[index].dispatchEvent(event)
+    if (held.has('ArrowDown') !== current.has('ArrowDown')) {
+      expect(down.textContent).toBe(current.has('ArrowDown') ? '压刃' : '松刃')
     }
+    apply(current, at)
     for (const step of [29,87,149,200]) {
       tick(at+step)
       await nextTick()
     }
     held = current
   }
-  expect(controls[1].setPointerCapture).toHaveBeenCalledWith(2)
-  expect(down.setPointerCapture).toHaveBeenCalledWith(4)
-  expect(down.getAttribute('aria-label')).toBe('抱板')
+  expect(joystick.setPointerCapture).toHaveBeenCalledWith(9)
+  expect(down.textContent).toBe('抱板')
   expect(root.querySelector('.bonus')?.textContent).toContain('压刃穿心')
   expect(finish).not.toHaveBeenCalled()
+})
+
+it('漂流上推不冲桨，斜推只转向，回中、拖出边界和松手不触发动作', async () => {
+  await launch()
+  const { joystick, pointer, action } = mobilePad()
+  expect(joystick.querySelector('.joystick-up, .joystick-down')).toBeNull()
+  expect(action.textContent).toBe('冲桨')
+  const knob = joystick.querySelector<HTMLElement>('.joystick-knob')!
+  const steps = vi.spyOn(Run.prototype, 'step')
+  pointer(joystick, 'pointerdown', 9, 100, 0, -50)
+  tick(100)
+  tick(120)
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(), { x: 0, y: 0 }])
+  expect(joystick.setPointerCapture).toHaveBeenCalledWith(9)
+  pointer(joystick, 'pointermove', 9, 125, -46, -46)
+  tick(140)
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(), { x: -1, y: 0 }])
+  pointer(joystick, 'pointermove', 9, 141, 0, 55)
+  tick(160)
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(), { x: 0, y: 0 }])
+  pointer(joystick, 'pointermove', 9, 163, 300)
+  tick(185)
+  await nextTick()
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(), { x: 1, y: 0 }])
+  expect(knob.style.transform).toBe('translate(42px, 0px)')
+  pointer(joystick, 'pointerup', 9, 190)
+  tick(220)
+  await nextTick()
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(), { x: 0, y: 0 }])
+  expect(knob.style.transform).toBe('translate(0px, 0px)')
+  expect(joystick.getBoundingClientRect).toHaveBeenCalledOnce()
+})
+
+it('双指同时转向和冲桨，摇杆忽略其他触点，丢失捕获不松开动作键', async () => {
+  await launch()
+  const { joystick, action, pointer } = mobilePad()
+  const steps = vi.spyOn(Run.prototype, 'step')
+  tick(100)
+  pointer(joystick, 'pointerdown', 9, 101, -42)
+  pointer(action, 'pointerdown', 4, 105)
+  pointer(joystick, 'pointerdown', 5, 110, 40)
+  pointer(joystick, 'pointermove', 5, 112, 42)
+  pointer(joystick, 'pointerup', 5, 114)
+  tick(135)
+  await nextTick()
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(['ArrowUp']), { x: -1, y: 0 }])
+  expect(joystick.setPointerCapture).toHaveBeenCalledExactlyOnceWith(9)
+  expect(action.setPointerCapture).toHaveBeenCalledExactlyOnceWith(4)
+  expect(joystick.querySelector('.joystick-left.active')).toBeTruthy()
+  pointer(joystick, 'lostpointercapture', 9, 139)
+  pointer(joystick, 'pointermove', 9, 141, 42)
+  tick(175)
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(['ArrowUp']), { x: 0, y: 0 }])
+  pointer(action, 'pointercancel', 4, 177)
+  tick(205)
+  expect(steps.mock.lastCall?.[1].size).toBe(0)
+})
+
+it('双轴摇杆有独立死区，支持微调和斜推，回中保留键盘输入', async () => {
+  await click('.practice')
+  await click('.roster button:nth-child(5)')
+  await launch()
+  const { joystick, pointer } = mobilePad()
+  const steps = vi.spyOn(Run.prototype, 'step')
+  tick(100)
+  pointer(joystick, 'pointerdown', 9, 105, 7, 8)
+  tick(125)
+  expect(steps.mock.lastCall?.[2]).toEqual({ x: 0, y: 0 })
+  pointer(joystick, 'pointermove', 9, 130, 21, 0)
+  tick(155)
+  expect(steps.mock.lastCall?.[2]?.x).toBeCloseTo(.375)
+  pointer(joystick, 'pointermove', 9, 156, 21, 6)
+  tick(175)
+  expect(steps.mock.lastCall?.[2]?.x).toBeLessThan(.4)
+  expect(steps.mock.lastCall?.[2]?.y).toBe(0)
+  pointer(joystick, 'pointermove', 9, 178, 36, 23)
+  pointer(joystick, 'pointermove', 9, 185, 46, 46)
+  tick(220)
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(), { x: 1, y: -1 }])
+  key('keydown', 'ArrowRight', 225)
+  pointer(joystick, 'pointermove', 9, 231, 3, 2)
+  tick(270)
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(['ArrowRight']), { x: 0, y: 0 }])
+})
+
+it.each(['暂停', '旋转屏幕', '切回桌面'])('%s 时释放双指触控，恢复后没有残留输入', async mode => {
+  await launch()
+  const { joystick, action, pointer } = mobilePad()
+  const steps = vi.spyOn(Run.prototype, 'step')
+  tick(100)
+  pointer(joystick, 'pointerdown', 9, 105, 45)
+  pointer(action, 'pointerdown', 4, 107)
+  tick(150)
+  if (mode === '暂停') await click('[aria-label="暂停"]')
+  else if (mode === '旋转屏幕') changeMedia(portraitPreference, !portraitPreference.matches)
+  else changeMedia(touchPreference, false)
+  await nextTick()
+  expect(root.querySelector('.paused')).toBeTruthy()
+  expect(root.querySelector('.mobile-controls')).toBeNull()
+  expect(!!root.querySelector('.bindings')).toBe(mode === '切回桌面')
+  await launch()
+  tick(1000)
+  tick(1040)
+  expect(steps.mock.lastCall?.slice(1)).toEqual([new Set(), { x: 0, y: 0 }])
+  if (mode === '切回桌面') {
+    expect(root.querySelector('.joystick')).toBeNull()
+    key('keydown', 'ArrowLeft', 1043)
+  } else {
+    const fresh = mobilePad()
+    fresh.pointer(fresh.joystick, 'pointerdown', 11, 1043, -46)
+  }
+  tick(1080)
+  expect(steps.mock.lastCall?.slice(1)).toEqual(mode === '切回桌面'
+    ? [new Set(['ArrowLeft']), { x: 0, y: 0 }] : [new Set(), { x: -1, y: 0 }])
 })
 
 it('不规则刷新间隔下能用键盘完成九次压刃和三次转体，不写入正式进度', async () => {
@@ -772,26 +949,18 @@ it.each([1,2] as const)('跳伞 %i 触控松开后能定点踩靶，试练不写
   await click('.practice')
   await click('.roster button:nth-child('+(stage+1)+')')
   await launch()
-  const controls = Array.from(root.querySelectorAll<HTMLButtonElement>('.controls button'))
-  for (const button of controls) button.setPointerCapture = vi.fn()
-  const keys: Direction[] = ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space']
-  let held = new Set<Direction>()
+  const { apply } = mobilePad()
   let prompted = false
   tick(100)
   for (const [i,current] of spotReplays[stage].entries()) {
     const at = 100+i*200
-    for (const [index,k] of keys.entries()) {
-      if (held.has(k)===current.has(k)) continue
-      const event = new PointerEvent(current.has(k) ? 'pointerdown' : 'pointerup',{pointerId:index+1,button:0})
-      Object.defineProperty(event,'timeStamp',{value:at})
-      controls[index].dispatchEvent(event)
-    }
+    apply(current, at)
     for (const step of [29,87,149,200]) {
       tick(at+step)
       await nextTick()
+      expect(root.querySelector('.instruments')?.textContent ?? '').not.toContain('空格')
       if (root.textContent?.includes('松开 · 踩靶')) prompted = true
     }
-    held = current
     if (root.querySelector('.won')) break
   }
   expect(prompted).toBe(true)

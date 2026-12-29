@@ -33,7 +33,7 @@ export function canBrakeTwist(run: Run) {
 function twist(run: Run, dt: number, side: number, action: boolean) {
   if (action && canTwist(run)) {
     run.twistState = 'turning'
-    run.spinTarget = 360*(side || Math.sign(run.lean) || 1)
+    run.spinTarget = 360*(Math.sign(side) || Math.sign(run.lean) || 1)
   }
   if (run.twistState === 'turning') {
     if (!run.holdingAction || Math.abs(run.twist) > diveTwist.limit) {

@@ -23,7 +23,7 @@ function roll(run: Run, dt: number, side: number, action: boolean) {
   if (action && run.canRoll) {
     run.roll = 'turning'
     const target = run.chapter.marks[run.nextGate]
-    run.spinTarget += 360*(side || Math.sign(target.x-run.x) || 1)
+    run.spinTarget += 360*(Math.sign(side) || Math.sign(target.x-run.x) || 1)
   }
   if (run.roll==='turning' && (!run.holdingAction || run.rollAngle>barrelRoll.limit)) {
     run.arrestRoll(!run.holdingAction)
@@ -394,11 +394,11 @@ function loadEdge(run: Run, dt: number, side: number, down: boolean, jumping: bo
     if (run.carve!=='idle') run.carve = 'missed'
   } else if (run.carve==='holding') {
     if (!down) run.carve = timing==='release' ? 'released' : 'missed'
-    else if (side!==run.carveSide) run.carve = 'missed'
+    else if (Math.sign(side)!==run.carveSide) run.carve = 'missed'
   } else if (down && !run.downHeld) {
     if (timing==='press' && side) {
       run.carve = 'holding'
-      run.carveSide = side
+      run.carveSide = Math.sign(side)
     } else if (run.carve==='released') run.carve = 'missed'
   }
   run.downHeld = down
@@ -463,7 +463,7 @@ export function ski(run: Run, dt: number, side: number, jump: boolean, grab: boo
     run.vertical = takeoff(run.speed, slope)
     run.cooldown = 1
     if (spin) {
-      const direction = side || Math.sign(run.lean) || 1
+      const direction = Math.sign(side) || Math.sign(run.lean) || 1
       run.spin = direction*skiSpin.open
       run.spinTarget += direction*360
     }

@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, triggerRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronLeft, Flag, MountainSnow, Pause,
-  Play, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Waves, Wind, Snowflake, Mountain, Cloud, Sunrise, Anchor, X, Compass,
+  ArrowRight, ChevronLeft, Flag, MountainSnow, Pause,
+  Play, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Waves, Wind, Snowflake, Mountain, Cloud, Sunrise, X, Compass,
 } from '@lucide/vue'
+import { useMediaQuery } from '@/composables/useMediaQuery'
+import TouchControls from './TouchControls.vue'
+import { InputBuffer, type Stick } from './controls'
 import { RiverAudio } from './audio'
 import {
   formatTime, maxHull, rapids, Run, stages, type Direction,
@@ -28,7 +31,9 @@ const chapter = computed(() => run.value.chapter)
 const won = computed(() => run.value.phase === 'won')
 const last = computed(() => run.value.stage === stages.length - 1)
 const totals = computed(() => advance(checkpoint.value, run.value))
-const hud = computed(() => instrument(run.value))
+const touchControls = useMediaQuery('(any-pointer: coarse), (max-width: 760px)')
+const portrait = useMediaQuery('(orientation: portrait)')
+const hud = computed(() => instrument(run.value, touchControls.value))
 const icons = [Waves, Cloud, Mountain, Waves, Wind, Snowflake, Mountain, Sunrise]
 const distance = computed(() => run.value.stage === 6 ? '24 点' : chapter.value.length + ' m')
 const title = computed(() => {
@@ -51,17 +56,11 @@ const playing = computed(() => run.value.phase === 'running')
 const ready = computed(() => run.value.phase === 'ready')
 const paused = computed(() => run.value.phase === 'paused')
 const buttons = [
-  ['ArrowLeft', '←', ArrowLeft], ['ArrowRight', '→', ArrowRight], ['ArrowUp', '↑', ArrowUp],
-  ['ArrowDown', '↓', ArrowDown], ['Space', '空格', Anchor],
+  ['ArrowLeft', '←'], ['ArrowRight', '→'], ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['Space', '空格'],
 ] as const
-const directions = computed(() => buttons.filter(([key]) => chapter.value.buttons[key]))
-function controlLabel(key: Direction) {
-  return key === hud.value.prompt && hud.value.action ? hud.value.action : chapter.value.buttons[key]
-}
-const held = shallowReactive(new Map<string | number, Direction>())
-const keys = computed(() => new Set(held.values()))
-const changes: { at: number; keys: ReadonlySet<Direction> }[] = []
-let stepKeys: ReadonlySet<Direction> = keys.value
+const directions = computed(() => buttons.filter(([key]) => chapter.value.controls.labels[key]))
+const inputs = new InputBuffer()
+const keys = shallowRef(inputs.keys)
 const audio = new RiverAudio()
 const motion = new BoatMotion()
 const step = 1 / 60
@@ -78,18 +77,19 @@ let endingUntil = 0
 let reducedMotion = false
 
 function input(event: KeyboardEvent | PointerEvent, direction?: Direction) {
+  if (!playing.value) return
   const id = 'pointerId' in event ? event.pointerId : event.key
-  if (!playing.value || held.get(id) === direction) return
-  if (direction) held.set(id, direction)
-  else held.delete(id)
-  // 按钮立即亮起。每次变化留下当时的组合，保留两帧之间的短按。
-  changes.push({ at: event.timeStamp, keys: keys.value })
+  inputs.key(event.timeStamp, id, direction)
+  keys.value = inputs.keys
+}
+
+function steer(event: PointerEvent, stick: Stick) {
+  if (playing.value) inputs.steer(event.timeStamp, stick)
 }
 
 function clearInput() {
-  held.clear()
-  changes.length = 0
-  stepKeys = keys.value
+  inputs.clear()
+  keys.value = inputs.keys
 }
 
 function draw(delta = 0) {
@@ -134,17 +134,9 @@ function frame(now: number) {
     while (remainder >= step - epsilon && current.phase === 'running') {
       // 按每一步结束的时刻取输入。落在边界上的变化从下一步生效。
       const end = now - (remainder - step) * 1000
-      let taps: Set<Direction> | undefined
-      while (changes.length && changes[0].at < end - epsilon * 1000) {
-        const next = changes.shift()!.keys
-        // 按下和松开可能落在同一个物理步。短按至少生效一步，下一步仍按真实松开状态处理。
-        for (const key of next) {
-          if (!stepKeys.has(key)) (taps ??= new Set()).add(key)
-        }
-        stepKeys = next
-      }
+      const sample = inputs.sample(end - epsilon * 1000)
       motion.capture(current)
-      const effect = current.step(step, taps ? new Set([...stepKeys, ...taps]) : stepKeys)
+      const effect = current.step(step, sample.keys, sample.stick)
       if (effect) audio.effect(effect)
       remainder = Math.max(0, remainder - step)
     }
@@ -284,12 +276,9 @@ function keyUp(event: KeyboardEvent) {
   input(event)
 }
 
-function press(event: PointerEvent, direction: Direction) {
-  if (event.button !== 0) return
-  const control = event.currentTarget as HTMLButtonElement
-  control.setPointerCapture(event.pointerId)
-  input(event, direction)
-}
+watch([touchControls, portrait], (_current, [wasTouch]) => {
+  if (wasTouch) pause()
+})
 
 function visibilityChanged() {
   if (document.hidden) pause()
@@ -387,8 +376,11 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="run.immunity > 1.25" class="impact" />
       <strong v-if="run.bonusTime > 0" class="bonus">
-        <Flag v-if="!run.bonusLabel" /><span v-else>{{ run.bonusLabel }}</span> +{{ run.bonusValue }}
-        <small v-if="run.bonusLabel && run.streak > 1">{{ run.streak }} 连</small>
+        <Flag v-if="!run.bonusLabel" /><span v-else>{{ run.bonusLabel }}</span>
+        <span class="points">
+          +{{ run.bonusValue }}
+          <small v-if="run.bonusLabel && run.streak > 1">{{ run.streak }} 连</small>
+        </span>
       </strong>
       <div class="instruments" :class="{ urgent: hud.alert, now: hud.active }">
         <template v-if="hud.dial">
@@ -402,21 +394,11 @@ onBeforeUnmount(() => {
         <strong v-if="hud.cue">{{ hud.cue }}</strong>
         <span v-if="hud.line && !hud.alert" class="feat">{{ hud.line }}</span>
       </div>
-      <div class="controls">
-        <button
-          v-for="[direction, , icon] in directions" :key="direction"
-          :aria-label="controlLabel(direction)"
-          :class="{ active: keys.has(direction), prompt: hud.active && direction === hud.prompt }"
-          @pointerdown.prevent="press($event, direction)"
-          @pointerup="input($event)"
-          @pointercancel="input($event)"
-          @lostpointercapture="input($event)"
-          @contextmenu.prevent
-        >
-          <component :is="icon" v-if="direction !== 'Space'" />
-          <span v-if="!direction.endsWith('Left') && !direction.endsWith('Right')">{{ controlLabel(direction) }}</span>
-        </button>
-      </div>
+      <TouchControls
+        v-if="touchControls" :stage="run.stage" :pressed="keys"
+        :prompt="hud.prompt" :action="hud.action" :active="hud.active"
+        @steer="steer" @action="input"
+      />
     </template>
 
     <section v-else-if="choosing" class="itinerary" aria-label="单项试练">
@@ -472,10 +454,10 @@ onBeforeUnmount(() => {
         <button v-if="!paused" class="secondary practice" :disabled="loading" @click="choosing = true"><Compass :size="18" />单项试练</button>
         <button v-else class="secondary" @click="select(run.stage, practice)"><RotateCcw :size="17" />重试本关</button>
       </div>
-      <div v-if="ready || paused" class="bindings">
+      <div v-if="!touchControls && (ready || paused)" class="bindings">
         <kbd>←</kbd><kbd>→</kbd> {{ run.stage === 6 ? '横移' : '转向' }}
         <template v-for="[direction, label] in directions.slice(2)" :key="direction">
-          <kbd>{{ label }}</kbd> {{ chapter.buttons[direction] }}
+          <kbd>{{ label }}</kbd> {{ chapter.controls.labels[direction] }}
         </template>
         <kbd>Esc</kbd> 暂停
       </div>
@@ -658,33 +640,12 @@ kbd:nth-child(n+3) { margin-left: 10px; }
   background: #083345db;
   color: var(--gold);
   font-size: var(--font-size-heading);
+  pointer-events: none;
 }
-.bonus { white-space: nowrap; pointer-events: none; }
+.points { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .bonus small { font-size: var(--font-size-meta); color: #9af6ce; }
 .feat { color: var(--gold); }
 button:disabled { cursor: wait; opacity: .7; }
-.controls { display: none; }
-@media (any-pointer: coarse), (max-width: 760px) {
-  .bindings { display: none; }
-  .controls {
-    position: absolute;
-    display: flex;
-    gap: 10px;
-    left: max(var(--edge), env(safe-area-inset-left));
-    right: max(var(--edge), env(safe-area-inset-right));
-    bottom: max(var(--edge), env(safe-area-inset-bottom));
-    touch-action: none;
-  }
-  .controls button {
-    width: clamp(44px, 14vmin, 78px);
-    height: auto;
-    aspect-ratio: 1;
-    touch-action: none;
-  }
-  .controls button:nth-child(3) { margin-left: auto; }
-  .controls button:nth-child(n+3) { flex-direction: column; gap: 0; font-size: var(--font-size-meta); }
-  .controls .active { background: var(--gold); color: #153744; }
-}
 @media (orientation: portrait) {
   .ready::before { background: linear-gradient(#061e2ec2, #05263675 46%, transparent 66%); }
   .ready section { padding: max(14vh, 86px) 12px 20px; justify-content: flex-start; align-items: center; }
@@ -768,7 +729,20 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
 .dial i { width: 10px; height: 10px; background: var(--gold); box-shadow: 0 0 6px #070e1a; }
 .dial.aligned::before { background: #41c89a94; }
 .dial.aligned i { background: white; }
-.controls .prompt { border: 2px solid var(--gold); }
+@media (max-width: 560px), (max-height: 380px) {
+  .bonus {
+    left: max(var(--edge), env(safe-area-inset-left));
+    transform: none;
+    font-size: var(--font-size-control);
+    padding: 5px 10px;
+    max-width: 46%;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 0;
+    text-align: center;
+    border-radius: 14px;
+  }
+}
 @media (max-width: 560px) {
   .options { gap: 12px; }
   .launch { width: min(51vw, 208px); padding-inline: 14px; letter-spacing: .02em; gap: 6px; }
@@ -778,21 +752,46 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
   .roster svg { display: none; }
   .course span { padding: 0 6px; margin: 0; }
   .course { gap: 6px; max-width: 300px; }
-  .controls { gap: 5px; }
-  .bonus { left: var(--edge); transform: none; font-size: var(--font-size-control); padding: 5px 10px; }
   .instruments { font-size: var(--font-size-meta); }
   .chapter { gap: 4px; }
   .chapter i { width: 11px; }
   dl { gap: 10px; }
   dt { max-width: 6em; }
 }
-@media (max-height: 460px) {
-  .instruments { top: 84px; font-size: var(--font-size-meta); gap: 2px; }
+@media (max-height: 520px) {
+  .instruments { top: 96px; gap: 2px; }
   .instruments :is(span, strong) { padding: 2px 6px; }
+}
+@media (max-height: 460px) {
+  .instruments { top: 84px; font-size: var(--font-size-meta); }
   .dial { transform: scale(.8); margin-block: -8px; }
-  header { margin-top: 8px; }
+  header { margin-top: max(8px, env(safe-area-inset-top)); }
   .rapids .itinerary { justify-content: flex-start; padding-top: 60px; }
   .roster button { height: 52px; }
   h1 { margin-block: 6px; }
+}
+@media (min-width: 540px) and (max-height: 520px) {
+  .rapids .itinerary {
+    justify-content: safe center;
+    gap: 8px;
+    padding: 60px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+  .roster { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .roster button { gap: 5px; padding: 0 4px; font-size: var(--font-size-control); }
+  .roster b { font-size: var(--font-size-title); }
+  .roster svg { display: none; }
+}
+@media (max-height: 380px) {
+  .instruments:has(.dial) { grid-template-columns: auto auto; align-items: center; }
+  .instruments .dial { grid-row: 1 / span 5; margin: -8px; }
+}
+@media (max-height: 360px) {
+  .instruments:has(.track):not(:has(.dial)) {
+    grid-template-columns: auto auto;
+    column-gap: 6px;
+    align-items: center;
+  }
+  .instruments:not(:has(.dial)) .track { grid-column: 1; grid-row: 2; }
+  .instruments:has(.track):not(:has(.dial)) :is(strong, .feat) { grid-column: 2; }
 }
 </style>

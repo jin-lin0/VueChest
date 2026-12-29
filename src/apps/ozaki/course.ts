@@ -1,4 +1,5 @@
 import { descend, ride, glide, ski, climb } from './physics'
+import { center, command, type Command, type Stick } from './controls'
 import { arches } from './arches'
 import { canLaunch, nextShoulder, tubeAt, tubeLength } from './surf'
 import { approach, archFlight, barrelRoll, barrelWidth, carve, clamp, dyno, feats, foamLine, gates, heelTarget, landings, lockOff, riskLines, skiCenter, skiFloor, skiHalfWidth, stages, waveRamps, type Direction, type Effect, type Phase, type Stage } from './routes'
@@ -6,9 +7,9 @@ import { approach, archFlight, barrelRoll, barrelWidth, carve, clamp, dyno, feat
 export { clamp, distance, gateRadius, gates, stages, type Direction, type Effect, type Phase } from './routes'
 export const maxHull = 3
 export const gateBonus = 250
-const coast = new Set<Direction>()
-const drive = new Set<Direction>(['ArrowUp'])
-const duck = new Set<Direction>(['ArrowDown'])
+const coast: Command = { side: 0, up: 0, primary: false, stance: false, trick: false }
+const drive = { ...coast, primary: true }
+const duck = { ...coast, stance: true }
 
 // 纵向位置、距河心的横向偏移、露出水面的半宽，单位均为米。
 export const rocks = [
@@ -292,11 +293,11 @@ export class Run {
     if (this.phase!=='running' || this.immunity || this.jumping ||
         (stage!==0 && stage!==3 && stage!==5) || (stage===0 && this.y>0) ||
         (stage===5 && this.y>skiFloor(meters)+.001)) return
-    const keys = stage===0 && this.holdingAction ? drive : stage===3 && this.downHeld ? duck : coast
+    const input = stage===0 && this.holdingAction ? drive : stage===3 && this.downHeld ? duck : coast
     const preview = Object.assign(new Run(stage),this)
     const frames = stage===3 ? 46 : 78
     for (let i=0;i<frames && preview.phase==='running';i++) {
-      if (preview.advanceMotion(1/60,keys)!=='hit') continue
+      if (preview.advanceMotion(1/60,input)!=='hit') continue
       if (preview.hull<this.hull) return { side:Math.sign(preview.drift), edge:false }
       const x = preview.x
       const d = preview.meters
@@ -305,25 +306,24 @@ export class Run {
     }
   }
 
-  private advanceMotion(dt: number, keys: ReadonlySet<Direction>) {
+  private advanceMotion(dt: number, input: Command) {
     this.seconds += dt
     this.immunity = Math.max(0, this.immunity - dt)
     this.bonusTime = Math.max(0, this.bonusTime - dt)
     this.cooldown = Math.max(0, this.cooldown - dt)
-    const horizontal = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'))
-    const up = Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'))
-    const held = keys.has(this.stage === 0 || this.stage === 5 || this.stage === 3 || this.stage === 6 ? 'ArrowUp' : 'Space')
-    const action = held && !this.lastAction
-    this.lastAction = held
-    return this.move(dt,horizontal,up,held,action,keys)
+    const action = input.primary && !this.lastAction
+    const kick = input.trick && !this.lastKick
+    this.lastAction = input.primary
+    this.lastKick = input.trick
+    return this.move(dt,input,action,kick)
   }
 
-  step(dt: number, keys: ReadonlySet<Direction>): Effect | undefined {
+  step(dt: number, keys: ReadonlySet<Direction>, stick: Stick = center): Effect | undefined {
     if (this.phase !== 'running') return
     const risk = this.risk
     const { meters, x, y } = this
     const flying = this.stage === 6 && this.jumping
-    const effect = this.advanceMotion(dt,keys)
+    const effect = this.advanceMotion(dt,command(this.chapter.controls, keys, stick))
     if (!risk) return effect
     if (this.stage === 6) {
       if (this.passed < risk.at) return effect
@@ -352,34 +352,23 @@ export class Run {
     return 'skill'
   }
 
-  private move(dt: number, horizontal: number, up: number, held: boolean, action: boolean, keys: ReadonlySet<Direction>) {
+  private move(dt: number, { side, up, primary, stance }: Command, action: boolean, kick: boolean) {
     switch (this.stage) {
-      case 0: return this.paddle(dt, horizontal, held, action)
-      case 1: case 2: case 7: return descend(this, dt, horizontal, up, action)
+      case 0: return this.paddle(dt, side, primary, action)
+      case 1: case 2: case 7: return descend(this, dt, side, up, action)
       case 3: {
-        const kick = keys.has('Space') && !this.lastKick
-        this.lastKick = keys.has('Space')
-        const duck = keys.has('ArrowDown')
-        this.downHeld = duck
-        if (duck) this.launchAt = 0
+        this.downHeld = stance
+        if (stance) this.launchAt = 0
         else if (kick && this.canAerial) this.launchAt = nextShoulder(this.meters)!
-        const effect = ride(this, dt, horizontal, action, duck, this.launchAt)
+        const effect = ride(this, dt, side, action, stance, this.launchAt)
         // 侧向蹬浪的冲量先作用在板尾，板头随后转入新的滑行方向。
         this.pitch += (Math.atan2(this.drift,Math.max(this.speed,5))-this.pitch)*(1-Math.exp(-dt*10))
         if (this.meters >= this.launchAt) this.launchAt = 0
         return effect
       }
-      case 4: return glide(this, dt, horizontal, up, action)
-      case 5: {
-        const trick = keys.has('Space') && !this.lastKick
-        this.lastKick = keys.has('Space')
-        return ski(this, dt, horizontal, action, keys.has('ArrowDown'), trick)
-      }
-      case 6: {
-        const kick = keys.has('Space') && !this.lastKick
-        this.lastKick = keys.has('Space')
-        return climb(this, dt, horizontal, up, action, kick)
-      }
+      case 4: return glide(this, dt, side, up, action)
+      case 5: return ski(this, dt, side, action, stance, kick)
+      case 6: return climb(this, dt, side, Number(primary) - Number(stance), action, kick)
     }
   }
 

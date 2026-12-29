@@ -1,5 +1,7 @@
+import { navigate, steer, type Controls } from './controls'
+
 export type Stage = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
-export type Direction = 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Space'
+export type { Direction } from './controls'
 export type Phase = 'ready' | 'running' | 'paused' | 'won' | 'lost'
 export type Effect = 'hit' | 'gate' | 'finish' | 'deploy' | 'jump' | 'skill'
 
@@ -51,7 +53,7 @@ interface Chapter {
   marks: Mark[]
   quota: number
   goal: string
-  buttons: Partial<Record<Direction, string>>
+  controls: Controls
 }
 
 // 每项用已有的操作争取额外分，不影响基本通关条件。
@@ -76,24 +78,23 @@ export const lockOff = { grip: .46, cost: .035, recover: .085, seconds: .9, bonu
 export const ripEntry = { high: 19, low: 7, close: .17, tolerance: 8, radius: 1.6, bonus: 500 }
 export const diveTwist = { high: 73, low: 57, rate: 480, ramp: .28, release: 178, limit: 280, bonus: 600 }
 
-const steer = { ArrowLeft: '向左', ArrowRight: '向右' }
-const drop = { ...steer, ArrowUp: '前移', ArrowDown: '后移', Space: '开伞' }
+const drop = navigate('前移', '后移', '开伞')
 
 export const stages: readonly Chapter[] = [
   { title: '力之涌现', sport: '激流漂流', length: 1200, marks: gates, quota: 5, goal: '穿过 5 道旗门',
-    buttons: { ...steer, ArrowUp: '冲桨' } },
-  { title: '天之降诞', sport: '高空跳伞', length: 1400, marks: skydive, quota: 3, goal: '穿过 3 环 · 靶心着陆', buttons: drop },
-  { title: '地之觉醒', sport: '洞穴定点跳伞', length: 430, marks: cave, quota: 3, goal: '穿过 3 环 · 洞底着陆', buttons: drop },
+    controls: steer('冲桨') },
+  { title: '天之降诞', sport: '高空跳伞', length: 1400, marks: skydive, quota: 3, goal: '穿过 3 环 · 靶心着陆', controls: drop },
+  { title: '地之觉醒', sport: '洞穴定点跳伞', length: 430, marks: cave, quota: 3, goal: '穿过 3 环 · 洞底着陆', controls: drop },
   { title: '水之生灵', sport: '巨浪冲浪', length: 540, marks: surf, quota: 6, goal: '穿过 6 组浮标 · 甩开白浪',
-    buttons: { ...steer, ArrowUp: '压板', ArrowDown: '下蹲', Space: '腾跃' } },
+    controls: steer('压板', '下蹲', '腾跃') },
   { title: '风之涌动', sport: '翼装飞行', length: 1540, marks: flight, quota: 5, goal: '穿过 5 环 · 飞出峡谷',
-    buttons: { ...steer, ArrowUp: '拉升', ArrowDown: '俯冲', Space: '收翼' } },
+    controls: navigate('拉升', '俯冲', '收翼') },
   { title: '冰之固结', sport: '速降滑雪', length: 1100, marks: slalom, quota: 8, goal: '穿过 8 道旗门 · 跨越冰裂缝',
-    buttons: { ...steer, ArrowUp: '起跳', ArrowDown: '抱板', Space: '转体跳' } },
+    controls: steer('起跳', '抱板', '转体跳') },
   { title: '命之主宰', sport: '徒手攀岩', length: holds.length, marks: holds, quota: holds.length, goal: '24 个抓点 · 登顶',
-    buttons: { ...steer, ArrowUp: '抓握', ArrowDown: '休整', Space: '蹬跃' } },
+    controls: steer('抓握', '休整', '蹬跃') },
   { title: '终极信任', sport: '后仰跳水', length: 88, marks: [], quota: 0, goal: '后空翻 · 垂直入水',
-    buttons: { ...drop, Space: '展体' } },
+    controls: navigate('前移', '后移', '展体') },
 ]
 
 export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))

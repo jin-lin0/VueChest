@@ -1,4 +1,5 @@
 import { arches, hitsArch } from './arches'
+import type { ActionKey } from './controls'
 import type { Run } from './course'
 import {
   approach, archFlight, barrelWidth, clamp, crevasses, feats, foamLine, grabDuration, gripX, heelTarget, holds, landings, lockOff, lowFlight, ripEntry, skiFloor, skiSlope,
@@ -24,12 +25,15 @@ function offset(run: Run, target: Pick<Mark, 'x' | 'y'>, at: number) {
 }
 
 // 指示盘固定上北下南，偏差按目标半径缩放，超出范围时仍显示正确方位。
-export function instrument(run: Run) {
+export function instrument(run: Run, touch = false) {
   const { stage, x, y, remaining, chapter, meters, passed, nextGate } = run
+  const press = touch ? '点按' : '空格'
+  const hold = touch ? '按住' : '按住空格'
+  const releaseKey = touch ? '松开' : '松开空格'
   let cue = ''
   let active = false
   let alert = false
-  let prompt = chapter.buttons.Space ? 'Space' : 'ArrowUp'
+  let prompt: ActionKey | '' = chapter.controls.actions[0]
   let action = ''
   let dial
   let meter = ''
@@ -56,7 +60,7 @@ export function instrument(run: Run) {
       active = run.braceAt < 0 && !run.holdingAction && run.braceWindow
       if (run.braceAt >= 0) cue = run.braced ? '支撑' : '错过时机'
       else if (run.holdingAction) cue = '松桨'
-      else cue = active ? '↑ 压桨' : '腾空 ' + run.y.toFixed(1) + ' m'
+      else cue = active ? (touch ? '压桨' : '↑ 压桨') : '腾空 ' + run.y.toFixed(1) + ' m'
     }
     else if (run.primed) cue = '迎浪'
     else if (run.canBoof && run.holdingAction) cue = '松桨'
@@ -86,7 +90,7 @@ export function instrument(run: Run) {
       if (run.canRoll) {
         active = !run.holdingAction
         action = '侧滚'
-        cue = active ? '按住空格 · 侧滚' : '松开空格'
+        cue = active ? hold + ' · 侧滚' : releaseKey
       } else if (run.roll!=='idle') {
         active = run.canArrest
         action = '展臂'
@@ -105,14 +109,14 @@ export function instrument(run: Run) {
         } else if (run.recovered) {
           cue = '回正'
         } else if (remaining > approach.releaseLow+approach.distance+4) {
-          cue = run.holdingAction ? '松开' : '按住空格 · 俯冲'
+          cue = run.holdingAction ? '松开' : hold + ' · 俯冲'
         }
       } else if (run.pitch === 1) {
         action = '拉平'
         active = run.canFlare && !run.holdingAction
         if (run.flareAt >= 0) cue = '下沉 ' + run.speed.toFixed(1) + ' m/s'
         else if (run.holdingAction) cue = '松开'
-        else cue = active ? '空格 · 拉平' : remaining > 5.1 ? '5 m 拉平' : '着陆'
+        else cue = active ? press + ' · 拉平' : remaining > 5.1 ? '5 m 拉平' : '着陆'
       }
       if (run.spot==='holding' || run.spot==='released') {
         const dx = jump.x-x-heelTarget.x, dy = jump.y-y+heelTarget.z
@@ -161,7 +165,7 @@ export function instrument(run: Run) {
         } else if (run.canFold && Math.hypot(aim.dx,aim.dy) <= risk.radius && !alert) {
           prompt = 'Space'
           active = !run.holdingAction
-          cue = active ? '按住空格 · 收翼' : '松开空格'
+          cue = active ? hold + ' · 收翼' : releaseKey
         }
       }
       if (run.foldAt && !alert) {
@@ -183,7 +187,7 @@ export function instrument(run: Run) {
       if (canTwist(run)) {
         active = !run.holdingAction
         action = '转体'
-        cue = active ? '按住空格 · 转体' : '松开空格'
+        cue = active ? hold + ' · 转体' : releaseKey
       } else if (run.twistState === 'turning' || run.twistState === 'braking') {
         active = canBrakeTwist(run)
         action = '展臂'
@@ -230,7 +234,7 @@ export function instrument(run: Run) {
         if (run.railGrip==='idle' && run.vertical>0) {
           prompt = 'ArrowDown'
           action = '抓板'
-          line = '↓ 抓板'
+          line = touch ? '按住 · 抓板' : '↓ 抓板'
         } else if (run.railGrip==='holding') {
           const timing = railTiming(run)
           prompt = 'ArrowDown'
@@ -238,11 +242,11 @@ export function instrument(run: Run) {
           active = timing==='release'
           if (active) {
             line = cue
-            cue = '松开 ↓ 展体'
+            cue = touch ? '松开 · 展体' : '松开 ↓ 展体'
             alert = false
-          } else if (timing==='hold') line = '按住 ↓'
+          } else if (timing==='hold') line = touch ? '保持抓板' : '按住 ↓'
           else {
-            cue = '松开 ↓'
+            cue = touch ? '松手' : '松开 ↓'
             alert = true
           }
         }
@@ -252,7 +256,7 @@ export function instrument(run: Run) {
       } else if (shoulder && (run.primed || run.canAerial)) {
         prompt = 'Space'
         active = !run.primed && !run.holdingKick
-        cue = !run.primed ? (active ? '空格 · 腾跃' : '松开空格') :
+        cue = !run.primed ? (active ? press + ' · 腾跃' : releaseKey) :
           canLaunch(x,meters,run.speed) ? '蓄力' : across<aerial.across ? '上浪 →' : '调整'
         line = '浪肩 '+Math.ceil(shoulder-meters)+' m'
       } else if (shoulder && shoulder-meters>2 && !line) {
@@ -261,12 +265,12 @@ export function instrument(run: Run) {
         prompt = 'ArrowDown'
         active = run.canExitTube || !run.downHeld
         if (run.canExitTube) {
-          cue = '松开 ↓ 出浪'
+          cue = touch ? '松开 · 出浪' : '松开 ↓ 出浪'
           line = ''
         } else if (run.tubeMeters > 0) {
           cue = '穿筒 ' + Math.min(tubeLength,Math.floor(run.tubeMeters)) + '/' + tubeLength + ' m'
           if (run.linkOpen) line = '接出浪'
-        } else cue = run.downHeld ? '保持下蹲' : '按住 ↓ 穿筒'
+        } else cue = run.downHeld ? '保持下蹲' : touch ? '按住下蹲' : '按住 ↓ 穿筒'
       }
     } else {
       distance = '倒计时 ' + Math.ceil(65 - run.seconds) + ' s'
@@ -287,24 +291,24 @@ export function instrument(run: Run) {
         prompt = 'Space'
         action = '锁臂'
         active = run.canLock && !run.holdingKick
-        cue = run.holdingKick ? '松开空格' : active ? '空格 · 锁臂' : '扣紧'
+        cue = run.holdingKick ? releaseKey : active ? press + ' · 锁臂' : '扣紧'
         line = '锁臂连攀 +'+lockOff.bonus
       } else if (run.lockAt > 0 && hold) {
         active = !run.cooldown && !run.holdingAction && Math.abs(offset) <= hold.radius*.48
         line = '锁臂 '+(lockOff.seconds-run.seconds+run.lockAt).toFixed(1)+' s'
-        cue = run.holdingAction ? '松开 ↑' : active ? '↑ 精准抓握' : Math.abs(offset) <= hold.radius*.48 ?
+        cue = run.holdingAction ? (touch ? '松手' : '松开 ↑') : active ? (touch ? '精准抓握' : '↑ 精准抓握') : Math.abs(offset) <= hold.radius*.48 ?
           '稳住' : steer
       } else if (run.jumping) {
         active = canCatch(run) && !run.holdingAction
         action = '飞抓'
-        cue = run.holdingAction ? '松开 ↑' : active ? '↑ 飞抓' : '腾空'
+        cue = run.holdingAction ? (touch ? '松手' : '松开 ↑') : active ? (touch ? '飞抓' : '↑ 飞抓') : '腾空'
         alert = !active && run.vertical < 0
         line = ''
       } else if (!hold) cue = '登顶'
       else if (!run.cooldown && alert) {
         prompt = 'ArrowDown'
         active = true
-        cue = '↓ 休整'
+        cue = touch ? '按住休整' : '↓ 休整'
         line = ''
       } else if (active) {
         cue = gold ? '险线抓握' : !run.holdingAction && Math.abs(offset) <= hold.radius*.48 ? '精准抓握' : '抓握'
@@ -313,7 +317,7 @@ export function instrument(run: Run) {
         prompt = 'Space'
         active = true
         cue = steer
-        line = '空格 · 蹬跃'
+        line = press + ' · 蹬跃'
       } else if (!run.cooldown) cue = steer
     }
   }
@@ -328,7 +332,7 @@ export function instrument(run: Run) {
       prompt = 'ArrowDown'
       active = !release
       alert = angle > 360+skiSpin.tolerance
-      cue = !release ? '↓ 抱板' : run.pitch > .2 ? '松手' : '落地'
+      cue = !release ? (touch ? '按住抱板' : '↓ 抱板') : run.pitch > .2 ? '松手' : '落地'
       meter = '转体'
       fill = clamp(1-Math.abs(run.spinTarget-run.rotation)/360,0,1)
       line = '落地 '+Math.round(angle)+'° / 360°'
@@ -344,7 +348,7 @@ export function instrument(run: Run) {
       active = canClearGap(run, gap)
       alert = until < 1 && !active && run.cooldown <= 0
       cue = active ? '起跳' : '冰裂缝 ' + Math.ceil(gap - meters) + ' m'
-      if (active) line = '空格 · 转体跳'
+      if (active) line = press + ' · 转体跳'
     } else if (edge) {
       prompt = 'ArrowDown'
       action = edge==='release' ? '松刃' : '压刃'
