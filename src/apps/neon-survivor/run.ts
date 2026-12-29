@@ -1,8 +1,10 @@
 import {
   BOSS_TIMES,
+  BOUNTY,
   CAPTURE_TIME,
   BEACON_RADIUS,
   STEP,
+  SHIELD,
   TAU,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -12,10 +14,20 @@ import {
 } from './arena'
 import { Armory } from './armory'
 import { Encounters } from './encounters'
-import { Build, type Card, type Starter, type Reward, type Upgrade } from './upgrades'
+import {
+  Build,
+  prices,
+  resonances,
+  type Blueprint,
+  type Card,
+  type Starter,
+  type Reward,
+  type Upgrade,
+} from './upgrades'
 import type {
   Beacon,
   Bullet,
+  Core,
   Difficulty,
   Enemy,
   FloatingText,
@@ -25,6 +37,7 @@ import type {
   Particle,
   Pickup,
   Pulse,
+  Shockwave,
   SoundName,
   Vector,
 } from './types'
@@ -54,6 +67,7 @@ export class SurvivorRun {
     xp: 0,
     nextXp: 42,
     energy: 0,
+    shield: 0,
     overdrive: 0,
     dashTimer: 0,
     dashTime: 0,
@@ -71,6 +85,7 @@ export class SurvivorRun {
   readonly texts: FloatingText[] = []
   readonly pulses: Pulse[] = []
   readonly hazards: Hazard[] = []
+  readonly shockwaves: Shockwave[] = []
   readonly difficultyScale: number
   phase: GameHud['phase'] = 'playing'
   elapsed = 0
@@ -82,11 +97,17 @@ export class SurvivorRun {
   damageFlash = 0
   beacons: Beacon[] = []
   rerolls = 3
+  sand = 0
+  stock?: Blueprint
+  completed = 0
+  parries = 0
   choices: Card[] = []
   reward: Reward = 'level'
   revived = false
   reducedEffects = false
   private dashAngle = 0
+  private parried = false
+  private shieldTimer = 0
   private dashHits = new Set<Enemy>()
   private rewards: Reward[] = []
   private inventory: Card[]
@@ -96,17 +117,23 @@ export class SurvivorRun {
     starter: Starter,
     readonly sound: (name: SoundName) => void = () => {},
     readonly random: () => number = Math.random,
+    readonly core: Core = 'wind',
   ) {
     this.build = new Build(starter)
     this.inventory = this.build.inventory()
     this.difficultyScale = difficulty === 'surge' ? 1.32 : 1
+    if (core === 'aegis') this.player.shield = SHIELD
   }
 
   get wave() {
     return Math.min(12, Math.floor(this.elapsed / 30) + 1)
   }
   get dashCooldown() {
-    return (this.build.level('void') ? 1.4 : 2.8) * 0.8 ** this.build.level('dash')
+    return (
+      (this.core === 'wind' ? 0.75 : 1) *
+      (this.build.level('void') ? 1.4 : 2.8) *
+      0.8 ** this.build.level('dash')
+    )
   }
   get damageScale() {
     return (1 + this.build.level('power') * 0.2) * (this.build.level('sacrifice') ? 1.55 : 1)
@@ -130,6 +157,7 @@ export class SurvivorRun {
     if (this.phase !== 'playing') return
     this.encounters.attack(this)
     if (this.phase !== 'playing') return
+    this.encounters.updateMission(this)
     compactInPlace(this.enemies, (enemy) => enemy.hp > 0)
     this.updateBeacon()
     this.collect()
@@ -161,12 +189,22 @@ export class SurvivorRun {
       Number(keys.has('s') || keys.has('arrowdown')) -
       Number(keys.has('w') || keys.has('arrowup'))
     const speed =
-      255 * (this.build.level('recoil') ? 0.85 : 1) * (1 + 0.08 * this.build.level('magnet'))
+      255 *
+      (this.core === 'wind' ? 1.12 : 1) *
+      (this.build.level('recoil') ? 0.85 : 1) *
+      (1 + 0.08 * this.build.level('magnet'))
     const length = Math.max(1, Math.hypot(dx, dy))
     p.invulnerable = Math.max(0, p.invulnerable - STEP)
     p.dashTimer = Math.max(0, p.dashTimer - STEP)
     p.overdrive = Math.max(0, p.overdrive - STEP)
     p.hp = Math.min(p.maxHp, p.hp + this.build.level('repair') * 0.6 * STEP)
+    if (this.core === 'aegis' && p.shield < SHIELD) {
+      this.shieldTimer -= STEP
+      if (this.shieldTimer <= 0) {
+        p.shield = SHIELD
+        this.label(p, '护盾就绪', '#7fface', 17)
+      }
+    }
 
     if (this.build.level('drain') && p.hp > 1) p.hp = Math.max(1, p.hp - STEP)
     if (this.input.overdriveQueued && p.energy >= 100 && !p.overdrive) {
@@ -175,6 +213,9 @@ export class SurvivorRun {
       p.invulnerable = Math.max(p.invulnerable, 0.45)
       this.clearThreats()
       this.vacuum()
+      if (this.build.level('stasis')) {
+        for (const enemy of this.enemies) if (!enemy.bossTier) enemy.frozen = 3
+      }
       this.explode(p, 320, 85, '#ffb444')
       this.screenShake = 6
       this.sound('overdrive')
@@ -186,6 +227,7 @@ export class SurvivorRun {
       p.dashTime = 0.16
       p.invulnerable = Math.max(p.invulnerable, 0.31)
       this.dashHits.clear()
+      this.parried = false
       this.sound('dash')
       this.screenShake = 3
       if (this.build.level('shock')) this.explode(p, 155, 160, '#ffaf60')
@@ -217,19 +259,51 @@ export class SurvivorRun {
     }
   }
 
+  parry() {
+    if (this.parried || !this.player.dashTime || this.phase !== 'playing') return
+    this.parried = true
+    this.parries++
+    this.sand++
+    this.charge(12)
+    this.label(this.player, '反弹 · 星砂 +1', '#75ffdc', 18)
+    this.pulses.push({
+      x: this.player.x,
+      y: this.player.y,
+      radius: 88,
+      life: 0.32,
+      color: '#75ffdc',
+    })
+    this.sound('pickup')
+  }
+
+  completeMission() {
+    this.completed++
+    this.sand += BOUNTY
+    this.score += 1000
+    this.vacuum()
+    this.label(this.player, `悬赏达成 · 星砂 +${BOUNTY}`, '#ffca65', 22)
+    this.burst(this.player, '#ffca65', 24, 230)
+    this.sound('level')
+  }
+
   hurt(amount: number) {
     const p = this.player
     if (p.invulnerable > 0 || this.phase !== 'playing') return
     const damage =
       amount * (this.build.level('glass') ? 1.35 : 1) * (1 - 0.1 * this.build.level('armor'))
-    p.hp = Math.max(0, p.hp - damage)
+    const absorbed = Math.min(p.shield, damage)
+    p.shield -= absorbed
+    this.shieldTimer = 8
+    p.hp = Math.max(0, p.hp - (damage - absorbed))
     p.invulnerable = 0.52
-    this.charge(8)
+    if (this.build.level('capacitor')) p.dashTimer = 0
+    this.charge(8 + 18 * this.build.level('capacitor'))
     this.screenShake = 8
     this.damageFlash = 0.68
     this.sound('hurt')
     this.burst(p, '#ff5272', 16, 190)
-    this.label(p, `-${Math.round(damage)}`, '#ff778f', 18)
+    if (absorbed) this.label(p, `护盾 −${Math.ceil(absorbed)}`, '#7fface', 16)
+    if (damage > absorbed) this.label(p, `-${Math.ceil(damage - absorbed)}`, '#ff778f', 18)
     if (p.hp > 0) return
     if (this.build.level('rebirth') && !this.revived) {
       this.revived = true
@@ -248,6 +322,7 @@ export class SurvivorRun {
     const fury = this.build.level('fury') && this.player.overdrive ? 2 : 1
     const amount = base * this.damageScale * (crit ? 2 : 1) * focus * fury
     enemy.hp -= amount
+    if (this.build.level('execute') && !enemy.bossTier && enemy.hp < enemy.maxHp * 0.2) enemy.hp = 0
     enemy.hitFlash = 0.075
     this.burst(enemy, enemy.color, 2, 105)
     if (crit || enemy.kind === 'boss' || this.random() < 0.15)
@@ -275,6 +350,14 @@ export class SurvivorRun {
     this.kills++
     this.combo++
     this.comboTimer = 2.2
+    if (this.combo === 10 && this.core === 'blaze')
+      this.label(this.player, '赤焰 · 加速', '#ff975d', 18)
+    const loot = Number(e.elite) + Number(this.kills % 20 === 0)
+    if (loot) {
+      this.sand += loot
+      this.label(e, `星砂 +${loot}`, '#ffca65', 16)
+    }
+    if (this.kills % 12 === 0 && this.build.level('nova')) this.armory.nova(this)
     const points = boss ? 3500 * e.bossTier : e.elite ? 240 : e.kind === 'brute' ? 85 : 45
     this.score += Math.round(points * (1 + Math.min(20, this.combo) * 0.045))
     this.charge(e.elite ? 8 : 1.6)
@@ -305,6 +388,7 @@ export class SurvivorRun {
   private clearThreats() {
     for (const b of this.bullets) if (b.enemy) b.life = 0
     this.hazards.length = 0
+    this.shockwaves.length = 0
   }
 
   private heal(amount: number) {
@@ -411,20 +495,45 @@ export class SurvivorRun {
       this.score += 1000
       return
     }
+    this.stock = this.build.offer(this.random, this.stock)
     this.clearInput()
     this.phase = 'levelup'
     this.sound('level')
   }
 
   reroll() {
-    if (this.phase !== 'levelup' || !this.rerolls || !this.build.canReroll(this.reward)) return
-    const choices = this.build.draft(this.reward, this.random, this.choices)
-    this.rerolls--
-    this.choices = choices
+    if (!this.canReroll) return
+    if (this.rerolls) this.rerolls--
+    else this.sand -= prices.reroll
+    this.choices = this.build.draft(this.reward, this.random, this.choices)
+    this.sound('pickup')
+  }
+
+  private get canReroll() {
+    return (
+      this.phase === 'levelup' &&
+      (this.rerolls > 0 || this.sand >= prices.reroll) &&
+      this.build.canReroll(this.reward)
+    )
+  }
+
+  buy(item: 'repair' | Blueprint) {
+    if (this.phase !== 'levelup') return
+    if (item === 'repair') {
+      if (this.sand < prices.repair || this.player.hp >= this.player.maxHp) return
+      this.sand -= prices.repair
+      this.heal(25)
+    } else {
+      const cost = this.build.forgePrice
+      if (item !== this.stock || this.sand < cost || !this.build.install(item, 'forge')) return
+      this.sand -= cost
+      this.inventory = this.build.inventory()
+    }
     this.sound('pickup')
   }
 
   choose(id: Upgrade) {
+    const previousLinks = this.build.links.length
     if (
       this.phase !== 'levelup' ||
       !this.choices.some((c) => c.id === id) ||
@@ -444,12 +553,16 @@ export class SurvivorRun {
         card.category === '进化' &&
         !this.inventory.some((prev) => prev.id === card.id && prev.category === '进化'),
     )
-    if (evolution) {
+    const links = this.build.links.slice(previousLinks)
+    if (evolution || links.length) {
+      const color = evolution?.color ?? '#74ffe4'
       this.texts.push({
         x: this.player.x,
         y: this.player.y - 60,
-        text: '进化 · ' + evolution.title,
-        color: evolution.color,
+        text: evolution
+          ? '进化 · ' + evolution.title
+          : '共鸣 · ' + links.map((key) => resonances[key].title).join(' / '),
+        color,
         life: 1.65,
         size: 22,
       })
@@ -458,7 +571,7 @@ export class SurvivorRun {
         y: this.player.y,
         radius: 195,
         life: 0.32,
-        color: evolution.color,
+        color,
       })
       this.sound('overdrive')
     } else this.sound('pickup')
@@ -518,6 +631,7 @@ export class SurvivorRun {
     const boss = this.boss
     const beacons = this.beacons.map((b) => ({ ...b }))
     const stage = this.encounters.stage
+    const mission = this.encounters.mission
     return {
       phase: this.phase,
       elapsed: this.elapsed,
@@ -538,13 +652,22 @@ export class SurvivorRun {
       bossStage: boss?.bossTier ?? Math.min(stage + 1, BOSS_TIMES.length),
       combo: this.combo,
       comboTimer: this.comboTimer,
+      core: this.core,
+      shield: p.shield,
+      sand: this.sand,
+      stock: this.stock,
+      forgePrice: this.build.forgePrice,
+      links: this.build.links,
+      completed: this.completed,
+      parries: this.parries,
+      mission: mission && { kind: mission.kind, progress: mission.progress, time: mission.time },
       beacons,
       capture: beacons.find((b) => distanceSquared(b, p) < BEACON_RADIUS ** 2),
       inventory: this.inventory,
       choices: this.choices,
       reward: this.reward,
       rerolls: this.rerolls,
-      canReroll: this.phase === 'levelup' && this.rerolls > 0 && this.build.canReroll(this.reward),
+      canReroll: this.canReroll,
       revived: this.revived,
     }
   }

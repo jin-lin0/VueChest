@@ -1,8 +1,8 @@
 import { clamp, STEP, WORLD_HEIGHT, WORLD_WIDTH } from './arena'
 import { FrameRenderer } from './renderer'
 import { SurvivorRun } from './run'
-import type { Difficulty, GameHud, SoundName } from './types'
-import type { Starter, Upgrade } from './upgrades'
+import type { Core, Difficulty, GameHud, SoundName } from './types'
+import type { Blueprint, Starter, Upgrade } from './upgrades'
 
 export { BOSS_TIMES, RUN_DURATION } from './arena'
 
@@ -77,13 +77,13 @@ export class NeonSurvivorEngine {
     this.sampleTime = 0
   }
 
-  start(difficulty: Difficulty, starter: Starter) {
+  start(difficulty: Difficulty, starter: Starter, core: Core) {
     this.stop()
     this.resolution = 1
     this.sampleFrames = 0
     this.sampleTime = 0
     this.setResolution()
-    this.run = new SurvivorRun(difficulty, starter, this.sound)
+    this.run = new SurvivorRun(difficulty, starter, this.sound, Math.random, core)
     this.pointer = { x: this.width * 0.65, y: this.height * 0.35 }
     this.sync()
   }
@@ -108,6 +108,10 @@ export class NeonSurvivorEngine {
   }
   reroll() {
     this.run?.reroll()
+    this.sync()
+  }
+  buy(item: 'repair' | Blueprint) {
+    this.run?.buy(item)
     this.sync()
   }
 

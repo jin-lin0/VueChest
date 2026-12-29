@@ -1,8 +1,9 @@
-import type { Card, Reward } from './upgrades'
+import type { Blueprint, Card, Resonance, Reward } from './upgrades'
 
 export type GamePhase = 'menu' | 'playing' | 'paused' | 'levelup' | 'gameover' | 'victory'
 export type Difficulty = 'normal' | 'surge'
-export type EnemyKind = 'drone' | 'brute' | 'shooter' | 'splitter' | 'lancer' | 'boss'
+export type EnemyKind = 'drone' | 'brute' | 'shooter' | 'splitter' | 'lancer' | 'courier' | 'boss'
+export type Core = 'wind' | 'aegis' | 'blaze'
 export type SoundName =
   | 'shoot'
   | 'hit'
@@ -95,8 +96,17 @@ export interface Hazard extends Vector {
   radius: number
   delay: number
 }
+export interface Shockwave extends Hazard {
+  spent: boolean
+}
 export interface Beacon extends Vector {
   kind: 'beacon' | 'rift'
+  time: number
+  progress: number
+}
+
+export interface Mission {
+  kind: 'hunt' | 'race'
   time: number
   progress: number
 }
@@ -121,6 +131,15 @@ export interface GameHud {
   bossStage: number
   combo: number
   comboTimer: number
+  core: Core
+  shield: number
+  sand: number
+  stock?: Blueprint
+  forgePrice: number
+  links: Resonance[]
+  parries: number
+  completed: number
+  mission?: Mission
   beacons: Beacon[]
   capture?: Beacon
   inventory: Card[]

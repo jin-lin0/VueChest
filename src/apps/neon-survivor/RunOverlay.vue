@@ -1,13 +1,26 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Volume2, VolumeX, Shuffle, Play, RotateCcw, House, Star } from '@lucide/vue'
+import {
+  Volume2,
+  VolumeX,
+  Shuffle,
+  Play,
+  RotateCcw,
+  House,
+  Star,
+  Diamond,
+  Link2,
+  Heart,
+} from '@lucide/vue'
+import { cores } from './arena'
 import { formatTime, icons } from './display'
 import type { GameHud } from './types'
-import { isWeapon, type Upgrade } from './upgrades'
+import { forge, isWeapon, prices, resonances, type Blueprint, type Upgrade } from './upgrades'
 
 const props = defineProps<{ hud: GameHud; sound: boolean; best: number; discoveries: string[] }>()
 defineEmits<{
   choose: [id: Upgrade]
+  buy: [item: 'repair' | Blueprint]
   reroll: []
   resume: []
   launch: []
@@ -17,6 +30,7 @@ defineEmits<{
 const titles = { level: '选择强化', beacon: '补给回收', boss: '首领遗物', rift: '裂隙异变' }
 const equipped = computed(() => props.hud.inventory.filter((card) => isWeapon(card.id)))
 const paused = computed(() => props.hud.phase === 'paused')
+const purchased = computed(() => props.hud.inventory.some((card) => card.id === props.hud.stock))
 </script>
 
 <template>
@@ -30,6 +44,9 @@ const paused = computed(() => props.hud.phase === 'paused')
           {{ card.category === '进化' ? '★' : 'Lv.' + card.level }}</span
         >
         <span v-for="index in 3 - equipped.length" :key="index" class="empty">＋</span>
+        <span v-for="link in hud.links" :key="link" class="linked" :title="resonances[link].effect">
+          <Link2 :size="15" />{{ resonances[link].title }}
+        </span>
       </div>
       <div class="choices">
         <button
@@ -50,12 +67,43 @@ const paused = computed(() => props.hud.phase === 'paused')
           /></span>
           <strong>{{ card.title }}</strong>
           <span class="desc">{{ card.description }}</span>
+          <span v-for="link in card.links" :key="link" class="link-preview">
+            <b>共鸣 · {{ resonances[link].title }}</b> {{ resonances[link].effect }}
+          </span>
           <small v-if="card.synergy">{{ card.synergy }}</small>
         </button>
       </div>
-      <div class="actions">
+      <div class="market" aria-label="星砂交易">
+        <div class="wallet">
+          <div class="balance"><Diamond :size="16" />星砂 {{ hud.sand }}</div>
+          <div class="health"><Heart :size="13" />{{ Math.ceil(hud.hp) }} / {{ hud.maxHp }}</div>
+        </div>
         <button :disabled="!hud.canReroll" @click="$emit('reroll')">
-          <Shuffle :size="16" />重抽 ×{{ hud.rerolls }} <kbd>R</kbd>
+          <Shuffle :size="16" />重抽
+          <template v-if="hud.rerolls">×{{ hud.rerolls }}</template>
+          <span v-else class="price"><Diamond :size="13" />{{ prices.reroll }}</span>
+          <kbd>R</kbd>
+        </button>
+        <button
+          :disabled="hud.sand < prices.repair || hud.hp >= hud.maxHp"
+          @click="$emit('buy', 'repair')"
+        >
+          <Heart :size="16" />修复 +25
+          <span class="price"><Diamond :size="13" />{{ prices.repair }}</span>
+        </button>
+        <button
+          v-if="hud.stock"
+          class="offer"
+          :disabled="purchased || hud.sand < hud.forgePrice"
+          @click="$emit('buy', hud.stock)"
+        >
+          <component :is="icons[hud.stock]" :size="22" />
+          <span
+            >星铸 · {{ forge[hud.stock].title
+            }}<small>{{ forge[hud.stock].description }}</small></span
+          >
+          <span v-if="purchased" class="price">已装配</span>
+          <span v-else class="price"><Diamond :size="13" />{{ hud.forgePrice }}</span>
         </button>
       </div>
     </main>
@@ -90,7 +138,20 @@ const paused = computed(() => props.hud.phase === 'paused')
         <Star :size="14" />最高分 {{ best.toLocaleString() }}
         <span v-if="discoveries.length">新发现 · {{ discoveries.join('、') }}</span>
       </div>
+      <div class="summary">
+        <b :style="{ color: cores[hud.core].color }">{{ cores[hud.core].title }}核心</b>
+        <span>反弹 {{ hud.parries }}</span
+        ><span>悬赏 {{ hud.completed }}</span
+        ><span>星砂 {{ hud.sand }}</span>
+      </div>
       <div class="inventory">
+        <div v-for="link in hud.links" :key="link" class="item linked">
+          <Link2 :size="20" />
+          <div>
+            <b>{{ resonances[link].title }} <small>共鸣</small></b>
+            <p>{{ resonances[link].effect }}</p>
+          </div>
+        </div>
         <div
           v-for="card in hud.inventory"
           :key="card.id"
@@ -114,7 +175,7 @@ const paused = computed(() => props.hud.phase === 'paused')
         </div>
       </div>
       <div v-if="paused" class="keys">
-        <span>自动射击</span><span>按住瞄准</span><span>冲刺 <kbd>SPACE</kbd></span
+        <span>自动射击</span><span>按住瞄准</span><span>冲刺反弹 <kbd>SPACE</kbd></span
         ><span>过载 <kbd>E</kbd></span>
       </div>
       <div class="actions">
@@ -153,6 +214,7 @@ main {
   color: var(--cyan);
 }
 h2 {
+  display: inline-block;
   font-size: clamp(27px, 3.2vw, 44px);
   font-weight: 900;
   letter-spacing: 0.07em;
@@ -260,6 +322,89 @@ h2 {
   font-size: var(--font-size-meta);
   color: var(--ink);
   margin-top: auto;
+}
+.linked,
+.link-preview {
+  --ink: #74ffe4;
+  color: var(--ink);
+}
+.link-preview {
+  font-size: var(--font-size-meta);
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: #1f706f47;
+}
+.summary,
+.market,
+.balance,
+.market button,
+.price,
+.health {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.summary,
+.health {
+  font-size: var(--font-size-meta);
+}
+.summary {
+  gap: 16px;
+  color: #bed1e9;
+  margin-bottom: 12px;
+}
+.health {
+  color: #ff98a5;
+  margin-top: 3px;
+}
+.market {
+  margin: 16px auto 0;
+  font-size: var(--font-size-control);
+  font-weight: 650;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.market button {
+  padding: 9px 12px;
+  min-height: 46px;
+  border-radius: 7px;
+  border: 1px solid #526884;
+  background: #102039ed;
+  white-space: nowrap;
+}
+.market .offer {
+  color: #74ffe4;
+  background: #09262beb;
+  border-color: #4fcdb598;
+  text-align: left;
+  white-space: normal;
+  gap: 10px;
+}
+.offer svg {
+  flex-shrink: 0;
+}
+.offer small {
+  display: block;
+  font-size: var(--font-size-meta);
+  font-weight: 500;
+  color: #c2dfe5;
+}
+.market button:disabled {
+  cursor: default;
+  opacity: 0.68;
+}
+.market button:enabled:hover {
+  border-color: var(--gold);
+}
+.balance,
+.price {
+  color: var(--gold);
+  gap: 3px;
+}
+.price {
+  margin-left: auto;
+  white-space: nowrap;
 }
 .actions,
 .actions button,
@@ -388,10 +533,10 @@ h2 {
     grid-template-columns: 50px 1fr;
     gap: 3px 14px;
     text-align: left;
-    padding: 13px 15px;
+    padding: 10px 13px;
     width: 100%;
     max-width: none;
-    min-height: 118px;
+    min-height: 106px;
   }
   .icon {
     grid-column: 1;
@@ -404,9 +549,31 @@ h2 {
   }
   .meta,
   .choice small,
+  .link-preview,
   .desc {
     font-size: var(--font-size-meta);
     grid-column: 2;
+  }
+  .market {
+    gap: 6px;
+    margin-top: 12px;
+    font-size: var(--font-size-meta);
+  }
+  .market button {
+    padding: 8px;
+    min-height: 38px;
+    gap: 4px;
+    font-size: var(--font-size-meta);
+  }
+  .market kbd,
+  .market button:not(.offer) > svg {
+    display: none;
+  }
+  .market .offer {
+    width: 100%;
+  }
+  .summary {
+    gap: 9px;
   }
   .choice strong {
     font-size: var(--font-size-title);

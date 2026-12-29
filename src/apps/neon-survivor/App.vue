@@ -8,14 +8,15 @@ import Hangar from './Hangar.vue'
 import RunOverlay from './RunOverlay.vue'
 import { NeonSurvivorEngine } from './engine'
 import { useSound } from './useSound'
-import type { Difficulty, GameHud } from './types'
-import type { Starter, Upgrade } from './upgrades'
+import type { Core, Difficulty, GameHud } from './types'
+import { isWeapon, resonances, starters, weapons, type Starter, type Upgrade } from './upgrades'
 
 defineOptions({ name: 'NeonSurvivorApp' })
 const canvas = ref<HTMLCanvasElement>()
 const hud = shallowRef<GameHud>()
 const phase = computed(() => hud.value?.phase ?? 'menu')
 const starter = ref<Starter>('arc')
+const core = ref<Core>('wind')
 const difficulty = ref<Difficulty>('normal')
 const bestScore = ref(getStorage<number>(STORAGE_KEYS.SURVIVOR_BEST_SCORE, 0) || 0)
 const stored = getStorage<string[]>(STORAGE_KEYS.SURVIVOR_CODEX)
@@ -34,11 +35,18 @@ function updateHud(state: GameHud) {
   const previous = hud.value
   hud.value = state
   if (state.inventory !== previous?.inventory) {
-    for (const card of state.inventory) {
-      if (!['进化', '异变', '遗物'].includes(card.category) || discoveries.value.includes(card.id))
-        continue
-      discoveries.value.push(card.id)
-      newNames.value.push(card.title)
+    const rewards = [
+      ...state.inventory.filter((card) => ['进化', '异变', '遗物', '星铸'].includes(card.category)),
+      ...state.links.map((id) => ({ id, title: resonances[id].title })),
+    ]
+    const fresh = rewards.filter(({ id }) => !discoveries.value.includes(id))
+    if (fresh.length) {
+      discoveries.value.push(...fresh.map(({ id }) => id))
+      for (const card of fresh) {
+        if ('category' in card && isWeapon(card.id) && !starters.includes(card.id)) {
+          newNames.value.push(`解锁初始武器 · ${weapons[card.id].title}`)
+        } else newNames.value.push(card.title)
+      }
       setStorage(STORAGE_KEYS.SURVIVOR_CODEX, [...discoveries.value])
     }
   }
@@ -59,6 +67,9 @@ function updateHud(state: GameHud) {
       level: state.level,
       difficulty: difficulty.value,
       starter: starter.value,
+      core: state.core,
+      missions: state.completed,
+      parries: state.parries,
     },
   })
 }
@@ -66,7 +77,7 @@ function updateHud(state: GameHud) {
 function launch() {
   ensureAudio()
   newNames.value = []
-  engine?.start(difficulty.value, starter.value)
+  engine?.start(difficulty.value, starter.value, core.value)
   canvas.value?.focus()
 }
 
@@ -234,6 +245,7 @@ onUnmounted(() => {
     <Hangar
       v-if="!hud"
       v-model:starter="starter"
+      v-model:core="core"
       v-model:difficulty="difficulty"
       :best="bestScore"
       :sound="soundEnabled"
@@ -271,6 +283,7 @@ onUnmounted(() => {
       @leave="leave"
       @sound-toggle="toggleSound"
       @reroll="engine?.reroll()"
+      @buy="engine?.buy($event)"
     />
   </div>
 </template>

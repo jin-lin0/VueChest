@@ -4,6 +4,8 @@ import {
   clamp,
   compactInPlace,
   distanceSquared,
+  GATE_COUNT,
+  GATE_RADIUS,
   pointAt,
   STEP,
   TAU,
@@ -11,7 +13,7 @@ import {
   WORLD_WIDTH,
 } from './arena'
 import type { SurvivorRun } from './run'
-import type { Enemy, EnemyKind, Vector } from './types'
+import type { Enemy, EnemyKind, Mission, Vector } from './types'
 
 const stats = {
   drone: { radius: 15, hp: 36, speed: 125, damage: 10, color: '#ff537d' },
@@ -19,6 +21,7 @@ const stats = {
   shooter: { radius: 17, hp: 58, speed: 105, damage: 10, color: '#bd6cff' },
   splitter: { radius: 19, hp: 84, speed: 108, damage: 13, color: '#48e5c2' },
   lancer: { radius: 16, hp: 64, speed: 138, damage: 16, color: '#ff6650' },
+  courier: { radius: 23, hp: 265, speed: 164, damage: 10, color: '#ffdc69' },
   boss: { radius: 59, hp: 6400, speed: 95, damage: 24, color: '#ff4999' },
 }
 
@@ -36,7 +39,21 @@ export const waves: { name: string; pack: EnemyKind[] }[] = [
   { name: '钢铁壁垒', pack: ['brute', 'splitter', 'shooter'] },
   { name: '终焉狂潮', pack: ['lancer', 'splitter', 'brute'] },
 ]
-const events = [18, 76, 163, 207, 282, 327]
+const events = [
+  [18, 'beacon'],
+  [44, 'mission'],
+  [76, 'beacon'],
+  [100, 'mission'],
+  [163, 'beacon'],
+  [186, 'mission'],
+  [207, 'beacon'],
+  [260, 'mission'],
+  [282, 'beacon'],
+  [306, 'mission'],
+  [327, 'beacon'],
+] as const
+
+type ActiveMission = Mission & ({ kind: 'hunt'; target: Enemy } | { kind: 'race'; target: Vector })
 
 // 靠近世界边界时将出生点转回场内，避免敌人被钳制到玩家身上。
 function around(origin: Vector, angle: number, radius: number) {
@@ -48,6 +65,8 @@ function around(origin: Vector, angle: number, radius: number) {
 
 export class Encounters {
   stage = 0
+  mission?: ActiveMission
+  private nextHunt?: boolean
   private event = 0
   private nextSpawn = 0
   private nextPack = 0
@@ -74,6 +93,7 @@ export class Encounters {
       enemies.splice(9)
       compactInPlace(run.bullets, (b) => !b.enemy)
       run.beacons = []
+      this.mission = undefined
       run.hazards.length = 0
       this.add(run, 'boss', around(p, random() * TAU, 392))
       run.sound('boss')
@@ -85,9 +105,18 @@ export class Encounters {
       this.barrage = elapsed + Math.max(6, 14 - wave * 0.6) - (run.difficulty === 'surge' ? 2 : 0)
       this.strike(run, wave >= 8 ? 5 : 3)
     }
-    if (elapsed >= events[this.event]) {
-      this.event++
-      if (BOSS_TIMES[this.stage] - elapsed > 23) {
+    while (this.event < events.length && elapsed >= events[this.event][0]) {
+      const [start, event] = events[this.event++]
+      if (elapsed - start > 1) continue
+      if (event === 'mission') {
+        const point = around(p, random() * TAU, 370)
+        this.nextHunt ??= random() < 0.5
+        if (this.nextHunt) {
+          const target = this.add(run, 'courier', point, true)
+          if (target) this.mission = { kind: 'hunt', time: 16, progress: 0, target }
+        } else this.mission = { kind: 'race', time: 16, progress: 0, target: point }
+        this.nextHunt = !this.nextHunt
+      } else {
         const a = random() * TAU
         const first = around(p, a, 335)
         let second = around(p, a + Math.PI, 380)
@@ -103,7 +132,7 @@ export class Encounters {
 
     // 落在视野外太远的追兵从前方重新切入，持续移动也会遇到敌群。
     for (const e of enemies) {
-      if (distanceSquared(p, e) > 980 ** 2) {
+      if (e.kind !== 'courier' && distanceSquared(p, e) > 980 ** 2) {
         Object.assign(e, around(p, random() * TAU, 605))
         e.charge = 0
       }
@@ -134,6 +163,27 @@ export class Encounters {
     )
   }
 
+  updateMission(run: SurvivorRun) {
+    const mission = this.mission
+    if (!mission) return
+    mission.time -= STEP
+    if (mission.kind === 'race' && distanceSquared(run.player, mission.target) < GATE_RADIUS ** 2) {
+      run.player.dashTimer = 0
+      run.burst(mission.target, '#ffdc69', 18, 180)
+      run.sound('pickup')
+      if (++mission.progress < GATE_COUNT) {
+        mission.target = around(run.player, run.random() * TAU, 480)
+      }
+    }
+    if (mission.kind === 'hunt' ? mission.target.hp <= 0 : mission.progress === GATE_COUNT) {
+      run.completeMission()
+      this.mission = undefined
+    } else if (mission.time <= 0) {
+      if (mission.kind === 'hunt') mission.target.hp = 0
+      this.mission = undefined
+    }
+  }
+
   private add(run: SurvivorRun, kind: EnemyKind, point: Vector, elite = false, small = false) {
     if (run.enemies.length >= 96) return
     const base = stats[kind]
@@ -142,7 +192,7 @@ export class Encounters {
       base.hp *
       run.difficultyScale *
       (tier ? [1, 1, 2.5, 5.1][tier] : (1 + run.elapsed * 0.009) * (elite ? 2.3 : small ? 0.48 : 1))
-    run.enemies.push({
+    const enemy: Enemy = {
       x: point.x,
       y: point.y,
       kind,
@@ -163,7 +213,9 @@ export class Encounters {
       volley: 0,
       frozen: 0,
       bladeTimer: 0,
-    })
+    }
+    run.enemies.push(enemy)
+    return enemy
   }
 
   split(run: SurvivorRun, enemy: Enemy) {
@@ -172,6 +224,32 @@ export class Encounters {
 
   attack(run: SurvivorRun) {
     const { player: p, enemies } = run
+    for (const wave of run.shockwaves) {
+      wave.delay -= STEP
+      if (wave.delay > 0) continue
+      wave.radius += STEP * 325
+      if (wave.spent || Math.abs(Math.sqrt(distanceSquared(wave, p)) - wave.radius) > p.radius + 9)
+        continue
+      wave.spent = true
+      if (p.dashTime > 0) {
+        run.parry()
+        const boss = run.boss
+        if (boss) {
+          run.pulses.push({
+            x: p.x,
+            y: p.y,
+            end: { x: boss.x, y: boss.y },
+            radius: 0,
+            color: '#75ffdc',
+            life: 0.28,
+            beam: true,
+          })
+          run.hit(boss, Math.min(500, boss.maxHp * 0.04), '#75ffdc')
+        }
+      } else run.hurt(16 * run.difficultyScale)
+      if (run.phase !== 'playing') return
+    }
+    compactInPlace(run.shockwaves, (wave) => wave.radius < 960)
     for (const zone of run.hazards) {
       zone.delay -= STEP
       if (zone.delay > 0) continue
@@ -194,6 +272,15 @@ export class Encounters {
       let forward = 1
       let strafe = 0
       switch (e.kind) {
+        case 'courier':
+          forward = d < 360 ? -0.77 : 0
+          strafe = Math.sin(run.elapsed * 1.6 + e.orbit) * 0.72
+          if (e.shootTimer <= 0) {
+            run.hazards.push({ x: e.x, y: e.y, delay: 0.95, radius: 86 })
+            this.shoot(run, e, e.angle, 265, 10)
+            e.shootTimer = 1.35
+          }
+          break
         case 'shooter':
           forward = d > 305 ? 1 : d < 212 ? -0.72 : 0
           strafe = Math.sin(run.elapsed * 1.8 + e.orbit) * 0.5
@@ -290,6 +377,10 @@ export class Encounters {
     const n = 8 + tier * 2 + (enraged ? 2 : 0)
     const volley = e.volley++
     e.shootTimer = (enraged ? 1.03 : 1.32) - tier * 0.1
+    if (volley % 5 === 0) {
+      run.shockwaves.push({ x: e.x, y: e.y, radius: e.radius, delay: 0.85, spent: false })
+      return
+    }
     if (tier >= 2 && volley % 3 === 1) {
       this.strike(run, tier === 2 ? 3 : 5)
     }

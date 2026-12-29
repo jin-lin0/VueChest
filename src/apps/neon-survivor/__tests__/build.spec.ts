@@ -1,7 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { Build, isWeapon, type Reward, weaponIds, weapons } from '../upgrades'
+import {
+  Build,
+  isWeapon,
+  resonanceIds,
+  resonances,
+  starters,
+  unlockedStarters,
+  type Reward,
+  weaponIds,
+  weapons,
+} from '../upgrades'
 
 describe('星渊武器构筑', () => {
+  it('仅已发现的进化可解锁对应初始武器', () => {
+    expect(unlockedStarters(['echo', 'relay', 'arc'])).toEqual(starters)
+    expect(unlockedStarters(['wing', 'vortex', 'wing'])).toEqual([...starters, 'vortex', 'wing'])
+  })
+
+  it.each(resonanceIds)('%s 双向配对即生效，升级不会重复触发', (key) => {
+    const { pair } = resonances[key]
+    for (const starter of pair) {
+      const other = pair.find((id) => id !== starter)!
+      const build = new Build(starter)
+      expect(build.links).toEqual([])
+      expect(build.install(other, 'level')).toBe(true)
+      expect(build.install(starter, 'level')).toBe(true)
+      expect(build.install(other, 'beacon')).toBe(true)
+      expect(build.links).toEqual([key])
+    }
+  })
+
+  it('一张卡可同时联动两把武器，选卡预览不提前激活', () => {
+    const build = new Build('arc')
+    build.install('blade', 'level')
+    const frost = build.draft('level', () => 0.5).find((card) => card.id === 'frost')
+    expect(frost?.links).toEqual(['thunder', 'halo'])
+    expect(build.links).toEqual([])
+    build.install('frost', 'level')
+    expect(build.links).toEqual(frost?.links)
+  })
+
   it.each(weaponIds)('%s 满级与搭配模块按任意顺序组合，均只进化一次', (id) => {
     for (const moduleFirst of [true, false]) {
       const build = new Build('arc')

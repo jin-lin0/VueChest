@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Pause, Heart, Crosshair, ChevronsRight, Zap, RadioTower } from '@lucide/vue'
-import { BOSS_NAMES, CAPTURE_TIME } from './arena'
+import {
+  Pause,
+  Heart,
+  Crosshair,
+  ChevronsRight,
+  Zap,
+  RadioTower,
+  Diamond,
+  Shield,
+} from '@lucide/vue'
+import { BOSS_NAMES, BOUNTY, CAPTURE_TIME, cores, GATE_COUNT } from './arena'
 import { waves } from './encounters'
 import { formatTime, icons } from './display'
 import { isWeapon } from './upgrades'
@@ -35,6 +44,14 @@ const percent = (n: number) => `${Math.min(100, n * 100)}%`
         </span>
         <span v-for="i in 3 - slots.length" :key="i" class="empty"></span>
       </div>
+      <div class="core" :style="{ color: cores[hud.core].color }">
+        {{ cores[hud.core].title }}
+        <template v-if="hud.core === 'aegis'"
+          ><Shield :size="12" />{{ Math.ceil(hud.shield) }}</template
+        >
+        <template v-if="hud.core === 'blaze' && hud.combo >= 10">↑</template>
+        <span><Diamond :size="12" />{{ hud.sand }}</span>
+      </div>
     </div>
     <div class="clock">
       <strong>{{ formatTime(hud.elapsed) }}</strong>
@@ -60,6 +77,12 @@ const percent = (n: number) => `${Math.min(100, n * 100)}%`
         <template v-else>补给 / 裂隙 · 二选一</template>
         <b>{{ Math.ceil(hud.beacons[0].time) }}s</b>
       </div>
+      <div v-else-if="hud.mission" class="event">
+        <template v-if="hud.mission.kind === 'hunt'">击毁运金舰</template>
+        <template v-else>穿越星门 {{ hud.mission.progress }}/{{ GATE_COUNT }}</template>
+        <b>{{ Math.ceil(hud.mission.time) }}s</b>
+        <Diamond :size="13" />+{{ BOUNTY }}
+      </div>
     </div>
     <div class="right">
       <div>
@@ -79,7 +102,7 @@ const percent = (n: number) => `${Math.min(100, n * 100)}%`
         :class="{ ready: hud.dashRatio >= 1 }"
         @click="$emit('dash')"
       >
-        <ChevronsRight :size="22" />冲刺 <kbd>SPACE</kbd
+        <ChevronsRight :size="22" />冲刺反弹 <kbd>SPACE</kbd
         ><i :style="{ width: percent(hud.dashRatio) }"></i>
       </button>
       <button
@@ -187,6 +210,22 @@ i {
 .loadout .empty {
   border-style: dashed;
   background: transparent;
+}
+.core,
+.core span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--font-size-meta);
+  font-weight: 700;
+  text-shadow: 0 1px 4px #000;
+}
+.core {
+  margin-top: 5px;
+}
+.core span {
+  color: var(--gold);
+  margin-left: 5px;
 }
 .clock {
   left: 50%;
@@ -331,6 +370,11 @@ i {
     font-size: var(--font-size-caption);
     gap: 3px;
   }
+  .core,
+  .core span {
+    font-size: var(--font-size-caption);
+    gap: 1px;
+  }
   .row svg {
     width: 12px;
   }
@@ -355,6 +399,10 @@ i {
     font-size: var(--font-size-caption);
   }
   .event {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    top: 72px;
     font-size: var(--font-size-caption);
     padding: 4px 6px;
     gap: 4px;

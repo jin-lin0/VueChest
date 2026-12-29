@@ -8,6 +8,15 @@ export const RUN_DURATION = BOSS_TIMES[BOSS_TIMES.length - 1]
 export const BOSS_NAMES = ['棘轮哨卫', '裂隙织者', '星渊之眼']
 export const BEACON_RADIUS = 95
 export const CAPTURE_TIME = 3
+export const GATE_RADIUS = 57
+export const GATE_COUNT = 3
+export const BOUNTY = 8
+export const SHIELD = 20
+export const cores = {
+  wind: { title: '逐风', effect: '移速 +12% · 冲刺冷却 −25%', color: '#6feaff' },
+  aegis: { title: '铁壁', effect: `连续 8 秒未受击，回满 ${SHIELD} 护盾`, color: '#7fface' },
+  blaze: { title: '赤焰', effect: '连击达到 10 时，攻速 +35%', color: '#ff975d' },
+} as const
 export const STEP = 1 / 60
 export const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value))

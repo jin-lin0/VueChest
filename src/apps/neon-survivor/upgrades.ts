@@ -39,7 +39,37 @@ export const weapons = {
     effect: '追加一道垂直贯穿光束',
     describe: (n: number) => `每 ${(3 - n * 0.5).toFixed(1)} 秒贯穿一列敌人`,
   },
+  vortex: {
+    title: '引力井',
+    color: '#bc91ff',
+    partner: 'pierce',
+    evolution: '奇点坍缩',
+    effect: '引力井消失时大范围爆炸',
+    describe: (level: number) => `牵引半径 ${105 + level * 25} 内的敌人，持续造成伤害`,
+  },
+  wing: {
+    title: '猎隼僚机',
+    color: '#76ffc6',
+    partner: 'burst',
+    evolution: '猎隼中队',
+    effect: '双机编队，弹药穿透两名敌人',
+    describe: (level: number) =>
+      `僚机每 ${(0.6 - level * 0.1).toFixed(1)} 秒射击，优先攻击精英和首领`,
+  },
 } as const
+
+export const resonances = {
+  thunder: { pair: ['arc', 'frost'], title: '霜雷', effect: '电弧冻结非首领目标 0.45 秒' },
+  halo: { pair: ['frost', 'blade'], title: '冰轮', effect: '冰霜新星同时引爆每枚飞刃' },
+  salvo: { pair: ['blade', 'missile'], title: '蜂巢', effect: '齐射时从飞刃增发两枚导弹' },
+  implosion: { pair: ['missile', 'vortex'], title: '坍缩弹', effect: '导弹爆炸半径 +50%' },
+  lens: { pair: ['vortex', 'laser'], title: '引力透镜', effect: '引力井消失时发射贯穿光束' },
+  prism: { pair: ['laser', 'wing'], title: '棱镜编队', effect: '僚机同步发射半伤光束' },
+  relay: { pair: ['wing', 'arc'], title: '电磁接力', effect: '僚机同步释放半伤闪电链' },
+} as const satisfies Record<string, { pair: [Weapon, Weapon]; title: string; effect: string }>
+
+export type Resonance = keyof typeof resonances
+export const resonanceIds = Object.keys(resonances) as Resonance[]
 
 export const modules = {
   crit: { title: '弱点解析', max: 4, description: '所有武器暴击率 +10%' },
@@ -71,29 +101,50 @@ export const mutations = {
   focus: { title: '孤注一掷', description: '对首领伤害翻倍，对其他敌人伤害降低 20%' },
 } as const
 
+export const forge = {
+  nova: { title: '碎星环', description: '每击杀 12 个敌人，向四周发射 12 枚穿透弹' },
+  stasis: { title: '零度脉冲', description: '开启过载时冻结全场非首领敌人 3 秒' },
+  capacitor: { title: '应激电容', description: '受击刷新冲刺，额外获得 18 能量' },
+  echo: { title: '脉冲回声', description: '每三轮主炮追加两枚穿透弹' },
+  execute: { title: '终结指令', description: '命中后直接斩杀生命低于 20% 的非首领敌人' },
+} as const
+
+export const prices = { repair: 6, reroll: 4, forge: 14 }
+
 export type Weapon = keyof typeof weapons
-export type Starter = 'arc' | 'blade' | 'missile'
+export type Starter = Weapon
 export const starters: Starter[] = ['arc', 'blade', 'missile']
-export type Upgrade = Weapon | keyof typeof modules | keyof typeof relics | keyof typeof mutations
+export type Blueprint = keyof typeof forge
+export type Upgrade =
+  | Weapon
+  | keyof typeof modules
+  | keyof typeof relics
+  | keyof typeof mutations
+  | Blueprint
 export type Reward = 'level' | 'beacon' | 'boss' | 'rift'
 export const weaponIds = Object.keys(weapons) as Weapon[]
 const moduleIds = Object.keys(modules) as (keyof typeof modules)[]
 const mutationIds = Object.keys(mutations) as (keyof typeof mutations)[]
 const relicIds = Object.keys(relics) as (keyof typeof relics)[]
+const blueprints = Object.keys(forge) as Blueprint[]
 export const isWeapon = (id: Upgrade): id is Weapon => id in weapons
+export const unlockedStarters = (discoveries: string[]) =>
+  weaponIds.filter((id) => starters.includes(id) || discoveries.includes(id))
 
 export interface Card {
   id: Upgrade
   title: string
   color: string
   level: number
-  category: '武器' | '模块' | '遗物' | '进化' | '异变'
+  category: '武器' | '模块' | '遗物' | '进化' | '异变' | '星铸'
   description: string
   synergy: string
+  links?: Resonance[]
 }
 
 export class Build {
   private levels = new Map<Upgrade, number>()
+  links: Resonance[] = []
 
   constructor(starter: Starter) {
     this.levels.set(starter, 1)
@@ -107,7 +158,26 @@ export class Build {
     return this.level(id) === 3 && this.level(weapons[id].partner) > 0
   }
 
-  private pool(reward: Reward): Upgrade[] {
+  private matching(id: Weapon) {
+    return resonanceIds.filter((key) => {
+      const [first, second] = resonances[key].pair
+      return (first === id && this.level(second)) || (second === id && this.level(first))
+    })
+  }
+
+  offer(random: () => number, previous?: Blueprint) {
+    const available = blueprints.filter((id) => !this.level(id))
+    if (!available.length) return
+    const options = available.length > 1 ? available.filter((id) => id !== previous) : available
+    return options[Math.floor(random() * options.length)]
+  }
+
+  get forgePrice() {
+    return prices.forge * (1 + blueprints.filter((id) => this.level(id)).length)
+  }
+
+  private pool(reward: Reward | 'forge'): Upgrade[] {
+    if (reward === 'forge') return blueprints.filter((id) => !this.level(id))
     if (reward === 'rift') return mutationIds.filter((id) => !this.level(id))
     if (reward === 'boss') return relicIds.filter((id) => !this.level(id))
     const full = weaponIds.filter((id) => this.level(id)).length >= 3
@@ -117,8 +187,9 @@ export class Build {
     ]
   }
 
-  install(id: Upgrade, reward: Reward) {
+  install(id: Upgrade, reward: Reward | 'forge') {
     if (!this.pool(reward).includes(id)) return false
+    if (isWeapon(id) && !this.level(id)) this.links = [...this.links, ...this.matching(id)]
     this.levels.set(id, this.level(id) + 1)
     return true
   }
@@ -144,7 +215,10 @@ export class Build {
       const newWeapons = options.filter((id) => isWeapon(id) && !this.level(id))
       let choices = options
       if (!cards.length && focus.length) choices = focus
-      else if (cards.length === 1 && newWeapons.length && random() < 0.65) choices = newWeapons
+      else if (cards.length === 1 && newWeapons.length && random() < 0.7) {
+        const pairs = newWeapons.filter((id) => isWeapon(id) && this.matching(id).length)
+        choices = pairs.length && random() < 0.6 ? pairs : newWeapons
+      }
       const picked = choices[Math.floor(random() * choices.length)]
       pool.splice(pool.indexOf(picked), 1)
       cards.push(this.card(picked, true))
@@ -176,6 +250,7 @@ export class Build {
         title: evolved ? w.evolution : w.title,
         category: evolved ? '进化' : '武器',
         description: evolved ? w.effect : w.describe(level),
+        links: preview && level === 1 ? this.matching(id) : undefined,
         synergy: evolved
           ? w.title
           : `Lv.3 + ${partner}${modules[w.partner].title} → ${w.evolution}`,
@@ -200,6 +275,15 @@ export class Build {
               : `与 ${weapons[weapon].title} Lv.3 组合进化`,
       }
     }
+    if (id in forge)
+      return {
+        id,
+        level,
+        category: '星铸',
+        ...forge[id as Blueprint],
+        color: '#6dffcf',
+        synergy: '',
+      }
     if (id in mutations)
       return {
         id,

@@ -4,46 +4,75 @@ import { BookOpen, Check, CircleDashed } from '@lucide/vue'
 import Modal from '@/components/common/Modal.vue'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import { icons } from './display'
-import { weaponIds, weapons, modules, relics, mutations, type Upgrade } from './upgrades'
+import {
+  weaponIds,
+  starters,
+  weapons,
+  modules,
+  relics,
+  mutations,
+  forge,
+  resonances,
+  resonanceIds,
+  type Upgrade,
+} from './upgrades'
 
 defineOptions({ name: 'SurvivorCodex' })
 
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ discoveries: string[] }>()
 const groups = [
-  { value: 'evolution', label: '武器进化' },
-  { value: 'mutation', label: '裂隙异变' },
-  { value: 'relic', label: '首领遗物' },
+  { value: 'evolution', label: '进化' },
+  { value: 'link', label: '共鸣' },
+  { value: 'mutation', label: '异变' },
+  { value: 'relic', label: '遗物' },
+  { value: 'forge', label: '星铸' },
 ] as const
 const page = ref<(typeof groups)[number]['value']>('evolution')
 interface Entry {
-  id: Upgrade
+  id: string
+  icon: Upgrade
   title: string
   description: string
   recipe: string
+  unlock?: boolean
   color: string
 }
 const entries = computed<Entry[]>(() => {
+  if (page.value === 'link')
+    return resonanceIds.map((id) => {
+      const { title, effect, pair } = resonances[id]
+      return {
+        id,
+        icon: pair[0],
+        title,
+        description: effect,
+        recipe: pair.map((key) => weapons[key].title).join(' + '),
+        color: '#74ffe4',
+      }
+    })
   if (page.value === 'evolution')
     return weaponIds.map((id) => {
       const w = weapons[id]
       return {
         id,
+        icon: id,
         title: w.evolution,
         description: w.effect,
         recipe: `${w.title} Lv.3 + ${modules[w.partner].title}`,
+        unlock: !starters.includes(id),
         color: w.color,
       }
     })
-  const risk = page.value === 'mutation'
-  return Object.entries<{ title: string; description: string }>(risk ? mutations : relics).map(
-    ([id, item]) => ({
-      id: id as Upgrade,
-      ...item,
-      recipe: '',
-      color: risk ? '#ef9aff' : '#ffc663',
-    }),
-  )
+  const data = { mutation: mutations, relic: relics, forge }[page.value]
+  const color = { mutation: '#ef9aff', relic: '#ffc663', forge: '#6dffcf' }[page.value]
+  return Object.entries<{ title: string; description: string }>(data).map(([id, item]) => ({
+    id,
+    icon: id as Upgrade,
+    ...item,
+    recipe: '',
+    color,
+  }))
 })
 const found = computed(() => entries.value.filter((e) => props.discoveries.includes(e.id)).length)
 </script>
@@ -58,10 +87,13 @@ const found = computed(() => entries.value.filter((e) => props.discoveries.inclu
       :class="{ known: discoveries.includes(entry.id) }"
       :style="{ '--ink': entry.color }"
     >
-      <component :is="icons[entry.id]" :size="28" />
+      <component :is="icons[entry.icon]" :size="28" />
       <div>
         <strong>{{ entry.title }}</strong>
         <small v-if="entry.recipe">{{ entry.recipe }}</small>
+        <small v-if="entry.unlock">{{
+          discoveries.includes(entry.id) ? '已解锁初始武器' : '进化解锁初始武器'
+        }}</small>
         <p>{{ entry.description }}</p>
       </div>
       <Check v-if="discoveries.includes(entry.id)" :size="18" aria-label="已发现" />

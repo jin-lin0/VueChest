@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import {
   ArrowLeft,
   Trophy,
@@ -14,19 +14,25 @@ import {
   Shield,
   Crosshair,
   CornerDownLeft,
+  Cpu,
+  Wind,
+  ShieldCheck,
+  FlameKindling,
 } from '@lucide/vue'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import { useGameBack } from '@/apps/game-center/useGameBack'
 import Codex from './Codex.vue'
+import { cores } from './arena'
 import { icons } from './display'
-import { starters, weapons, type Starter } from './upgrades'
-import type { Difficulty } from './types'
+import { starters, unlockedStarters, weapons, type Starter } from './upgrades'
+import type { Core, Difficulty } from './types'
 
 defineOptions({ name: 'SurvivorHangar' })
 
 const starter = defineModel<Starter>('starter', { required: true })
+const core = defineModel<Core>('core', { required: true })
 const difficulty = defineModel<Difficulty>('difficulty', { required: true })
-defineProps<{ best: number; sound: boolean; discoveries: string[] }>()
+const props = defineProps<{ best: number; sound: boolean; discoveries: string[] }>()
 defineEmits<{ launch: []; soundToggle: [] }>()
 const codex = ref(false)
 const goBack = useGameBack()
@@ -34,7 +40,31 @@ const modes = [
   { value: 'normal', label: '标准', icon: Shield },
   { value: 'surge', label: '狂潮', icon: Flame },
 ] as const
-const roles = { arc: '弹射清群', blade: '近身切割', missile: '远程爆破' }
+const roles = {
+  arc: '弹射清群',
+  blade: '近身切割',
+  missile: '远程爆破',
+  frost: '近身冻结',
+  laser: '直线贯穿',
+  wing: '精英猎手',
+  vortex: '聚怪控场',
+}
+const shortNames = {
+  arc: '闪电',
+  blade: '飞刃',
+  missile: '导弹',
+  frost: '冰霜',
+  laser: '光束',
+  wing: '僚机',
+  vortex: '引力',
+}
+const available = computed(() => unlockedStarters(props.discoveries))
+const expanded = computed(() => available.value.length > starters.length)
+const coreOptions = [
+  { value: 'wind', label: cores.wind.title, icon: Wind },
+  { value: 'aegis', label: cores.aegis.title, icon: ShieldCheck },
+  { value: 'blaze', label: cores.blaze.title, icon: FlameKindling },
+] as const
 </script>
 
 <template>
@@ -60,20 +90,33 @@ const roles = { arc: '弹射清群', blade: '近身切割', missile: '远程爆�
         <div class="sub"><i></i>STELLAR SURVIVOR<i></i></div>
       </div>
       <div class="setup">
-        <h2><Crosshair :size="16" />初始武器</h2>
-        <div class="starters">
+        <h2>
+          <Crosshair :size="16" />初始武器
+          <span v-if="expanded" :style="{ color: weapons[starter].color }"
+            >{{ weapons[starter].title }} · {{ roles[starter] }}</span
+          >
+        </h2>
+        <div class="starters" :class="{ expanded }">
           <button
-            v-for="id in starters"
+            v-for="id in available"
             :key="id"
             :aria-pressed="starter === id"
+            :aria-label="weapons[id].title"
+            :title="weapons[id].title"
             :style="{ '--ink': weapons[id].color }"
             @click="starter = id"
           >
             <component :is="icons[id]" :size="34" :stroke-width="1.7" class="weapon" />
-            <b>{{ weapons[id].title }}</b>
-            <small>{{ roles[id] }}</small>
+            <b v-if="!expanded">{{ weapons[id].title }}</b>
+            <small>{{ expanded ? shortNames[id] : roles[id] }}</small>
             <Check v-if="starter === id" class="check" :size="14" :stroke-width="3" />
           </button>
+        </div>
+        <div class="modes cores vc-dark" :style="{ '--core': cores[core].color }">
+          <h2>
+            <Cpu :size="16" />战机核心 <span>{{ cores[core].effect }}</span>
+          </h2>
+          <SettingChoices v-model="core" prominent :options="coreOptions" label="战机核心" />
         </div>
         <div class="modes vc-dark">
           <h2>作战难度</h2>
@@ -88,7 +131,7 @@ const roles = { arc: '弹射清群', blade: '近身切割', missile: '远程爆�
     <footer>
       <span><Keyboard :size="18" /> WASD 移动</span>
       <span><Mouse :size="16" /> 按住瞄准</span>
-      <span><kbd>SPACE</kbd> 冲刺</span>
+      <span><kbd>SPACE</kbd> 冲刺反弹</span>
       <span><kbd>E</kbd> 过载</span>
       <span><kbd>ESC</kbd> 暂停</span>
     </footer>
@@ -175,8 +218,8 @@ main {
   flex-direction: column;
   justify-content: center;
   align-items: flex-start;
-  padding: 34px 0 40px;
-  gap: clamp(34px, 6vh, 84px);
+  padding: 22px 0 28px;
+  gap: clamp(24px, 4vh, 58px);
 }
 .logo {
   width: max-content;
@@ -324,11 +367,51 @@ h2 svg {
   border-color: var(--accent);
   color: var(--accent-text);
 }
-.modes :deep(.choices button:nth-child(2)) {
+.modes:not(.cores) :deep(.choices button:nth-child(2)) {
   --text: #f2f8ff;
   --accent: #ff9659;
   --accent-text: #ffb980;
   --accent-bg: #46271c;
+}
+.cores {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin-bottom: 0;
+}
+h2 span {
+  color: var(--core);
+  margin-left: auto;
+  font-size: var(--font-size-meta);
+  letter-spacing: 0;
+  text-shadow: 0 1px 5px #020814;
+}
+.cores :deep(.choices) {
+  width: 100%;
+  --accent: var(--core);
+  --accent-text: var(--core);
+  --accent-bg: color-mix(in srgb, var(--core) 16%, #061526);
+}
+.starters.expanded {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.expanded button {
+  padding-inline: 0;
+  min-height: 86px;
+}
+.expanded .weapon {
+  width: min(68%, 32px);
+  margin: 0;
+}
+.expanded button[aria-pressed='true']::after,
+.expanded .check {
+  display: none;
+}
+.expanded button[aria-pressed='true'] small {
+  color: var(--ink);
 }
 .launch {
   position: relative;
@@ -390,7 +473,7 @@ footer span {
     background-position: 55% center;
   }
 }
-@media (max-height: 700px) and (min-width: 701px) {
+@media (max-height: 760px) and (min-width: 701px) {
   .hangar {
     padding-block: 15px;
   }
@@ -435,7 +518,7 @@ footer span {
     align-items: center;
     justify-content: flex-end;
     gap: clamp(18px, 3.6vh, 36px);
-    padding: max(134px, 21vh) 0 0;
+    padding: clamp(76px, 16vh, 160px) 0 0;
   }
   h1 {
     font-size: clamp(52px, 15.8vw, 80px);
@@ -486,6 +569,13 @@ footer span {
   .modes {
     margin: 16px 0;
   }
+  .cores h2 {
+    gap: 4px;
+  }
+  .cores :deep(.choices button) {
+    padding: 0 4px;
+    gap: 4px;
+  }
   .launch {
     font-size: var(--font-size-heading);
   }
@@ -533,6 +623,9 @@ footer span {
   }
   .modes {
     margin: 10px 0;
+  }
+  .cores {
+    gap: 5px;
   }
   .modes :deep(.choices button) {
     min-height: 32px;

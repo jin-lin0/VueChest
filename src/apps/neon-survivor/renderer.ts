@@ -1,4 +1,14 @@
-import { BEACON_RADIUS, CAPTURE_TIME, TAU, WORLD_HEIGHT, WORLD_WIDTH, clamp } from './arena'
+import {
+  BEACON_RADIUS,
+  CAPTURE_TIME,
+  GATE_RADIUS,
+  SHIELD,
+  TAU,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  clamp,
+  cores,
+} from './arena'
 import type { SurvivorRun } from './run'
 import type { Enemy, Star, Vector } from './types'
 
@@ -68,11 +78,13 @@ export class FrameRenderer {
     this.drawEnemies()
     this.drawSkills(run)
     this.drawBullets()
-    this.drawPlayer()
+    this.drawPlayer(run)
     this.drawParticles()
     ctx.restore()
     for (const b of run.beacons)
       this.marker(b, b.kind === 'rift' ? '裂隙' : '补给', b.kind === 'rift' ? '#ec93ff' : '#ffcc66')
+    const mission = run.encounters.mission
+    if (mission) this.marker(mission.target, mission.kind === 'hunt' ? '追猎' : '星门', '#ffdc69')
     const boss = run.boss
     if (boss) this.marker(boss, '首领', '#ff6889')
     if (run.damageFlash > 0) {
@@ -156,6 +168,61 @@ export class FrameRenderer {
     ctx.translate(-camera.x, -camera.y)
     ctx.textAlign = 'center'
     ctx.font = 'bold 17px system-ui'
+    for (const well of run.armory.wells) {
+      ctx.save()
+      ctx.translate(well.x, well.y)
+      ctx.rotate(elapsed * 3)
+      ctx.globalAlpha = Math.min(1, well.time * 4)
+      ctx.fillStyle = '#965dff20'
+      ctx.beginPath()
+      ctx.arc(0, 0, well.radius, 0, TAU)
+      ctx.fill()
+      ctx.strokeStyle = '#d0a0ff99'
+      ctx.lineWidth = 2
+      for (let arm = 0; arm < 3; arm++) {
+        ctx.rotate(TAU / 3)
+        ctx.beginPath()
+        ctx.moveTo(0, 0)
+        ctx.bezierCurveTo(40, 80, well.radius, 22, well.radius, 0)
+        ctx.stroke()
+      }
+      this.light(0, 0, 66, '#cb8bff')
+      ctx.fillStyle = '#0b0622'
+      ctx.beginPath()
+      ctx.arc(0, 0, 17, 0, TAU)
+      ctx.fill()
+      ctx.stroke()
+      ctx.restore()
+    }
+    const mission = run.encounters.mission
+    if (mission) {
+      const race = mission.kind === 'race'
+      const radius = race ? GATE_RADIUS : 46
+      ctx.save()
+      ctx.translate(mission.target.x, mission.target.y)
+      ctx.fillStyle = '#ffdc69'
+      ctx.fillText(race ? '星门' : '运金舰', 0, -radius - 12)
+      ctx.rotate(elapsed)
+      ctx.strokeStyle = '#ffdc69'
+      ctx.lineWidth = 4
+      ctx.beginPath()
+      ctx.arc(0, 0, radius, 0, TAU)
+      ctx.setLineDash([radius * 0.4, radius * (TAU / 6 - 0.4)])
+      ctx.stroke()
+      if (race) {
+        ctx.fillStyle = '#ffbe431c'
+        ctx.fill()
+        this.light(0, 0, 78, '#ffcb47')
+        ctx.setLineDash([])
+        ctx.lineWidth = 2
+        this.polygonPath(6, radius - 7, 0)
+        ctx.stroke()
+        ctx.rotate(-elapsed * 3)
+        this.polygonPath(4, 18, 0)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
     for (const b of run.beacons) {
       const r = BEACON_RADIUS
       const safe = b.kind === 'beacon'
@@ -184,6 +251,28 @@ export class FrameRenderer {
       ctx.stroke()
       this.polygonPath(4, 12, 0)
       ctx.fill()
+      ctx.restore()
+    }
+    for (const wave of run.shockwaves) {
+      ctx.save()
+      ctx.translate(wave.x, wave.y)
+      ctx.globalAlpha = wave.spent ? 0.24 : 1
+      ctx.strokeStyle = '#ff405a66'
+      ctx.lineWidth = 18
+      ctx.beginPath()
+      ctx.arc(0, 0, wave.radius, 0, TAU)
+      ctx.stroke()
+      ctx.lineWidth = 3
+      ctx.strokeStyle = '#ff8a93'
+      if (wave.delay > 0) {
+        ctx.fillStyle = '#ff9fa9'
+        ctx.fillText('震波', 0, -wave.radius - 20)
+        ctx.setLineDash([12, 8])
+        ctx.lineDashOffset = elapsed * 80
+        ctx.beginPath()
+        ctx.arc(0, 0, wave.radius + wave.delay * 84, 0, TAU)
+      }
+      ctx.stroke()
       ctx.restore()
     }
     for (const h of run.hazards) {
@@ -223,6 +312,26 @@ export class FrameRenderer {
     ctx.save()
     ctx.translate(-camera.x, -camera.y)
     ctx.lineCap = 'round'
+    for (const drone of run.armory.wings) {
+      ctx.save()
+      ctx.translate(drone.x, drone.y)
+      ctx.rotate(drone.angle)
+      this.light(-7, 0, 25, '#4afcc1')
+      ctx.fillStyle = '#10384b'
+      ctx.strokeStyle = '#95ffca'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(15, 0)
+      ctx.lineTo(-11, -10)
+      ctx.lineTo(-5, 0)
+      ctx.lineTo(-11, 10)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#d1ffec'
+      ctx.fillRect(-4, -2, 9, 4)
+      ctx.restore()
+    }
     if (run.armory.blades.length) {
       ctx.strokeStyle = '#bc9aff52'
       ctx.lineWidth = 1
@@ -370,6 +479,17 @@ export class FrameRenderer {
       ctx.stroke()
       ctx.fillStyle = color
       ctx.fillRect(-3, -3, 10, 6)
+    } else if (enemy.kind === 'courier') {
+      this.polygonPath(6, enemy.radius, 0)
+      ctx.fill()
+      ctx.stroke()
+      ctx.rotate(elapsed * 2)
+      ctx.fillStyle = '#ffdc69'
+      this.polygonPath(4, 14, 0)
+      ctx.fill()
+      ctx.fillStyle = '#fff'
+      this.polygonPath(4, 7, 0)
+      ctx.fill()
     } else if (enemy.kind === 'drone') {
       this.polygonPath(6, enemy.radius, Math.PI / 6)
       ctx.fill()
@@ -454,12 +574,24 @@ export class FrameRenderer {
     }
   }
 
-  private drawPlayer() {
+  private drawPlayer(run: SurvivorRun) {
     const { ctx, player: p, camera, elapsed } = this.frame
     const x = p.x - camera.x,
       y = p.y - camera.y
     ctx.save()
     ctx.translate(x, y)
+    const tint = cores[run.core].color
+    if (p.shield > 0 || p.dashTime > 0) {
+      ctx.lineWidth = 3
+      ctx.strokeStyle = tint
+      ctx.fillStyle = tint + '22'
+      ctx.beginPath()
+      const fraction = p.dashTime ? 1 : p.shield / SHIELD
+      ctx.arc(0, 0, p.dashTime ? 43 : 35, -Math.PI / 2, fraction * TAU - Math.PI / 2)
+      ctx.stroke()
+      ctx.fill()
+    }
+    if (run.core === 'blaze' && run.combo >= 10) this.light(0, 0, 72, tint)
     if (p.invulnerable > 0 || p.overdrive > 0 || p.dashTimer === 0) {
       ctx.lineWidth = p.invulnerable > 0 ? 3 : 1.5
       ctx.strokeStyle = p.overdrive ? '#ffbd5a' : p.invulnerable ? '#fff' : '#76e8ff8a'
@@ -490,7 +622,7 @@ export class FrameRenderer {
       ctx.lineTo(-14, 1)
       ctx.lineTo(-9, 0)
       ctx.fill()
-      ctx.fillStyle = '#ff643e'
+      ctx.fillStyle = tint
       ctx.beginPath()
       ctx.moveTo(-12, 10)
       ctx.lineTo(1, 7)
@@ -502,7 +634,7 @@ export class FrameRenderer {
     ctx.beginPath()
     ctx.ellipse(5, 0, 8, 3.2, 0, 0, TAU)
     ctx.fill()
-    ctx.fillStyle = '#50efff'
+    ctx.fillStyle = tint
     ctx.fillRect(4, -2, 5, 2)
     ctx.restore()
   }

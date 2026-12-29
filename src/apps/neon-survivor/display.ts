@@ -25,6 +25,13 @@ import {
   Eclipse,
   Sun,
   Target,
+  Tornado,
+  Plane,
+  Sparkles,
+  Hourglass,
+  BatteryCharging,
+  Copy,
+  Crosshair,
 } from '@lucide/vue'
 import type { Upgrade } from './upgrades'
 
@@ -34,6 +41,13 @@ export const icons = {
   missile: Rocket,
   frost: Snowflake,
   laser: ScanLine,
+  vortex: Tornado,
+  wing: Plane,
+  nova: Sparkles,
+  stasis: Hourglass,
+  capacitor: BatteryCharging,
+  echo: Copy,
+  execute: Crosshair,
   crit: ScanEye,
   armor: Shield,
   power: Flame,
