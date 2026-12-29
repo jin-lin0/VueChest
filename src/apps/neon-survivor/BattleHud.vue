@@ -10,7 +10,7 @@ import {
   Diamond,
   Shield,
 } from '@lucide/vue'
-import { BOSS_NAMES, BOUNTY, CAPTURE_TIME, cores, GATE_COUNT } from './arena'
+import { BOSS_NAMES, BOUNTY, CAPTURE_TIME, COMBO_WINDOW, cores, GATE_COUNT } from './arena'
 import { waves } from './encounters'
 import { formatTime, icons } from './display'
 import { isWeapon } from './upgrades'
@@ -94,7 +94,8 @@ const percent = (n: number) => `${Math.min(100, n * 100)}%`
       </button>
     </div>
     <div v-if="hud.combo >= 5" class="combo">
-      ×{{ hud.combo }}<small>连击</small><i :style="{ width: percent(hud.comboTimer / 2.2) }"></i>
+      ×{{ hud.combo }}<small>连击</small>
+      <i :style="{ width: percent(hud.comboTimer / COMBO_WINDOW) }"></i>
     </div>
     <div class="skills">
       <button

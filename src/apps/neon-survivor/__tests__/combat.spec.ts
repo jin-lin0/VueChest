@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BOUNTY, GATE_COUNT, SHIELD, STEP } from '../arena'
+import { BOUNTY, COMBO_WINDOW, GATE_COUNT, SHIELD, STEP } from '../arena'
 import { SurvivorRun } from '../run'
 import { forge, prices, type Blueprint, type Starter } from '../upgrades'
 import type { Core } from '../types'
@@ -73,6 +73,72 @@ describe('双星共鸣与进化', () => {
   })
 })
 
+describe('火力与连击', () => {
+  it('主炮基础伤害为 24，高能弹芯每级按基础值叠加 22%', () => {
+    const { run, enemy } = practice('blade')
+    run.armory.fire(run)
+    expect(run.bullets[0].damage).toBe(24)
+    for (let level = 1; level <= 4; level++) {
+      run.build.install('power', 'level')
+      const hp = enemy.hp
+      run.hit(enemy, run.bullets[0].damage, '#fff')
+      expect(hp - enemy.hp).toBeCloseTo(24 * (1 + 0.22 * level))
+    }
+  })
+
+  it('仅在 10、20、30 连击额外回能，断连后重新计数', () => {
+    const { run, enemy } = practice('blade')
+    run.player.nextXp = 10000
+    for (let count = 1; count <= 40; count++) {
+      run.player.energy = 0
+      run.hit({ ...enemy, hp: 1 }, 1, '#fff')
+      expect(run.player.energy).toBeCloseTo([10, 20, 30].includes(count) ? 13.6 : 1.6)
+    }
+    expect(run.comboTimer).toBe(COMBO_WINDOW)
+    run.comboTimer = STEP
+    run.step()
+    expect(run.combo).toBe(0)
+    run.hit({ ...enemy, hp: 1 }, 1, '#fff')
+    expect(run.combo).toBe(1)
+  })
+
+  it('回能反馈遵守永动核心、能量上限和过载状态，赤焰加速不重复飘字', () => {
+    const { run, enemy } = practice('blade', 'blaze')
+    run.build.install('engine', 'boss')
+    run.combo = 9
+    run.hit({ ...enemy, hp: 1 }, 1, '#fff')
+    expect(run.player.energy).toBeCloseTo(27.2)
+    expect(run.texts.map((label) => label.text)).toEqual(['赤焰加速 · 能量 +24'])
+    run.combo = 19
+    run.player.energy = 99
+    run.hit({ ...enemy, hp: 1 }, 1, '#fff')
+    expect(run.player.energy).toBe(100)
+    expect(run.texts.at(-1)?.text).toContain('能量已满')
+    run.combo = 29
+    run.player.energy = 0
+    run.player.overdrive = 1
+    run.texts.length = 0
+    run.hit({ ...enemy, hp: 1 }, 1, '#fff')
+    expect(run.player.energy).toBe(0)
+    expect(run.texts).toHaveLength(0)
+  })
+
+  it.each([
+    [0, 85],
+    [20, 125],
+    [60, 160],
+  ])('过载引爆按 %i 连击增伤，最高 160', (combo, damage) => {
+    const { run, enemy } = practice('blade')
+    enemy.x = run.player.x + 250
+    run.combo = combo
+    run.comboTimer = COMBO_WINDOW
+    run.player.energy = 100
+    run.input.overdriveQueued = true
+    run.step()
+    expect(enemy.hp).toBe(enemy.maxHp - damage)
+  })
+})
+
 describe('战机核心与反击', () => {
   it('逐风加快移动并缩短冲刺冷却，赤焰仅在高连击时加速开火', () => {
     const { run: wind } = practice('blade')
@@ -106,6 +172,8 @@ describe('战机核心与反击', () => {
 
   it('一次冲刺反弹多发敌弹，只奖励一次，并能回击敌人', () => {
     const { run, enemy } = practice('blade')
+    run.combo = 7
+    run.comboTimer = STEP
     run.player.dashTime = 0.15
     for (const offset of [-5, 5]) {
       run.bullets.push({
@@ -124,8 +192,64 @@ describe('战机核心与反击', () => {
     run.armory.updateBullets(run)
     expect(run.bullets.every((bullet) => !bullet.enemy && bullet.vx > 0)).toBe(true)
     expect(run.hud()).toMatchObject({ hp: 100, energy: 12, sand: 1, parries: 1 })
+    expect(run.combo).toBe(7)
+    expect(run.comboTimer).toBe(COMBO_WINDOW)
     for (let frame = 0; frame < 12; frame++) run.armory.updateBullets(run)
     expect(enemy.hp).toBe(enemy.maxHp - 180)
+  })
+
+  it.each([false, true])('编队震波预警后仅结算一次，冲刺反击清扫近身敌人：%s', (dash) => {
+    const run = new SurvivorRun('normal', 'blade', undefined, () => 0.5)
+    run.encounters.stage = 1
+    run.elapsed = 140
+    run.velocity.x = 255
+    run.encounters.spawn(run)
+    const wave = run.shockwaves[0]
+    expect(wave.delay).toBeGreaterThan(0)
+    expect(wave.x).toBeGreaterThan(run.player.x)
+    expect(run.bullets).toHaveLength(0)
+    const enemy = run.enemies[0]
+    Object.assign(enemy, { x: run.player.x + 100, hp: 1000, frozen: 1 })
+    wave.radius = wave.x - run.player.x
+    wave.delay = 2 * STEP
+    if (dash) run.player.dashTime = 0.1
+    run.encounters.attack(run)
+    expect(run.player.hp).toBe(100)
+    expect(run.parries).toBe(0)
+    run.encounters.attack(run)
+    run.player.invulnerable = 0
+    run.encounters.attack(run)
+    expect(run.player.hp).toBe(dash ? 100 : 88)
+    expect(enemy.hp).toBe(dash ? 840 : 1000)
+    expect(run.parries).toBe(Number(dash))
+  })
+
+  it.each([0, 1, 2])('狂潮第 %i 场首领战后两翼齐射，下一场入场清除旧弹幕', (stage) => {
+    const run = new SurvivorRun('surge', 'blade', undefined, () => 0.5)
+    run.encounters.stage = stage
+    run.elapsed = stage * 120 + 20
+    run.encounters.spawn(run)
+    expect(run.shockwaves).toHaveLength(stage ? 1 : 0)
+    expect(run.bullets.filter((bullet) => bullet.enemy)).toHaveLength([0, 6, 10][stage])
+    run.elapsed = (stage + 1) * 120
+    run.encounters.spawn(run)
+    expect(run.boss?.bossTier).toBe(stage + 1)
+    expect(run.bullets).toHaveLength(0)
+    expect(run.shockwaves).toHaveLength(0)
+  })
+
+  it('狂潮终局狂暴时，连续震波之间仍能恢复基础冲刺', () => {
+    const run = new SurvivorRun('surge', 'blade', undefined, () => 0.5, 'aegis')
+    run.encounters.stage = 2
+    run.elapsed = 360
+    run.encounters.spawn(run)
+    const boss = run.boss!
+    boss.hp = boss.maxHp * 0.5
+    boss.shootTimer = 0
+    run.encounters.attack(run)
+    expect(run.shockwaves).toHaveLength(1)
+    expect(boss.shootTimer).toBeLessThan(0.62)
+    expect(boss.shootTimer * 5).toBeGreaterThanOrEqual(run.dashCooldown)
   })
 
   it.each([false, true])('首领震波仅命中一次，冲刺反击：%s', (dash) => {
@@ -150,6 +274,18 @@ describe('战机核心与反击', () => {
 })
 
 describe('悬赏与星砂', () => {
+  it('虹吸反应堆每 30 次击杀回收掉落并治疗一次', () => {
+    const { run, enemy } = practice('blade')
+    run.build.install('harvest', 'boss')
+    run.player.hp = 60
+    for (let i = 0; i < 29; i++) run.hit({ ...enemy, hp: 1 }, 1, '#fff')
+    expect(run.player.hp).toBe(60)
+    expect(run.pickups.every((item) => !item.attracted)).toBe(true)
+    run.hit({ ...enemy, hp: 1 }, 1, '#fff')
+    expect(run.player.hp).toBe(65)
+    expect(run.pickups.every((item) => item.attracted)).toBe(true)
+  })
+
   it('连续穿越三座星门重置冲刺，暂停冻结倒计时，奖励只结算一次', () => {
     const run = new SurvivorRun('normal', 'blade', undefined, () => 0.8)
     run.elapsed = 44

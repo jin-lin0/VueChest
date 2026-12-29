@@ -3,6 +3,7 @@ import {
   BOUNTY,
   CAPTURE_TIME,
   BEACON_RADIUS,
+  COMBO_WINDOW,
   STEP,
   SHIELD,
   TAU,
@@ -16,6 +17,8 @@ import { Armory } from './armory'
 import { Encounters } from './encounters'
 import {
   Build,
+  HARVEST_INTERVAL,
+  POWER_PERCENT,
   prices,
   resonances,
   type Blueprint,
@@ -136,7 +139,8 @@ export class SurvivorRun {
     )
   }
   get damageScale() {
-    return (1 + this.build.level('power') * 0.2) * (this.build.level('sacrifice') ? 1.55 : 1)
+    const power = 1 + (this.build.level('power') * POWER_PERCENT) / 100
+    return power * (this.build.level('sacrifice') ? 1.55 : 1)
   }
   get boss() {
     return this.enemies.find((e) => e.kind === 'boss' && e.hp > 0)
@@ -216,7 +220,7 @@ export class SurvivorRun {
       if (this.build.level('stasis')) {
         for (const enemy of this.enemies) if (!enemy.bossTier) enemy.frozen = 3
       }
-      this.explode(p, 320, 85, '#ffb444')
+      this.explode(p, 320, 85 + Math.min(75, this.combo * 2), '#ffb444')
       this.screenShake = 6
       this.sound('overdrive')
     }
@@ -263,6 +267,7 @@ export class SurvivorRun {
     if (this.parried || !this.player.dashTime || this.phase !== 'playing') return
     this.parried = true
     this.parries++
+    if (this.combo) this.comboTimer = COMBO_WINDOW
     this.sand++
     this.charge(12)
     this.label(this.player, '反弹 · 星砂 +1', '#75ffdc', 18)
@@ -341,17 +346,27 @@ export class SurvivorRun {
 
   private charge(amount: number) {
     const p = this.player
-    if (!p.overdrive)
-      p.energy = Math.min(100, p.energy + amount * (this.build.level('engine') ? 2 : 1))
+    if (p.overdrive || p.energy >= 100) return 0
+    const gain = Math.min(100 - p.energy, amount * (this.build.level('engine') ? 2 : 1))
+    p.energy += gain
+    return gain
   }
 
   private kill(e: Enemy) {
     const boss = e.kind === 'boss'
     this.kills++
     this.combo++
-    this.comboTimer = 2.2
-    if (this.combo === 10 && this.core === 'blaze')
-      this.label(this.player, '赤焰 · 加速', '#ff975d', 18)
+    this.comboTimer = COMBO_WINDOW
+    if (this.combo === 10 || this.combo === 20 || this.combo === 30) {
+      const gain = this.charge(12)
+      const frenzy = this.combo === 10 && this.core === 'blaze'
+      const bonus = this.player.energy === 100 ? '能量已满' : `能量 +${gain}`
+      this.burst(this.player, '#ffca65', 12, 190)
+      if (frenzy || gain) {
+        const title = frenzy ? '赤焰加速' : `连击 ${this.combo}`
+        this.label(this.player, gain ? `${title} · ${bonus}` : title, '#ffca65', 17)
+      }
+    }
     const loot = Number(e.elite) + Number(this.kills % 20 === 0)
     if (loot) {
       this.sand += loot
@@ -365,8 +380,10 @@ export class SurvivorRun {
     this.burst(e, e.color, boss ? 48 : e.elite ? 20 : 9, boss ? 340 : 175)
     this.player.xp += 2
     this.drop(e, 'xp', boss ? 90 : e.elite ? 22 : e.kind === 'drone' ? 4 : 7)
-    if (!boss && this.random() < 0.012) this.drop(e, 'heal', 14)
-    if (this.build.level('harvest') && this.kills % 15 === 0) {
+    // 首领战后击杀频率大幅上升，降低随机补血频率，保留争夺补给的价值。
+    const healChance = this.encounters.stage ? 0.005 : 0.012
+    if (!boss && this.random() < healChance) this.drop(e, 'heal', 14)
+    if (this.build.level('harvest') && this.kills % HARVEST_INTERVAL === 0) {
       this.vacuum()
       this.heal(5)
     }

@@ -66,7 +66,7 @@ export class Armory {
           vy: Math.sin(angle) * 870,
           radius: 5 * (1 + build.level('pierce') * 0.25),
           life: 1.05,
-          damage: 22,
+          damage: 24,
           pierce: build.level('pierce'),
           color: p.overdrive ? '#ffcd66' : '#7afcff',
           enemy: false,

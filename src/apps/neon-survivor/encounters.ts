@@ -4,6 +4,10 @@ import {
   clamp,
   compactInPlace,
   distanceSquared,
+  ENEMY_CAP,
+  enemyDamageCurve,
+  enemyHealthCurve,
+  enemySpeedCurve,
   GATE_COUNT,
   GATE_RADIUS,
   pointAt,
@@ -79,10 +83,10 @@ export class Encounters {
     if (boss) {
       this.reinforcements -= STEP
       if (this.reinforcements <= 0) {
-        for (let i = 0; i <= this.stage && enemies.length < 23; i++) {
+        for (let i = 0; i <= this.stage && enemies.length < 28; i++) {
           this.add(run, i === 2 ? 'shooter' : 'drone', around(p, random() * TAU, 465))
         }
-        this.reinforcements = 6 - this.stage * 0.6
+        this.reinforcements = 5.2 - this.stage * 0.45
       }
       return
     }
@@ -95,6 +99,7 @@ export class Encounters {
       run.beacons = []
       this.mission = undefined
       run.hazards.length = 0
+      run.shockwaves.length = 0
       this.add(run, 'boss', around(p, random() * TAU, 392))
       run.sound('boss')
       run.screenShake = 9
@@ -102,8 +107,8 @@ export class Encounters {
       return
     }
     if (elapsed >= this.barrage) {
-      this.barrage = elapsed + Math.max(6, 14 - wave * 0.6) - (run.difficulty === 'surge' ? 2 : 0)
-      this.strike(run, wave >= 8 ? 5 : 3)
+      this.barrage = elapsed + Math.max(5.5, 13 - wave * 0.65) - (run.difficulty === 'surge' ? 2 : 0)
+      this.strike(run, wave >= 10 ? 6 : wave >= 8 ? 5 : 3)
     }
     while (this.event < events.length && elapsed >= events[this.event][0]) {
       const [start, event] = events[this.event++]
@@ -137,30 +142,55 @@ export class Encounters {
         e.charge = 0
       }
     }
-    const cap = Math.min(84, 28 + wave * 4 + (run.difficulty === 'surge' ? 12 : 0))
+    const surge = run.difficulty === 'surge'
+    const cap = Math.min(
+      90,
+      28 + Math.floor(wave * 4.5) + Math.floor(elapsed / 60) * 3 + (surge ? 12 : 0),
+    )
     if (enemies.length >= cap) return
     const pack = waves[wave - 1].pack
     if (elapsed >= this.nextPack) {
-      const angle = random() * TAU
-      const count = wave === 1 ? 7 : 7 + Math.floor(wave / 2)
-      for (let i = 0; i < count; i++) {
-        const kind = elapsed < 1 ? 'drone' : pack[i % pack.length]
-        const radius = elapsed < 1 ? 240 + random() * 128 : 410 + random() * 90
-        this.add(run, kind, around(p, angle + (i * TAU) / count, radius), wave > 1 && i === 0)
-      }
-      this.nextPack = elapsed + 13 + random() * 5
+      this.spawnPack(run, pack)
+      this.nextPack = elapsed + 12.5 + random() * 4.5 - this.stage * (surge ? 2 : 1.5)
     }
     if (elapsed < this.nextSpawn) return
-    const scale = run.difficulty === 'surge' ? 1.25 : 1
+    const scale = surge ? 1.25 : 1
     this.nextSpawn =
-      elapsed + (Math.max(0.19, 0.58 - elapsed * 0.0013) * (0.8 + random() * 0.4)) / scale
-    const kind = elapsed < 7 || random() < 0.52 ? 'drone' : pack[Math.floor(random() * pack.length)]
+      elapsed + (Math.max(0.18, 0.56 - elapsed * 0.0012) * (0.8 + random() * 0.4)) / scale
+    const kind = elapsed < 7 || random() < 0.44 ? 'drone' : pack[Math.floor(random() * pack.length)]
     this.add(
       run,
       kind,
       around(p, random() * TAU, 475 + random() * 100),
-      wave > 2 && random() < wave * 0.009,
+      wave > 2 && random() < 0.01 + wave * 0.01,
     )
+  }
+
+  private spawnPack(run: SurvivorRun, pack: EnemyKind[]) {
+    const { player: p, velocity: v, elapsed, wave, random } = run
+    // 首领战后，编队从航线前方发出震波。可以转向脱离，也可以迎面冲刺反击。
+    const angle =
+      this.stage && (v.x || v.y)
+        ? Math.atan2(v.y, v.x) + (random() - 0.5) * 1.2
+        : random() * TAU
+    const count = wave === 1 ? 7 : 8 + Math.floor(wave * 0.6) + this.stage * 3
+    const flank = Math.floor(count / 4)
+    for (let i = 0; i < count; i++) {
+      const kind = elapsed < 1 ? 'drone' : pack[i % pack.length]
+      const radius = elapsed < 1 ? 240 + random() * 128 : 410 + random() * 90
+      const point = around(p, angle + (i * TAU) / count, radius)
+      const enemy = this.add(run, kind, point, wave > 1 && i === 0)
+      if (!enemy) break
+      if (!this.stage) continue
+      if (i === 0) {
+        run.shockwaves.push({ ...point, radius: 32, delay: 0.85, spent: false })
+      } else if (run.difficulty === 'surge' && (i === flank || i === count - flank)) {
+        const aim = angleTo(enemy, { x: p.x + v.x * 0.6, y: p.y + v.y * 0.6 })
+        for (let shot = -this.stage; shot <= this.stage; shot++) {
+          this.shoot(run, enemy, aim + shot * 0.28, 245, 10)
+        }
+      }
+    }
   }
 
   updateMission(run: SurvivorRun) {
@@ -185,13 +215,15 @@ export class Encounters {
   }
 
   private add(run: SurvivorRun, kind: EnemyKind, point: Vector, elite = false, small = false) {
-    if (run.enemies.length >= 96) return
+    if (run.enemies.length >= ENEMY_CAP) return
     const base = stats[kind]
     const tier = kind === 'boss' ? this.stage : 0
     const hp =
       base.hp *
       run.difficultyScale *
-      (tier ? [1, 1, 2.5, 5.1][tier] : (1 + run.elapsed * 0.009) * (elite ? 2.3 : small ? 0.48 : 1))
+      (tier
+        ? [1, 1, 3.4, 8.5][tier]
+        : enemyHealthCurve(run.elapsed) * (elite ? 2.45 : small ? 0.48 : 1))
     const enemy: Enemy = {
       x: point.x,
       y: point.y,
@@ -200,14 +232,15 @@ export class Encounters {
       maxHp: hp,
       elite,
       bossTier: tier,
-      radius: base.radius * (elite ? 1.2 : small ? 0.68 : 1),
-      speed: base.speed * (small ? 1.4 : 1) * (1 + 0.032 * run.wave),
-      damage: base.damage * run.difficultyScale * (elite ? 1.35 : 1),
+      radius: base.radius * (elite ? 1.22 : small ? 0.68 : 1),
+      speed: base.speed * (small ? 1.4 : 1) * enemySpeedCurve(run.wave),
+      damage:
+        base.damage * run.difficultyScale * enemyDamageCurve(run.elapsed) * (elite ? 1.45 : 1),
       color: base.color,
       angle: 0,
       hitFlash: 0,
       contactTimer: 0,
-      shootTimer: 0.6 + run.random(),
+      shootTimer: tier ? 0.25 : 0.6 + run.random(),
       orbit: run.random() * TAU,
       charge: 0,
       volley: 0,
@@ -244,12 +277,18 @@ export class Encounters {
             life: 0.28,
             beam: true,
           })
-          run.hit(boss, Math.min(500, boss.maxHp * 0.04), '#75ffdc')
-        }
-      } else run.hurt(16 * run.difficultyScale)
+          run.hit(boss, Math.min(1000, boss.maxHp * 0.04), '#75ffdc')
+        } else run.explode(p, 225, 160, '#75ffdc')
+      } else {
+        const tier = run.boss?.bossTier ?? 0
+        run.hurt([12, 16, 20, 28][tier] * run.difficultyScale)
+      }
       if (run.phase !== 'playing') return
     }
-    compactInPlace(run.shockwaves, (wave) => wave.radius < 960)
+    if (run.shockwaves.length) {
+      const range = run.boss ? 960 : 680
+      compactInPlace(run.shockwaves, (wave) => wave.radius < range)
+    }
     for (const zone of run.hazards) {
       zone.delay -= STEP
       if (zone.delay > 0) continue
@@ -373,13 +412,15 @@ export class Encounters {
 
   private pattern(run: SurvivorRun, e: Enemy) {
     const tier = e.bossTier
-    const enraged = e.hp < e.maxHp * 0.45
-    const n = 8 + tier * 2 + (enraged ? 2 : 0)
+    const enraged = e.hp < e.maxHp * 0.55
+    const surge = run.difficulty === 'surge' && tier > 1
+    const n = 8 + tier * 2 + (enraged ? 2 : 0) + (surge ? 2 : 0)
     const volley = e.volley++
-    e.shootTimer = (enraged ? 1.03 : 1.32) - tier * 0.1
+    // 每五轮一次震波，最快的终局狂暴也为基础冲刺留足 2.8 秒冷却。
+    e.shootTimer = ((enraged ? 0.92 : 1.22) - tier * 0.1) * (surge ? 0.91 : 1)
     if (volley % 5 === 0) {
       run.shockwaves.push({ x: e.x, y: e.y, radius: e.radius, delay: 0.85, spent: false })
-      return
+      if (tier === 1) return
     }
     if (tier >= 2 && volley % 3 === 1) {
       this.strike(run, tier === 2 ? 3 : 5)
@@ -391,7 +432,7 @@ export class Encounters {
     const count = fan ? 5 + tier : n
     for (let i = 0; i < count; i++) {
       const a = fan ? e.angle + (i - (count - 1) / 2) * 0.21 : (i * TAU) / n + volley * 0.35
-      this.shoot(run, e, a, 215 + tier * 20, 8 + tier * 2)
+      this.shoot(run, e, a, 215 + tier * 20 + (surge ? 25 : 0), 8 + tier * 2)
     }
     if (tier === 2) this.shoot(run, e, e.angle, 315, 12)
   }

@@ -71,10 +71,11 @@ export const resonances = {
 export type Resonance = keyof typeof resonances
 export const resonanceIds = Object.keys(resonances) as Resonance[]
 
+export const POWER_PERCENT = 22
 export const modules = {
   crit: { title: '弱点解析', max: 4, description: '所有武器暴击率 +10%' },
   armor: { title: '偏转装甲', max: 4, description: '受到的伤害降低 10%' },
-  power: { title: '高能弹芯', max: 4, description: '所有武器基础伤害 +20%' },
+  power: { title: '高能弹芯', max: 4, description: `所有武器基础伤害 +${POWER_PERCENT}%` },
   magnet: { title: '引力涡轮', max: 3, description: '拾取范围 +65，移动速度 +8%' },
   haste: { title: '超频扳机', max: 4, description: '所有武器攻击速度 +15%' },
   burst: { title: '棱镜阵列', max: 3, description: '主炮每轮多射 1 发' },
@@ -84,12 +85,16 @@ export const modules = {
   repair: { title: '纳米修复', max: 3, description: '每秒恢复 0.6 生命' },
 } as const
 
+export const HARVEST_INTERVAL = 30
 export const relics = {
   sacrifice: { title: '破釜沉舟', description: '最终伤害 +55%，生命上限降低 30%' },
   rebirth: { title: '不死鸟', description: '致命伤时恢复全部生命并无敌 3 秒，限一次' },
   engine: { title: '永动核心', description: '过载持续时间翻倍，所需能量减半' },
   shock: { title: '震荡尾流', description: '每次冲刺在起点和终点引爆冲击波' },
-  harvest: { title: '虹吸反应堆', description: '每击杀 15 个敌人，吸取全场掉落并恢复 5 生命' },
+  harvest: {
+    title: '虹吸反应堆',
+    description: `每击杀 ${HARVEST_INTERVAL} 个敌人，吸取全场掉落并恢复 5 生命`,
+  },
 } as const
 
 export const mutations = {
