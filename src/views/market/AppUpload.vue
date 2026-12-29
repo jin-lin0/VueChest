@@ -7,9 +7,13 @@ import { useAuthStore } from '@/stores/auth'
 import PlatformPage from '@/components/business/PlatformPage.vue'
 import Skeleton from '@/components/common/Skeleton.vue'
 import { isSafeInternalLink } from '@/lib/internal-link'
-import { addedNetworkPermissions } from '@/lib/bundle-integrity'
 import { isMarketVersion } from '@vuechest/market/version'
-import { addedPermissions, isSandboxPermission, permissionLabels } from '@/lib/sandbox-permissions'
+import {
+  addedNetworkPermissions,
+  addedPermissions,
+  isSandboxPermission,
+  permissionLabels,
+} from '@/lib/sandbox-permissions'
 import AppScreenshots from './AppScreenshots.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { compareVersions, useMarketStore, type MarketAppItem } from '@/stores/market'

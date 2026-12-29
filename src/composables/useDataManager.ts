@@ -1,135 +1,171 @@
-import { ref } from 'vue'
-import { exportAllData, importAllData } from '@/lib/storage'
+import { ref, shallowRef, watch } from 'vue'
 import { errorMessage } from '@/lib/error-message'
+import {
+  collectBackup, makeBackup, parseBackup, previewBackup, readRecovery, replaceFromBackup,
+  saveRecovery, scopeLabel, type Backup, type BackupScope,
+} from '@/lib/data-backup'
+import { downloadFile } from '@/utils/common'
 
 interface DataManagerOptions {
-  /** 全局确认框（`useConfirm().confirm`）。 */
   confirm: (message: string) => Promise<boolean>
-  /** 成功后的刷新动作，默认整页 reload。 */
   reload?: () => void
 }
 
-/** 管理本地数据导出、导入和重置，集中处理写入状态与失败反馈。 */
 export function useDataManager({
   confirm,
   reload = () => window.location.reload(),
 }: DataManagerOptions) {
-  const showDataManager = ref(false)
+  const scope = ref<BackupScope>('all')
   const importText = ref('')
   const importStatus = ref('')
-  /** 状态是「成功」还是「失败」，显式记录。 */
   const importOk = ref(false)
-  /** 从确认开始直到成功刷新前，都不允许再次整表覆盖。 */
   const busy = ref(false)
-
-  const RELOAD_DELAY = 700
+  const recovery = shallowRef<Backup | null>(null)
+  const recoveryReady = ref(false)
+  const preview = shallowRef<{
+    backup: Backup
+    rows: ReturnType<typeof previewBackup>
+    restore: boolean
+  } | null>(null)
 
   function setStatus(message: string, ok = false) {
     importStatus.value = message
     importOk.value = ok
   }
 
-  function openDataManager() {
+  watch(importText, () => {
+    preview.value = null
     setStatus('')
-    showDataManager.value = true
+  }, { flush: 'sync' })
+
+  async function openDataManager() {
+    if (busy.value) return
+    busy.value = true
+    recoveryReady.value = false
+    recovery.value = null
+    importText.value = ''
+    preview.value = null
+    setStatus('')
+    try {
+      recovery.value = await readRecovery()
+      recoveryReady.value = true
+    } catch (error) {
+      setStatus('读取恢复点失败：' + errorMessage(error))
+    } finally {
+      busy.value = false
+    }
   }
+
+  const skippedNotice = (backup: Backup) =>
+    backup.skipped?.length ? `，已跳过 ${backup.skipped.length} 项损坏的游戏数据` : ''
 
   async function handleExport() {
-    const data = await exportAllData()
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-    )
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `vuechest-backup-${new Date().toISOString().slice(0, 10)}.json`
-    anchor.click()
-    URL.revokeObjectURL(url)
-  }
-
-  async function handleImport() {
     if (busy.value) return
-
-    // 解析与持久化失败分别提示。
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(importText.value)
-    } catch {
-      setStatus('JSON 解析失败，请检查文件内容')
-      return
-    }
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      Array.isArray(parsed) ||
-      Object.keys(parsed).length === 0
-    ) {
-      setStatus('请选择有效且非空的 VueChest 备份文件')
-      return
-    }
-
     busy.value = true
-    let succeeded = false
     try {
-      await importAllData(parsed as Record<string, unknown>)
-      succeeded = true
+      const backup = await collectBackup(scope.value)
+      if (!backup.count) return setStatus(backup.skipped?.length ? '没有可用的游戏存档' : '所选分类暂无数据')
+      downloadFile(
+        `vuechest-${scope.value}-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify(backup, null, 2), 'application/json',
+      )
+      setStatus('已导出' + scopeLabel(backup.scope) + skippedNotice(backup), true)
     } catch (error) {
-      // importAllData 是先落盘、后改内存（见 storage.ts），失败时内存与磁盘都没动过。
-      setStatus(`导入失败：写入本地数据时出错（${errorMessage(error)}），原有数据未被改动`)
-      return
+      setStatus('导出失败：' + errorMessage(error))
     } finally {
-      if (!succeeded) busy.value = false
+      busy.value = false
     }
-
-    setStatus('导入成功，即将刷新页面', true)
-    setTimeout(reload, RELOAD_DELAY)
   }
 
-  function handleFileImport(event: Event) {
+  function showPreview(backup: Backup, restore = false) {
+    preview.value = { backup, rows: previewBackup(backup), restore }
+    setStatus('')
+  }
+
+  function parseText(text: string) {
+    preview.value = null
+    try {
+      showPreview(parseBackup(JSON.parse(text)))
+    } catch (error) {
+      setStatus(error instanceof SyntaxError ? 'JSON 解析失败，请检查文件内容' : errorMessage(error))
+    }
+  }
+
+  function handleImport() {
+    if (!busy.value) parseText(importText.value)
+  }
+
+  async function handleFileImport(event: Event) {
     if (busy.value) return
     const input = event.target as HTMLInputElement
     const file = input.files?.[0]
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      importText.value = String(reader.result || '')
-      void handleImport()
-    }
-    reader.readAsText(file)
     input.value = ''
+    busy.value = true
+    importText.value = ''
+    preview.value = null
+    try {
+      parseText(await file.text())
+    } catch {
+      setStatus('备份文件读取失败')
+    } finally {
+      busy.value = false
+    }
   }
 
-  async function handleReset() {
+  async function createPoint() {
+    if (busy.value || !recoveryReady.value) return
+    busy.value = true
+    try {
+      if (recovery.value && !(await confirm('确定替换现有恢复点吗？'))) return
+      recovery.value = await saveRecovery(scope.value, recovery.value)
+      if (preview.value?.restore) preview.value = null
+      setStatus('已创建恢复点' + skippedNotice(recovery.value), true)
+    } catch (error) {
+      setStatus('创建恢复点失败：' + errorMessage(error))
+    } finally {
+      busy.value = false
+    }
+  }
+
+  function reviewPoint() {
+    if (!busy.value && recovery.value) {
+      importText.value = ''
+      showPreview(recovery.value, true)
+    }
+  }
+
+  async function replace(backup: Backup, action: '重置' | '恢复' | '导入') {
     if (busy.value) return
     busy.value = true
-    let succeeded = false
+    setStatus('')
+    const reviewed = preview.value
     try {
-      const ok = await confirm('确定要重置应用吗？这将清空所有本地数据，且不可恢复。')
-      if (!ok) return
-      await importAllData({})
-      succeeded = true
+      const effect = action === '重置' ? '清空全部本机数据' : '替换' + scopeLabel(backup.scope)
+      if (!(await confirm(`确定${action}吗？将${effect}，并用当前数据替换本机恢复点。`))) return
+      if (reviewed !== preview.value) return
+      await replaceFromBackup(backup, recovery.value)
+      setStatus(action === '重置' ? '已重置，即将刷新页面' : action + '成功，即将刷新页面', true)
+      setTimeout(reload, 700)
     } catch (error) {
-      // 原先这里没有 try/catch：清库失败时用户看到的是「什么都没发生」——
-      // 状态行没更新、页面也没刷新，而 Promise 拒绝只落在控制台里。
-      setStatus(`重置失败：${errorMessage(error)}，原有数据未被改动`)
-      return
+      setStatus(`${action}失败：写入本地数据时出错（${errorMessage(error)}）`)
     } finally {
-      if (!succeeded) busy.value = false
+      if (!importOk.value) busy.value = false
     }
+  }
 
-    setStatus('已重置，即将刷新页面', true)
-    setTimeout(reload, RELOAD_DELAY)
+  function applyPreview() {
+    const item = preview.value
+    if (item) return replace(item.backup, item.restore ? '恢复' : '导入')
+  }
+
+  function handleReset() {
+    return replace(makeBackup('all', {}), '重置')
   }
 
   return {
-    showDataManager,
-    importText,
-    importStatus,
-    importOk,
-    busy,
-    openDataManager,
-    handleExport,
-    handleImport,
-    handleFileImport,
-    handleReset,
+    scope, importText, importStatus, importOk, busy, recovery, recoveryReady, preview,
+    openDataManager, handleExport, handleImport, handleFileImport, handleReset, createPoint,
+    reviewPoint, applyPreview,
   }
 }

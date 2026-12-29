@@ -14,10 +14,12 @@ import {
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ArrowUpToLine,
+  ArrowUpRight,
   SwatchBook,
   History,
   BookOpen,
   CircleMinus,
+  Database,
   Globe,
   LayoutGrid,
   Pencil,
@@ -58,7 +60,7 @@ import { useConfirm } from '@/composables/useConfirm'
 import { openCommandPalette, useCommandPaletteQuery } from '@/lib/command-palette'
 import { resolveCloudSyncStatus } from '@/lib/cloud-sync-status'
 import { moveWithin } from '@/lib/reorder'
-import { useDataManager } from '@/composables/useDataManager'
+import { useToolShortcuts } from '@/composables/useToolShortcuts'
 
 defineOptions({ name: 'WorkspaceHomeView' })
 
@@ -84,8 +86,10 @@ const marketStore = useMarketStore()
 const workspaceStore = useWorkspaceStore()
 const { confirm } = useConfirm()
 
-const dataManager = useDataManager({ confirm })
-const { showDataManager, openDataManager } = dataManager
+const showDataManager = ref(false)
+function openDataManager() {
+  showDataManager.value = true
+}
 
 workspaceStore.init()
 
@@ -138,6 +142,7 @@ watch(active, () => {
 watch(() => workspaceStore.ownerId, closeCustomization)
 const hasQuery = computed(() => !!query.value.trim())
 useCommandPaletteQuery(query)
+const { shortcuts } = useToolShortcuts(query)
 const searchField = ref<HTMLInputElement>()
 const tabBar = ref<HTMLElement>()
 const organizeButton = ref<HTMLButtonElement>()
@@ -369,6 +374,7 @@ const openRequestedPanel = (panel: unknown) => {
   let handled = true
   if (panel === 'settings' || panel === 'background') openCustomization('home')
   else if (panel === 'personalize') openCustomization('space')
+  else if (panel === 'data') void openDataManager()
   else if (panel === 'organize') setOrganizing(true)
   else if (panel === 'create-workspace') openCreateWorkspace()
   else handled = false
@@ -570,6 +576,14 @@ onDeactivated(() => {
           <AppIcon :app-key="app.appKey" :icon="app.icon" :size="23" /><span>{{ app.name }}</span>
         </RouterLink>
       </nav>
+      <nav v-if="shortcuts.length" class="tool-hits" aria-label="工具直达">
+        <RouterLink v-for="item in shortcuts.slice(0, 6)" :key="item.id" :to="item.route"
+          @click="workspaceStore.recordRecent('builtin:15')">
+          <component :is="item.icon || SlidersHorizontal" :size="21" />
+          <span><strong>{{ item.label }}</strong><small>{{ item.description }}</small></span>
+          <ArrowUpRight class="go" :size="16" />
+        </RouterLink>
+      </nav>
       <section class="apps-section" aria-label="工作区应用">
         <draggable
           v-if="displayApps.length"
@@ -642,7 +656,7 @@ onDeactivated(() => {
           </template>
         </draggable>
         <EmptyState
-          v-else
+          v-else-if="!shortcuts.length"
           :icon="hasQuery ? Search : LayoutGrid"
           :title="hasQuery ? '没有匹配的应用' : '这个工作区还是空的'"
         >
@@ -660,7 +674,7 @@ onDeactivated(() => {
 
     <footer class="page-footer">
       <span aria-live="polite"
-        >{{ displayApps.length }} 个应用 ·
+        ><template v-if="shortcuts.length">{{ shortcuts.length }} 个工具 · </template>{{ displayApps.length }} 个应用 ·
         {{ workspaceStore.config.workspaces.length }} 个工作区</span
       >
       <button
@@ -690,6 +704,7 @@ onDeactivated(() => {
       </template>
       <template v-else>
         <button @click="openAppManager"><LayoutGrid :size="16" />管理应用</button>
+        <button @click="dismissMenu(); openDataManager()"><Database :size="16" />数据管理</button>
         <button @click="openCustomization('space')"><SwatchBook :size="16" />工作区个性化</button>
         <button @click="openEditWorkspace"><Pencil :size="16" />重命名工作区</button>
         <button
@@ -748,7 +763,7 @@ onDeactivated(() => {
       </template>
     </Modal>
 
-    <DataManagerDialog v-if="showDataManager" :manager="dataManager" />
+    <DataManagerDialog v-if="showDataManager" @close="showDataManager = false" @sync="openSyncSettings" />
   </div>
 </template>
 
@@ -1033,6 +1048,27 @@ onDeactivated(() => {
   background: var(--space-light);
   border-color: transparent;
 }
+.tool-hits {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 236px), 1fr));
+  margin-bottom: 16px;
+}
+.tool-hits a {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  color: var(--accent-text);
+  text-decoration: none;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.tool-hits a:is(:hover, :focus-visible) { border-color: var(--accent); }
+.tool-hits strong { color: var(--text-primary); font-size: var(--font-size-body); }
+.tool-hits small { display: block; color: var(--text-muted); font-size: var(--font-size-meta); }
+.tool-hits .go { margin-left: auto; }
 .app-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

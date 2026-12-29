@@ -1,6 +1,7 @@
 import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { gameIds, type GameId } from './routes'
+import { isRhythmScore } from './saveData'
 
 export type { GameId } from './routes'
 
@@ -21,7 +22,20 @@ export interface OzakiProgress {
   seconds: number
 }
 
+interface GameStats {
+  plays: number
+  wins: number
+  bestScore: number | null
+}
+
+function emptyStats() {
+  return Object.fromEntries(gameIds.map((id) => [id, { plays: 0, wins: 0, bestScore: null }])) as Record<GameId, GameStats>
+}
+
 export interface GameCenterProfile {
+  stats: Record<GameId, GameStats>
+  rhythmMaster: boolean
+  ozakiBestSeconds: number | null
   version: 2
   ozaki: OzakiProgress
   launches: Record<GameId, number>
@@ -41,6 +55,9 @@ export interface DailyChallenge {
 
 export const DEFAULT_GAME_PROFILE: GameCenterProfile = {
   version: 2,
+  stats: emptyStats(),
+  rhythmMaster: false,
+  ozakiBestSeconds: null,
   ozaki: { completed: 0, score: 0, seconds: 0 },
   launches: { racing: 0, rhythm: 0, snake: 0, 'neon-survivor': 0, ozaki: 0 },
   recent: [],
@@ -94,12 +111,77 @@ function rankScores(entries: GameResult[]) {
     })
 }
 
-export function normalizeGameProfile(value: unknown): GameCenterProfile {
-  if (!value || typeof value !== 'object') return structuredClone(DEFAULT_GAME_PROFILE)
-  const raw = value as Partial<GameCenterProfile>
+type Career = Pick<GameCenterProfile, 'stats' | 'rhythmMaster' | 'ozakiBestSeconds'>
+
+function isMasterRank(rank: GameResult['rank']) {
+  return rank === 'S' || rank === 'SS' || rank === 'SSS'
+}
+
+function countResult(career: Career, item: GameResult) {
+  // 尾崎单项只参加单项排行，不算作一次连闯结算。
+  if (typeof scoreCategory(item) === 'number') return
+  const stats = career.stats[item.gameId]
+  stats.plays++
+  if (item.won === true) stats.wins++
+  if (typeof item.score === 'number' && Number.isFinite(item.score)) {
+    stats.bestScore = Math.max(stats.bestScore ?? item.score, item.score)
+  }
+  if (item.gameId === 'rhythm' && isMasterRank(item.rank)) {
+    career.rhythmMaster = true
+  }
+  if (item.gameId === 'ozaki' && item.won && item.metadata?.stages === 8 &&
+      typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0) {
+    career.ozakiBestSeconds = Math.min(career.ozakiBestSeconds ?? Infinity, item.duration)
+  }
+}
+
+function careerFrom(
+  raw: Partial<GameCenterProfile>,
+  results: GameResult[],
+  scores: GameResult[],
+  rhythmScores: unknown,
+) {
+  const career: Career = { stats: emptyStats(), rhythmMaster: raw.rhythmMaster === true,
+    ozakiBestSeconds: raw.ozakiBestSeconds && Number.isFinite(raw.ozakiBestSeconds) &&
+      raw.ozakiBestSeconds > 0 ? raw.ozakiBestSeconds : null }
+  // 现存的结算与榜单可能重叠。只取可证实的下限，反复读取不累加。
+  const seen = new Set<string>()
+  for (const item of [...results, ...scores]) {
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    countResult(career, item)
+  }
+  // 音游成绩与游戏中心结算分别生成 ID，不能按 ID 相加或据此重建结算。
+  if (Array.isArray(rhythmScores)) {
+    const rhythm = career.stats.rhythm
+    let plays = 0
+    for (const item of rhythmScores) {
+      if (!isRhythmScore(item)) continue
+      plays++
+      rhythm.bestScore = Math.max(rhythm.bestScore ?? item.score, item.score)
+      if (isMasterRank(item.rank)) career.rhythmMaster = true
+    }
+    rhythm.plays = Math.max(rhythm.plays, plays)
+  }
+  for (const id of gameIds) {
+    const saved = raw.stats?.[id]
+    if (!saved) continue
+    const stats = career.stats[id]
+    if (Number.isSafeInteger(saved.plays)) stats.plays = Math.max(stats.plays, saved.plays)
+    if (Number.isSafeInteger(saved.wins) && saved.wins <= stats.plays)
+      stats.wins = Math.max(stats.wins, saved.wins)
+    if (saved.bestScore !== null && Number.isFinite(saved.bestScore))
+      stats.bestScore = Math.max(stats.bestScore ?? saved.bestScore, saved.bestScore)
+  }
+  return career
+}
+
+export function normalizeGameProfile(value: unknown, rhythmScores?: unknown): GameCenterProfile {
+  const raw: Partial<GameCenterProfile> = value && typeof value === 'object' ? value : {}
   const results = Array.isArray(raw.results)
     ? raw.results.filter(validResult).slice(0, 200)
     : []
+  const highScores = rankScores([...results, ...(Array.isArray(raw.highScores) ? raw.highScores : [])])
   const dailyCompletions = Object.fromEntries(
     Object.entries(raw.dailyCompletions || {}).filter(([, item]) =>
       Boolean(
@@ -125,7 +207,8 @@ export function normalizeGameProfile(value: unknown): GameCenterProfile {
           .slice(0, 12)
       : [],
     results,
-    highScores: rankScores([...results, ...(Array.isArray(raw.highScores) ? raw.highScores : [])]),
+    highScores,
+    ...careerFrom(raw, results, highScores, rhythmScores),
     dailyCompletions,
     streak: {
       current: Math.max(0, Number(raw.streak?.current) || 0),
@@ -138,6 +221,7 @@ export function normalizeGameProfile(value: unknown): GameCenterProfile {
 export function loadGameProfile(): GameCenterProfile {
   return normalizeGameProfile(
     getStorage<GameCenterProfile>(STORAGE_KEYS.GAME_CENTER_PROFILE, DEFAULT_GAME_PROFILE),
+    getStorage(STORAGE_KEYS.RHYTHM_SCORES),
   )
 }
 
@@ -183,6 +267,7 @@ export function applyGameResult(
 ): GameCenterProfile {
   const profile = normalizeGameProfile(structuredClone(value))
   const entry: GameResult = { ...result, id: crypto.randomUUID(), gameId, playedAt }
+  countResult(profile, entry)
   profile.results = [entry, ...profile.results].slice(0, 200)
   const resultDate = new Date(playedAt)
   const today = dateKey(resultDate)
@@ -201,10 +286,9 @@ export function isDailyChallengeComplete(profile: GameCenterProfile, date = new 
 }
 
 export function dailyChallenge(date: Date): DailyChallenge {
-  const dayKey = Number(
-    `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`,
-  )
+  const dayKey = Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000)
   const challenges: DailyChallenge[] = [
+    { gameId: 'ozaki', title: '八项连闯', detail: '完成尾崎八项连闯', route: '/ozaki' },
     { gameId: 'racing', title: '计时赛', detail: '完成一场比赛并产生有效结算', route: '/racing' },
     { gameId: 'rhythm', title: '节奏练习', detail: '完成一首歌曲并生成结算成绩', route: '/rhythm' },
     { gameId: 'snake', title: '对战练习', detail: '完成一局本地或人机对战', route: '/snake' },

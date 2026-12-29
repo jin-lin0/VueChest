@@ -10,6 +10,7 @@ import {
   Palette,
   Image,
   QrCode,
+  type LucideIcon,
 } from '@lucide/vue'
 import { searchOperations } from './operations'
 export const GROUPS = ['文本与数据', '时间与计算', '图片与颜色']
@@ -18,14 +19,14 @@ interface Tool {
   id: string
   name: string
   group: string
-  icon: Component
+  icon: LucideIcon
   keywords: string
   views: View[]
 }
 function tool(
   group: number,
   name: string,
-  icon: Component,
+  icon: LucideIcon,
   keywords: string,
   first: View,
   ...views: View[]

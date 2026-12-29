@@ -35,7 +35,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   mocks.storage.clear()
   mocks.get.mockReset()
-  mocks.put.mockReset().mockResolvedValue({})
+  mocks.put.mockReset().mockResolvedValue({ data: { config: { updatedAt: 20 } } })
 })
 
 describe('workspace sync ownership', () => {
@@ -101,8 +101,8 @@ describe('workspace sync ownership', () => {
     let finish!: () => void
     mocks.put.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          finish = resolve
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { config: { updatedAt: 10 } } })
         }),
     )
     const first = store.pushToServer(true)
@@ -113,6 +113,10 @@ describe('workspace sync ownership', () => {
     finish()
     await Promise.all([first, second])
     expect(mocks.put).toHaveBeenCalledTimes(2)
+    expect(mocks.put.mock.calls[0][1].base).toBeNull()
+    expect(mocks.put.mock.calls[1][1].base).toBe(10)
+    expect(store.config.cloudBase).toBe(20)
+    expect(store.config.layoutUpdatedAt).toBe(20)
     expect(mocks.put.mock.calls[1][1].config.workspaces.at(-1).name).toBe('🧪  latest')
     expect(store.syncState).toBe('synced')
   })
@@ -249,5 +253,88 @@ describe('工作区个性化', () => {
     expect(
       normalizeBackground({ color: 'url(test)', intensity: -4, blur: 80, opacity: 0 }),
     ).toMatchObject({ color: '#8da7ec', intensity: 0, blur: 24, opacity: 65 })
+  })
+})
+
+describe('工作区云端版本', () => {
+  it('撤销下载后刷新仍保留恢复的本机工作区，不覆盖云端', async () => {
+    const store = useWorkspaceStore()
+    store.switchToUser(1)
+    store.createWorkspace('已恢复')
+    await store.pushToServer(true)
+    const saved = JSON.parse(JSON.stringify(store.config))
+    const cloud = { ...saved, updatedAt: 30, workspaces: [{ id: 'remote', name: '云端', items: [] }] }
+    await store.applyCloudWorkspace(cloud)
+    await store.restoreLocalConfig(saved)
+    mocks.get.mockResolvedValue({ data: { config: cloud } })
+    setActivePinia(createPinia())
+    const reloaded = useWorkspaceStore()
+    await reloaded.syncWithServer(1)
+    expect(reloaded.activeWorkspace.name).toBe('已恢复')
+    expect(reloaded.syncState).toBe('error')
+    expect(mocks.put).toHaveBeenCalledOnce()
+  })
+
+  it('云端布局写入期间的新编辑不会被稍后完成的下载覆盖', async () => {
+    const store = useWorkspaceStore()
+    store.switchToUser(1)
+    const pending = store.applyCloudWorkspace({
+      ...store.config, updatedAt: 15, workspaces: [{ ...store.activeWorkspace, name: '云端' }],
+    })
+    store.createWorkspace('正在编辑')
+    await expect(pending).rejects.toThrow('工作区')
+    expect(store.activeWorkspace.name).toBe('正在编辑')
+    expect(store.syncState).toBe('error')
+    setActivePinia(createPinia())
+    const reloaded = useWorkspaceStore()
+    reloaded.switchToUser(1)
+    expect(reloaded.activeWorkspace.name).toBe('正在编辑')
+  })
+
+  it('两端都修改后保留本机编辑，刷新后也不自动覆盖任一端', async () => {
+    const first = useWorkspaceStore()
+    first.switchToUser(1)
+    await first.pushToServer(true)
+    first.createWorkspace('本机编辑')
+    mocks.put.mockRejectedValueOnce(new Error('版本过期'))
+    expect(await first.pushToServer(true)).toBe(false)
+    expect(mocks.put.mock.calls[1][1].base).toBe(20)
+    mocks.get.mockResolvedValue({ data: { config: {
+      updatedAt: 30, workspaces: [{ id: 'remote', name: '其他设备', items: [] }],
+    } } })
+    setActivePinia(createPinia())
+    const reloaded = useWorkspaceStore()
+    await reloaded.syncWithServer(1)
+    expect(reloaded.syncState).toBe('error')
+    expect(reloaded.activeWorkspace.name).toBe('本机编辑')
+    expect(reloaded.config.cloudBase).toBe(20)
+    expect(mocks.put).toHaveBeenCalledTimes(2)
+  })
+
+  it('云端删除后刷新不会重新上传，手动上传使用当前版本', async () => {
+    const store = useWorkspaceStore()
+    store.switchToUser(1)
+    await store.pushToServer(true)
+    mocks.get.mockResolvedValue({ data: null })
+    await store.syncWithServer(1)
+    expect(store.config.cloudBase).toBeNull()
+    await store.syncWithServer(1)
+    expect(mocks.put).toHaveBeenCalledOnce()
+    await store.pushToServer(true)
+    expect(mocks.put.mock.calls[1][1].base).toBeNull()
+  })
+
+  it('本机没有改动时自动应用新布局，并用下载的版本提交下一次修改', async () => {
+    const store = useWorkspaceStore()
+    mocks.get.mockResolvedValue({ data: { config: {
+      updatedAt: 17, workspaces: [{ id: 'remote', name: '云端', items: [] }],
+    } } })
+    await store.syncWithServer(2)
+    expect(store.activeWorkspace.name).toBe('云端')
+    expect(store.config.cloudBase).toBe(17)
+    store.createWorkspace('第二个')
+    await store.pushToServer()
+    expect(mocks.put.mock.calls[0][1].base).toBe(17)
+    expect(store.config.cloudBase).toBe(20)
   })
 })

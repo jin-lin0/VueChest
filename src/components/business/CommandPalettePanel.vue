@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import {
   Bell,
   CodeXml,
+  Database,
   UserRound,
   BookOpenText,
   Cloud,
@@ -31,6 +32,7 @@ import AppIcon from './AppIcon.vue'
 import { useMarketStore, type MarketAppItem } from '@/stores/market'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { getStorage, setStorage } from '@/lib/storage'
+import { useToolShortcuts } from '@/composables/useToolShortcuts'
 import { useToast } from '@/composables/useToast'
 import { useTheme } from '@/composables/useTheme'
 import { useOverlay } from '@/composables/useOverlay'
@@ -178,6 +180,15 @@ const navigationCommands = computed<CommandItem[]>(() => {
       icon: House,
       route: '/',
       keywords: '首页 工作台 home workspace',
+    },
+    {
+      id: 'nav-data',
+      type: 'navigation',
+      label: '数据管理',
+      description: '本机备份与云同步',
+      icon: Database,
+      route: '/?panel=data',
+      keywords: '导入 导出 备份 恢复点 游戏存档 云同步',
     },
     {
       id: 'nav-market',
@@ -371,7 +382,20 @@ const appActionCommands = computed<CommandItem[]>(() => {
   )
 })
 
+const { shortcuts, loadShortcuts } = useToolShortcuts(query)
+const toolCommands = computed<CommandItem[]>(() =>
+  shortcuts.value.map((item) => ({
+    ...item,
+    type: 'navigation',
+    icon: item.icon || CodeXml,
+    appKey: 'builtin:15',
+    kindLabel: '开发工具箱',
+    keywords: query.value,
+    priority: 70,
+  })),
+)
 const allCommands = computed(() => [
+  ...toolCommands.value,
   ...appActionCommands.value,
   ...appCommands.value,
   ...marketCommands.value,
@@ -471,18 +495,26 @@ const execute = async (item: CommandItem | undefined) => {
   }
 }
 
-const handleKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing || !results.value.length) return
+// 首次加载目录前，当前第一项可能只是工具箱首页。等待时只响应最后一次有效的回车。
+let pendingEnter = 0
+watch([isOpen, query, selectedIndex], () => { pendingEnter++ }, { flush: 'sync' })
+
+const handleKeydown = async (event: KeyboardEvent) => {
+  if (event.isComposing) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    const current = ++pendingEnter
+    if (selectedIndex.value === 0) await loadShortcuts()
+    if (current === pendingEnter && isOpen.value) void execute(results.value[selectedIndex.value])
+    return
+  }
+  if (!results.value.length) return
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     selectedIndex.value = Math.min(selectedIndex.value + 1, results.value.length - 1)
   } else if (event.key === 'ArrowUp') {
     event.preventDefault()
     selectedIndex.value = Math.max(selectedIndex.value - 1, 0)
-  } else if (event.key === 'Enter') {
-    event.preventDefault()
-    void execute(results.value[selectedIndex.value])
-    return
   } else return
   void nextTick(() => {
     panel.value?.querySelector('.palette-item.selected')?.scrollIntoView({ block: 'nearest' })

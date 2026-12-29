@@ -1,5 +1,6 @@
 import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
+import { isRhythmScore } from '@/apps/game-center/saveData'
 import type { RhythmSource } from './ranking'
 import { summarizeNotes, type Beatmap } from './beatmap'
 
@@ -19,7 +20,8 @@ export interface RhythmScoreRecord {
 }
 
 export function loadRhythmScores() {
-  return getStorage<RhythmScoreRecord[]>(STORAGE_KEYS.RHYTHM_SCORES, []) || []
+  const scores = getStorage<RhythmScoreRecord[]>(STORAGE_KEYS.RHYTHM_SCORES)
+  return Array.isArray(scores) ? scores.filter(isRhythmScore) : []
 }
 
 export function saveRhythmScore(record: Omit<RhythmScoreRecord, 'id' | 'playedAt'>) {
@@ -34,7 +36,7 @@ export function saveRhythmScore(record: Omit<RhythmScoreRecord, 'id' | 'playedAt
 export function scoresForSong(scores: RhythmScoreRecord[], songId: string) {
   return scores
     .filter((item) => item.songId === songId)
-    .sort((a, b) => b.score - a.score || b.playedAt - a.playedAt)
+    .sort((a, b) => b.score - a.score || (b.playedAt ?? 0) - (a.playedAt ?? 0))
 }
 
 export function validateBeatmap(value: unknown): Beatmap {

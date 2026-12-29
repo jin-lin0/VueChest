@@ -43,8 +43,8 @@ import { useRhythmRanking } from './composables/useRhythmRanking'
 import type { RhythmSource, PlayCounts } from './core/ranking'
 import SongRanking from './components/SongRanking.vue'
 import SongPicker from './components/SongPicker.vue'
-import TrackPreview from './components/TrackPreview.vue'
 
+const TrackPreview = defineAsyncComponent(() => import('./components/TrackPreview.vue'))
 const Modal = defineAsyncComponent(() => import('@/components/common/Modal.vue'))
 const RhythmSettings = defineAsyncComponent(() => import('./components/RhythmSettings.vue'))
 
@@ -472,11 +472,11 @@ onMounted(() => {
           </div>
         </Collapse>
         <Collapse v-if="bestScores.length" title="本曲最佳">
-          <div v-for="s in bestScores" :key="s.id" class="score">
+          <div v-for="(s, i) in bestScores" :key="s.id ?? i" class="score">
             <b>{{ s.rank }}</b
             ><strong>{{ s.score.toLocaleString() }}</strong
             ><span>{{ s.difficulty }}</span
-            >{{ s.accuracy.toFixed(2) }}%
+            >{{ Number.isFinite(s.accuracy) ? s.accuracy.toFixed(2) + '%' : '—' }}
           </div>
         </Collapse>
       </section>

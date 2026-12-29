@@ -22,7 +22,5 @@ export function finishChapter(profile: GameCenterProfile, run: Run, practice = f
 }
 
 export function bestTime(profile: GameCenterProfile) {
-  return profile.results.reduce((time, result) =>
-    result.gameId === 'ozaki' && result.won && result.metadata?.stages === stages.length &&
-    result.duration && result.duration > 0 ? Math.min(time, result.duration) : time, Infinity)
+  return profile.ozakiBestSeconds ?? Infinity
 }

@@ -73,7 +73,7 @@ export async function collectSandboxStorage(
   appId: string | number,
 ): Promise<Record<string, unknown>> {
   const prefix = `sandbox:${appId}:`
-  const all = await dbGetAll()
+  const all = await dbGetAll((key) => key.startsWith(prefix) || HOST_SHARED_KEYS.includes(key))
   const snapshot: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(all)) {
     if (key.startsWith(prefix)) snapshot[key.slice(prefix.length)] = value
@@ -105,7 +105,7 @@ export async function inspectSandboxStorage(appId: string | number): Promise<San
 
 export async function clearSandboxStorage(appId: string | number): Promise<number> {
   const prefix = `sandbox:${appId}:`
-  const all = await dbGetAll()
+  const all = await dbGetAll((key) => key.startsWith(prefix))
   const keys = Object.keys(all).filter((key) => key.startsWith(prefix))
   await Promise.all(keys.map((key) => removeStorageAsync(key)))
   return keys.length

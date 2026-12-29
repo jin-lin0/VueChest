@@ -13,6 +13,10 @@ import { airReplay, approachReplays, archReplay, carveReplay, dynoReplay, lockRe
 
 const storage = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('@/lib/storage', () => ({
+  RECOVERY_KEY: 'data-manager:recovery',
+  importAllData: async (data: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(data)) storage.set(key, structuredClone(value))
+  },
   getStorage: (key: string, fallback: unknown) => storage.get(key) ?? fallback,
   setStorage: (key: string, value: unknown) => storage.set(key, structuredClone(value)),
 }))
@@ -740,7 +744,7 @@ it('从游戏中心进入冲浪试练，通关分数在单项榜和导入后的�
 
   const archive = JSON.stringify(exportGameArchive())
   storage.clear()
-  importGameArchive(JSON.parse(archive))
+  await importGameArchive(JSON.parse(archive))
   expect(loadGameProfile()).toMatchObject({
     ozaki: progress, results: [], highScores: [{
       gameId: 'ozaki', score: run.score, duration: run.seconds, metadata: { stage: 4, practice: true },

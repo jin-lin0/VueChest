@@ -1,23 +1,20 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { getStorage, setStorage, applyStoragePatch } from '@/lib/storage'
+import { getStorage, getStorageAsync, hasStorage, setStorage, applyStoragePatch } from '@/lib/storage'
 import { api } from '@/lib/request'
 import { compareVersions } from '@vuechest/market/version'
 import { createLatestOnly } from '@/utils/common'
 import { useAuthStore } from '@/stores/auth'
 import {
   addedNetworkPermissions,
-  fetchVerifiedBundle,
-  sha256Hex,
-  verifyBundleIntegrity,
-} from '@/lib/bundle-integrity'
-import {
   addedPermissions,
   normalizePermissions,
   type SandboxPermission,
 } from '@/lib/sandbox-permissions'
 
 export { compareVersions }
+
+const loadBundleIntegrity = () => import('@/lib/bundle-integrity')
 
 export interface MarketAppItem {
   id: number
@@ -352,6 +349,7 @@ export const useMarketStore = defineStore('market', () => {
     appId: number,
     meta: InstallMeta,
   ): Promise<{ entry: InstalledApp; code: string }> {
+    const { fetchVerifiedBundle } = await loadBundleIntegrity()
     const bundle = await fetchVerifiedBundle(meta.fileUrl, meta.sha256)
     return {
       code: bundle.code,
@@ -415,7 +413,7 @@ export const useMarketStore = defineStore('market', () => {
         [APP_CACHE_KEY]: next,
         [`${BUNDLE_KEY_PREFIX}${entry.id}`]: download.code,
       }
-      const oldBundle = getStorage<string>(`${BUNDLE_KEY_PREFIX}${entry.id}`, '')
+      const oldBundle = await getStorageAsync<string>(`${BUNDLE_KEY_PREFIX}${entry.id}`, '')
       if (previous && oldBundle) {
         patch[`${ROLLBACK_BUNDLE_KEY_PREFIX}${entry.id}`] = oldBundle
         patch[`${ROLLBACK_META_KEY_PREFIX}${entry.id}`] = { entry: previous, savedAt: Date.now() }
@@ -496,7 +494,7 @@ export const useMarketStore = defineStore('market', () => {
 
   // 按需补齐本地应用包缓存，支持跨设备恢复和已安装应用深度链接。
   async function ensureBundle(appId: number): Promise<string | null> {
-    const cached = getStorage<string>(`${BUNDLE_KEY_PREFIX}${appId}`, '')
+    const cached = await getStorageAsync<string>(`${BUNDLE_KEY_PREFIX}${appId}`, '')
     if (cached) return cached
     const installed = getCachedApp(appId)
     try {
@@ -513,12 +511,13 @@ export const useMarketStore = defineStore('market', () => {
         data: { fileUrl: string; sha256?: string | null }
       }>(path, { auth: false })
       if (!downloadRes.data.fileUrl) return null
+      const { fetchVerifiedBundle } = await loadBundleIntegrity()
       const bundle = await fetchVerifiedBundle(downloadRes.data.fileUrl, downloadRes.data.sha256)
       return await commit(async () => {
         // 下载期间可能发生更新或卸载，不能把过期下载重新写回缓存。
         const current = getCachedApp(appId)
         if (installed && !current) return null
-        const newer = getStorage<string>(`${BUNDLE_KEY_PREFIX}${appId}`, '')
+        const newer = await getStorageAsync<string>(`${BUNDLE_KEY_PREFIX}${appId}`, '')
         if (newer) return newer
         if (current?.sha256 && current.sha256 !== bundle.sha256) return null
         await applyStoragePatch({ [`${BUNDLE_KEY_PREFIX}${appId}`]: bundle.code })
@@ -596,6 +595,7 @@ export const useMarketStore = defineStore('market', () => {
     /** 应用声明的能力权限，经用户安装确认后生效 */
     permissions?: SandboxPermission[]
   }) {
+    const { sha256Hex } = await loadBundleIntegrity()
     const sha256 = await sha256Hex(await formData.file.arrayBuffer())
     const { data: upload } = await api.post<{
       data: { key: string; uploadUrl: string; headers?: Record<string, string> }
@@ -742,7 +742,7 @@ export const useMarketStore = defineStore('market', () => {
 
   function hasRollback(appId: number) {
     return !!(
-      getStorage<string>(`${ROLLBACK_BUNDLE_KEY_PREFIX}${appId}`, '') &&
+      hasStorage(`${ROLLBACK_BUNDLE_KEY_PREFIX}${appId}`) &&
       getStorage<AppRollbackPoint | null>(`${ROLLBACK_META_KEY_PREFIX}${appId}`, null)?.entry
     )
   }
@@ -753,9 +753,10 @@ export const useMarketStore = defineStore('market', () => {
     try {
       const previous = installedApps.value.find((item) => item.id === appId)
       if (!previous) throw new Error('应用未安装')
-      const code = getStorage<string>(`${ROLLBACK_BUNDLE_KEY_PREFIX}${appId}`, '')
+      const code = await getStorageAsync<string>(`${ROLLBACK_BUNDLE_KEY_PREFIX}${appId}`, '')
       const point = getStorage<AppRollbackPoint | null>(`${ROLLBACK_META_KEY_PREFIX}${appId}`, null)
       if (!code || !point?.entry) throw new Error('没有可回退的版本')
+      const { verifyBundleIntegrity } = await loadBundleIntegrity()
       await verifyBundleIntegrity(new TextEncoder().encode(code), point.entry.sha256)
       const restored = await commitDownload({ entry: point.entry, code }, { ...previous })
       await checkForUpdates({ force: true }).catch(() => [])

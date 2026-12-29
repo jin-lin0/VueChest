@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowRight, CarFront, Check, ChevronLeft, Crosshair, Download, Flame, Gamepad2,
@@ -19,7 +19,10 @@ import {
   type GameCenterProfile,
   type GameResult,
 } from './profile'
-import { exportGameArchive, importGameArchive } from './archive'
+import { exportGameArchive, parseGameArchive, previewGameProfile } from './archive'
+import { readRecovery, replaceFromBackup } from '@/lib/data-backup'
+import { useConfirm } from '@/composables/useConfirm'
+import { downloadFile } from '@/utils/common'
 
 defineOptions({ name: 'GameCenterView' })
 
@@ -40,7 +43,21 @@ const racingRecords = computed(() => Object.values(racing.value.records))
 const racingGolds = computed(
   () => racingRecords.value.filter((item) => item.medal === 'gold').length,
 )
-const completedRuns = computed(() => profile.value.results.length)
+const totalPlays = (saved: GameCenterProfile) =>
+  Object.values(saved.stats).reduce((total, game) => total + game.plays, 0)
+const completedRuns = computed(() => totalPlays(profile.value))
+const { confirm } = useConfirm()
+const importing = ref(false)
+let dayTimer: ReturnType<typeof setTimeout>
+function updateDay() {
+  clearTimeout(dayTimer)
+  const now = new Date()
+  today.value = now
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  dayTimer = setTimeout(updateDay, midnight.getTime() - now.getTime())
+}
+onMounted(updateDay)
+onUnmounted(() => clearTimeout(dayTimer))
 const recentResults = computed(() => profile.value.results.slice(0,12))
 const recentGames = computed(() => profile.value.recent.slice(0,4))
 const achievements = computed(() => [
@@ -76,16 +93,14 @@ const achievements = computed(() => [
     id: 'rhythm-rank',
     name: '节奏高手',
     detail: '音游结算达到 S 或更高评级',
-    unlocked: profile.value.results.some(
-      (result) => result.gameId === 'rhythm' && ['S', 'SS', 'SSS'].includes(String(result.rank)),
-    ),
+    unlocked: profile.value.rhythmMaster,
     icon: Music2,
   },
   {
     id: 'snake-win',
     name: '对战胜利',
     detail: '在贪吃蛇对战中获得胜利',
-    unlocked: profile.value.results.some((result) => result.gameId === 'snake' && result.won),
+    unlocked: profile.value.stats.snake.wins > 0,
     icon: Gamepad2,
   },
   {
@@ -94,9 +109,7 @@ const achievements = computed(() => [
     detail: '星渊幸存者最高分达到 50,000',
     unlocked:
       survivorBest.value >= 50_000 ||
-      profile.value.results.some(
-        (result) => result.gameId === 'neon-survivor' && Number(result.score) >= 50_000,
-      ),
+      (profile.value.stats['neon-survivor'].bestScore ?? 0) >= 50_000,
     icon: Crosshair,
   },
   {
@@ -131,34 +144,39 @@ function relativeTime(value: number) {
 }
 
 function exportArchive() {
-  const archive = exportGameArchive()
-  const url = URL.createObjectURL(
-    new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' }),
-  )
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `vuechest-games-${new Date().toISOString().slice(0, 10)}.json`
-  anchor.click()
-  URL.revokeObjectURL(url)
+  try {
+    const archive = exportGameArchive()
+    downloadFile(
+      `vuechest-games-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(archive, null, 2), 'application/json',
+    )
+    if (archive.skipped?.length) toast.value?.addToast('info', `已跳过 ${archive.skipped.length} 项损坏的游戏数据`)
+  } catch (error) {
+    toast.value?.addToast('error', error instanceof Error ? error.message : '导出失败')
+  }
 }
 
-function importArchive(event: Event) {
+async function importArchive(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = () => {
-    try {
-      importGameArchive(JSON.parse(String(reader.result || '{}')))
-      reloadProfile()
-      toast.value?.addToast('success','存档已导入')
-    } catch (error) {
-      toast.value?.addToast('error',error instanceof Error ? error.message : '存档导入失败')
-    }
-  }
-  reader.onerror = () => toast.value?.addToast('error','存档读取失败')
-  reader.readAsText(file)
   input.value = ''
+  if (!file || importing.value) return
+  importing.value = true
+  try {
+    const backup = parseGameArchive(JSON.parse(await file.text()))
+    const plays = totalPlays(previewGameProfile(backup))
+    const notice = backup.skipped?.length ? `${backup.skipped.length} 项损坏，将保留本机对应数据。` : ''
+    const expected = await readRecovery()
+    if (!(await confirm(`游戏结算 ${completedRuns.value} 局 → ${plays} 局。${notice}确定替换游戏存档并更新本机恢复点吗？`))) return
+    await replaceFromBackup(backup, expected)
+    reloadProfile()
+    toast.value?.addToast('success','存档已导入')
+  } catch (error) {
+    toast.value?.addToast('error', error instanceof SyntaxError ? '存档格式不正确' :
+      error instanceof Error ? error.message : '存档导入失败')
+  } finally {
+    importing.value = false
+  }
 }
 
 function resultSummary(result: GameResult) {
@@ -178,7 +196,7 @@ function resultSummary(result: GameResult) {
       <h1><Gamepad2 :size="28" />游戏中心</h1>
       <div class="header-tools">
         <button type="button" title="导出存档" aria-label="导出存档" @click="exportArchive"><Download :size="17" /><span>导出存档</span></button>
-        <button type="button" title="导入存档" aria-label="导入存档" @click="archiveInput?.click()"><Upload :size="17" /><span>导入存档</span></button>
+        <button type="button" title="导入存档" aria-label="导入存档" :disabled="importing" @click="archiveInput?.click()"><Upload :size="17" /><span>导入存档</span></button>
         <button type="button" aria-label="刷新记录" title="刷新记录" @click="refresh"><RefreshCw :size="16" /></button>
         <input ref="archiveInput" type="file" accept="application/json,.json" hidden @change="importArchive" />
       </div>
@@ -233,7 +251,7 @@ function resultSummary(result: GameResult) {
         <section class="panel daily">
           <div class="section-head">
             <h2><Target :size="20" />每日挑战</h2>
-            <small>{{ today.toLocaleDateString('zh-CN') }}</small>
+            <small>{{ gameFor(todayChallenge.gameId).name }} · {{ today.toLocaleDateString('zh-CN') }}</small>
           </div>
           <div class="daily-body">
             <div>
@@ -258,6 +276,24 @@ function resultSummary(result: GameResult) {
           </div>
         </section>
       </div>
+
+      <section v-if="completedRuns" class="career">
+        <div class="section-head">
+          <h2>个人战绩</h2>
+          <small>累计 {{ completedRuns.toLocaleString('zh-CN') }} 局</small>
+        </div>
+        <div class="career-grid">
+          <article v-for="game in games" :key="game.id">
+            <component :is="game.icon" :size="19" :color="game.color" />
+            <div>
+              <strong>{{ game.name }}</strong>
+              <small>{{ profile.stats[game.id].plays }} 局<template v-if="profile.stats[game.id].wins"> · {{ profile.stats[game.id].wins }} 胜</template></small>
+              <small v-if="profile.stats[game.id].bestScore !== null">最高 {{ profile.stats[game.id].bestScore?.toLocaleString('zh-CN') }} 分</small>
+              <small v-if="game.id === 'ozaki' && profile.ozakiBestSeconds">最快 {{ profile.ozakiBestSeconds.toFixed(1) }} 秒</small>
+            </div>
+          </article>
+        </div>
+      </section>
 
       <section class="achievements">
         <div class="section-head"><h2>本机成就</h2><small>已解锁 {{ unlockedCount }} / {{ achievements.length }}</small></div>
@@ -396,6 +432,8 @@ button:focus-visible { outline: 3px solid var(--mint); outline-offset: 4px; }
 .stats { gap: 21px; }
 .stats span { gap: 5px; }
 .stats svg { color: #c0cedd; }
+.career-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr)); gap: 10px; }
+.career-grid article { align-items: flex-start; }
 .game-cards { grid-template-columns: repeat(5,minmax(0,1fr)); gap: clamp(12px,1.3vw,20px); }
 .game-card {
   position: relative;
@@ -482,12 +520,18 @@ article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; 
   .header-tools span { display: none; }
   .panel, .feature { border-radius: 17px; }
   .game-cards { grid-template-columns: repeat(3, minmax(0,1fr)); }
-  .highlights { grid-template-columns: 1fr; }
+  .highlights { display: contents; }
+  .daily { order: -2; }
+  .library { order: -1; }
+  .daily-body small { margin-top: 3px; }
+  .daily button { min-height: 42px; }
+  .daily-body button, .done { flex-shrink: 0; }
+  .stats { flex-wrap: wrap; justify-content: flex-end; }
   .stats { gap: 10px; }
 }
 @media (max-width: 560px) {
   .game-center { --gutter: 13px; }
-  .center-shell { gap: 18px; padding-bottom: 30px; }
+  .center-shell { gap: 16px; padding-bottom: 30px; }
   .feature { padding: 22px 18px; min-height: 265px; background-position: 56% center; }
   .feature::before { background: linear-gradient(90deg,#05162cea, #042335bc 44%, transparent 72%), linear-gradient(0deg,#031526ab,transparent 49%); }
   .feature h2 { font-size: clamp(32px, 9.3vw, 50px); margin: 12px 0 10px; }
@@ -496,7 +540,17 @@ article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; 
   .feature p, .series { font-size: var(--font-size-meta); gap: 6px; }
   .section-head { margin-bottom: 12px; }
   .game-cards, .achievement-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .daily { padding: 13px 14px; }
+  .daily .section-head { margin-bottom: 8px; }
+  .daily .section-head small { text-align: right; }
   .game-card { border-radius: 14px; }
+  .game-card img { height: clamp(68px, 20vw, 103px); }
+  .game-info { padding: 9px 10px; white-space: normal; }
+  .game-info strong { font-size: var(--font-size-body); }
+  .game-info small { margin-top: 1px; }
+  .career-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .career-grid article { padding: 12px 9px; gap: 6px; }
+  .library h2 { flex-shrink: 0; }
   .play { display: flex; width: 27px; height: 27px; }
   .game-card:first-child { grid-column: 1/-1; display: flex; justify-content: flex-start; gap: 0; }
   .game-card:first-child img { width: calc(50% - 5px); }

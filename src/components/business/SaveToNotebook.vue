@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { NotebookPen } from '@lucide/vue'
 import Modal from '@/components/common/Modal.vue'
 import { useMarketStore } from '@/stores/market'
-import { applyStoragePatch, getStorage } from '@/lib/storage'
+import { applyStoragePatch, getStorageAsync } from '@/lib/storage'
 import { downloadFile } from '@/utils/common'
 import { useToast } from '@/composables/useToast'
 const props = defineProps<{ title: string; text: string }>()
@@ -33,7 +33,7 @@ async function save(appId: number) {
   saving.value = true
   try {
     const key = 'sandbox:' + appId + ':notes'
-    const notes = getStorage<unknown>(key, [])
+    const notes = await getStorageAsync<unknown>(key, [])
     if (!Array.isArray(notes)) throw Error('笔记格式异常')
     const stamp = new Date().toISOString()
     await applyStoragePatch({

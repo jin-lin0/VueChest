@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/storage', () => ({
   getStorage: (key: string, fallback?: unknown) =>
     mocks.storage.has(key) ? mocks.storage.get(key) : (fallback ?? null),
+  hasStorage: (key: string) => mocks.storage.has(key),
+  getStorageAsync: async (key: string, fallback?: unknown) => mocks.storage.get(key) ?? fallback,
   setStorage: (key: string, value: unknown) => mocks.storage.set(key, value),
   removeStorage: (key: string) => mocks.storage.delete(key),
   applyStoragePatch: mocks.applyPatch,

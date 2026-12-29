@@ -1,8 +1,9 @@
 import { canopyHitsWall } from '../parachute'
 import { readFile } from 'node:fs/promises'
+import { setImmediate } from 'node:timers/promises'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { beforeAll, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { arches, hitsArch } from '../arches'
 import { StageMaps } from '../environment'
 import { Run } from '../course'
@@ -19,6 +20,9 @@ beforeAll(async () => {
   const asset = await readFile(new URL('../assets/athlete.glb', import.meta.url))
   model = (await new GLTFLoader().parseAsync(Uint8Array.from(asset).buffer, '')).scene
 })
+
+// 连续同步回放在并行负载下可能超过一分钟，留出事件循环处理 Vitest 的进度回执。
+afterEach(() => setImmediate())
 
 function scene(stage: 1 | 2 | 3 | 4 | 5 | 6 | 7) {
   return new OutdoorScene(stage, false, new StageMaps(undefined,{load: () => new THREE.Texture()}), model)

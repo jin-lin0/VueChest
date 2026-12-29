@@ -93,6 +93,7 @@ vi.mock('@/lib/storage', () => ({
 
 import CommandPalette from '../CommandPalette.vue'
 import { openCommandPalette } from '@/lib/command-palette'
+import { decodePipeline } from '@/apps/dev-toolbox/pipelineLink'
 
 let app: App
 let root: HTMLElement
@@ -102,8 +103,11 @@ let pinia: Pinia
 const flush = async () => {
   for (let i = 0; i < 8; i++) await nextTick()
 }
-// 面板是 defineAsyncComponent + 动态 import，解析要跨若干轮微任务，用轮询等待最稳。
-const waitForPanel = () => vi.waitFor(() => expect(backdrop()).not.toBeNull())
+// 等待异步面板及首次查询触发的工具目录加载，再检查显示状态。
+const waitForPanel = async () => {
+  await vi.dynamicImportSettled()
+  await vi.waitFor(() => expect(backdrop()).not.toBeNull())
+}
 const waitForPanelClosed = () => vi.waitFor(() => expect(backdrop()).toBeNull())
 const backdrop = () => document.querySelector('.palette-backdrop')
 const searchInput = () => document.querySelector<HTMLInputElement>('.palette-search input')
@@ -143,6 +147,7 @@ beforeEach(async () => {
     routes: [
       { path: '/', name: 'home', component: { render: () => null } },
       { path: '/docs', name: 'docs', component: { render: () => null } },
+      { path: '/dev-toolbox', component: { render: () => null } },
     ],
   })
   await router.push('/')
@@ -192,6 +197,67 @@ describe('CommandPalette 拆分后的协作契约', () => {
     openCommandPalette('股票')
     await waitForPanel()
     expect(searchInput()?.value).toBe('股票')
+  })
+
+  it.each([
+    ['二维码', 'qrcode'],
+    ['时间戳', 'timestamp'],
+    ['去重', 'text-transform'],
+  ])('搜索 %s 回车打开对应工具或转换步骤', async (query, tool) => {
+    await mountPalette()
+    openCommandPalette(query)
+    await waitForPanel()
+    await vi.dynamicImportSettled()
+    searchInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/dev-toolbox'))
+    expect(router.currentRoute.value.query.tool).toBe(tool)
+    if (query === '去重') {
+      expect(decodePipeline(String(router.currentRoute.value.query.p))).toMatchObject([
+        { operation: 'unique-lines' },
+      ])
+    }
+  })
+
+  it('搜索数据管理并回车打开首页面板', async () => {
+    await mountPalette()
+    openCommandPalette('数据管理')
+    await waitForPanel()
+    searchInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/?panel=data'))
+  })
+
+  it.each([
+    ['二维码', 'qrcode'],
+    ['时间戳', 'timestamp'],
+    ['行去重', 'text-transform'],
+  ])('工具目录首次加载时输入 %s 立即回车也能直达', async (term, tool) => {
+    await mountPalette()
+    openCommandPalette()
+    await waitForPanel()
+    const input = searchInput()!
+    input.value = term
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await vi.dynamicImportSettled()
+    await vi.waitFor(() => expect(router.currentRoute.value.query.tool).toBe(tool))
+  })
+
+  it.each(['改词', '关闭面板'])('目录加载期间%s会取消之前的回车', async (action) => {
+    await mountPalette()
+    openCommandPalette()
+    await waitForPanel()
+    const input = searchInput()!
+    input.value = '时间戳'
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    if (action === '改词') {
+      input.value = '二维码'
+      input.dispatchEvent(new Event('input'))
+    } else pressCommandK()
+    await vi.dynamicImportSettled()
+    expect(router.currentRoute.value.fullPath).toBe('/')
+    if (action === '改词') expect(searchInput()?.value).toBe('二维码')
+    else await waitForPanelClosed()
   })
 
   it('普通用户的文档搜索从公开目录加载结果', async () => {

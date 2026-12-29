@@ -14,8 +14,7 @@ const mocks = vi.hoisted(() => ({
     restoreLocalConfig: vi.fn(),
     lastSyncedAt: null as number | null,
     pushToServer: vi.fn(),
-    downloadCloudWorkspace: vi.fn(),
-    deleteCloudWorkspace: vi.fn(),
+    commitCloudWorkspace: vi.fn(),
     setCloudSyncEnabled: vi.fn(),
   },
 }))
@@ -127,7 +126,8 @@ describe('selective cloud sync', () => {
 
     const body = mocks.api.put.mock.calls[0][1]
     expect(body.config.selection).toEqual(['toolbox', 'interview'])
-    expect(body.config.categories.music).toBeTruthy()
+    expect(body.config.categories.music).toBeUndefined()
+    expect(body.base).toEqual({ toolbox: null, interview: null })
     expect(body.config.categories.toolbox.data.localStorage['dev-toolbox:presets']).toBe(
       '[{"name":"clean"}]',
     )
@@ -301,6 +301,23 @@ describe('cloud backup and recovery', () => {
     expect(mocks.workspace.pushToServer).not.toHaveBeenCalled()
   })
 
+  it('部分恢复失败时失败项可重试，成功项仍能撤销', async () => {
+    const store = prepareRemote(['workspace', 'interview'])
+    mocks.workspace.fetchCloudWorkspace.mockResolvedValueOnce({ updatedAt: 3, workspaces: [] })
+    await store.downloadSelected()
+    mocks.workspace.restoreLocalConfig.mockRejectedValueOnce(new Error('写入失败'))
+    const result = await store.restoreBackup()
+    expect(result.applied).toEqual(['interview'])
+    expect(result.failed).toEqual([{ id: 'workspace', message: '写入失败' }])
+    expect(mocks.storage.get('interview_favorites')).toEqual([11])
+    expect(mocks.storage.get('cloud-sync:backup:1')).toMatchObject({
+      workspace: mocks.workspace.config,
+      categories: { interview: { data: { storage: { interview_favorites: [22, 23] } } } },
+    })
+    await store.restoreBackup()
+    expect(mocks.storage.get('interview_favorites')).toEqual([22, 23])
+  })
+
   it('invalidates a reviewed snapshot after switching away and back to its account', async () => {
     const store = prepareRemote()
     const preview = await store.prepareDownload()
@@ -325,4 +342,128 @@ describe('cloud backup and recovery', () => {
     expect(mocks.storage.has('cloud-sync:backup:2')).toBe(false)
     expect(store.localBackup).toBeNull()
   })
+})
+
+describe('游戏存档云同步', () => {
+  it('只上传游戏存档，删除也只提交选中分类和已读版本', async () => {
+    mocks.storage.set('cloud-sync:selection', ['games'])
+    mocks.storage.set('games:survivor:best-score', 50000)
+    mocks.storage.set('games:rhythm:source', { id: 'pending' })
+    const remote = { version: 1, selection: ['games'], updatedAt: 3, categories: {
+      games: { updatedAt: 3, data: { storage: {} } },
+      music: { updatedAt: 2, data: { storage: {} } },
+    } }
+    mocks.api.get.mockResolvedValue({ data: { config: remote } })
+    mocks.api.put.mockResolvedValue({ data: { config: remote } })
+    const store = useCloudSyncStore()
+    await store.uploadSelected()
+    const upload = mocks.api.put.mock.calls[0][1]
+    expect(upload.base).toEqual({ games: 3 })
+    expect(Object.keys(upload.config.categories)).toEqual(['games'])
+    const values = upload.config.categories.games.data.storage
+    expect(values['games:survivor:best-score']).toBe(50000)
+    expect(values).not.toHaveProperty('games:rhythm:source')
+    await store.deleteSelectedCloudData()
+    expect(mocks.api.put.mock.calls[1][1]).toMatchObject({
+      base: { games: 3 }, remove: true, config: { selection: ['games'], categories: {} },
+    })
+    expect(mocks.api.delete).not.toHaveBeenCalled()
+  })
+
+  it('从预览下载后能恢复，拒绝格式错误的游戏档案', async () => {
+    mocks.storage.set('cloud-sync:selection', ['games'])
+    mocks.storage.set('games:survivor:best-score', 42)
+    const storage: Record<string, unknown> = { 'games:survivor:best-score': 88 }
+    mocks.api.get.mockResolvedValue({ data: { config: {
+      version: 1, updatedAt: 3, categories: { games: { updatedAt: 3, data: { storage } } },
+    } } })
+    const store = useCloudSyncStore()
+    const preview = await store.prepareDownload()
+    expect(preview.entries[0]).toMatchObject({ id: 'games', localCount: 1, remoteCount: 1 })
+    await store.downloadSelected(preview)
+    expect(mocks.storage.get('games:survivor:best-score')).toBe(88)
+    await store.restoreBackup()
+    expect(mocks.storage.get('games:survivor:best-score')).toBe(42)
+    const undo = store.localBackup
+    storage['games:profile'] = {}
+    expect((await store.downloadSelected()).failed).toHaveLength(1)
+    expect(mocks.storage.get('games:survivor:best-score')).toBe(42)
+    expect(store.localBackup).toEqual(undo)
+    await store.restoreBackup()
+    expect(mocks.storage.get('games:survivor:best-score')).toBe(88)
+  })
+
+  it('坏档和云端未提供的游戏条目不妨碍恢复正常成绩，撤销只改动已恢复的条目', async () => {
+    mocks.storage.set('cloud-sync:selection', ['games'])
+    const best = 'games:survivor:best-score'
+    const scores = 'games:rhythm:scores'
+    const sound = 'games:survivor:sound'
+    mocks.storage.set(best, 42)
+    mocks.storage.set(scores, '损坏')
+    mocks.storage.set(sound, true)
+    const storage = { [best]: 88, [scores]: [] }
+    mocks.api.get.mockResolvedValue({ data: { config: {
+      version: 1, updatedAt: 3, categories: { games: { updatedAt: 3, data: { storage } } },
+    } } })
+    const store = useCloudSyncStore()
+    expect((await store.downloadSelected()).applied).toEqual(['games'])
+    mocks.storage.set(sound, false)
+    expect((await store.restoreBackup()).applied).toEqual(['games'])
+    expect(mocks.storage.get(best)).toBe(42)
+    expect(mocks.storage.get(scores)).toEqual([])
+    expect(mocks.storage.get(sound)).toBe(false)
+    const newScores = [{ title: '新成绩', songId: 'test', score: 123 }]
+    mocks.storage.set(scores, newScores)
+    await store.restoreBackup()
+    expect(mocks.storage.get(best)).toBe(88)
+    expect(mocks.storage.get(scores)).toEqual(newScores)
+    expect(mocks.storage.get(sound)).toBe(false)
+  })
+})
+
+it('使用用户已查看的云端版本，提交前不静默接受其他设备的修改', async () => {
+  mocks.storage.set('cloud-sync:selection', ['interview'])
+  mocks.storage.set('interview_favorites', [4])
+  const category = { updatedAt: 5, data: { storage: { interview_favorites: [1] } } }
+  const config = { version: 1, selection: ['interview'], updatedAt: 5, categories: { interview: category } }
+  mocks.api.get.mockResolvedValueOnce({ data: { config } })
+  const store = useCloudSyncStore()
+  await store.fetchRemote()
+  mocks.api.put.mockRejectedValueOnce(new Error('云端数据已更新，请刷新后重试'))
+  await expect(store.uploadSelected()).rejects.toThrow('云端数据已更新')
+  expect(mocks.api.get).toHaveBeenCalledOnce()
+  expect(mocks.api.put.mock.calls[0][1].base).toEqual({ interview: 5 })
+  expect(store.isSyncing).toBe(false)
+  expect(mocks.storage.get('interview_favorites')).toEqual([4])
+})
+
+it('布局和游戏一起提交已查看的版本，整批冲突后不单独上传或删除布局', async () => {
+  mocks.storage.set('cloud-sync:selection', ['workspace', 'games'])
+  mocks.storage.set('games:survivor:best-score', 101)
+  const categories = { games: { updatedAt: 9, data: { storage: {} } } }
+  mocks.api.get.mockResolvedValue({ data: { config: {
+    version: 1, selection: ['workspace', 'games'], updatedAt: 9, categories,
+  } } })
+  const snapshot = { updatedAt: 30, workspaces: [{ id: 'one' }] }
+  mocks.workspace.commitCloudWorkspace.mockImplementation(async (write) => write(snapshot))
+  const store = useCloudSyncStore()
+  await store.fetchRemote()
+  mocks.api.put.mockRejectedValueOnce(new Error('云端数据已更新'))
+  await expect(store.uploadSelected(4)).rejects.toThrow('云端数据已更新')
+  expect(mocks.api.put).toHaveBeenCalledOnce()
+  expect(mocks.api.put.mock.calls[0]).toMatchObject(['/api/auth/sync', {
+    base: { workspace: 4, games: 9 }, workspace: snapshot, remove: false,
+    config: { categories: { games: { data: { storage: { 'games:survivor:best-score': 101 } } } } },
+  }])
+  expect(store.remote?.categories.games?.updatedAt).toBe(9)
+  expect(mocks.workspace.pushToServer).not.toHaveBeenCalled()
+  mocks.api.put.mockResolvedValueOnce({ data: null, workspaceUpdatedAt: null })
+  await store.deleteSelectedCloudData(4)
+  expect(mocks.api.put.mock.calls[1][1]).toMatchObject({
+    base: { workspace: 4, games: 9 }, remove: true, config: { categories: {} },
+  })
+  expect(mocks.api.put.mock.calls[1][1].workspace).toBeUndefined()
+  expect(mocks.api.delete).not.toHaveBeenCalled()
+  expect(store.remote).toBeNull()
+  expect(mocks.storage.get('games:survivor:best-score')).toBe(101)
 })

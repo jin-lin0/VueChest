@@ -157,9 +157,11 @@ it.each([
 
 it('只读模式自动显示答案并隐藏练习和扩展内容，切回后保留原来的设置和草稿', async () => {
   await mount('/interview?questionId=9')
-  await vi.waitFor(() => expect(find('textarea')).toBeTruthy())
+  // 题目详情和练习面板分两层按需加载，等两层导入及渲染完成后再编辑。
+  await vi.dynamicImportSettled()
   expect(find('.answer-section')).toBeNull()
   const editor = root.querySelector('textarea')!
+  expect(editor?.value).toBe(questions[0]!.practice!.starter)
   editor.value = 'work'
   editor.dispatchEvent(new Event('input'))
   await openSettings()

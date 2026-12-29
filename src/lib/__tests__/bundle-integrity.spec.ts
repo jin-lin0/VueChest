@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  addedNetworkPermissions,
-  normalizeSha256,
-  sha256Hex,
-  verifyBundleIntegrity,
-} from '../bundle-integrity'
+import { normalizeSha256, sha256Hex, verifyBundleIntegrity } from '../bundle-integrity'
+import { addedNetworkPermissions } from '../sandbox-permissions'
 
 describe('market bundle integrity', () => {
   it('computes and verifies a stable SHA-256 digest', async () => {

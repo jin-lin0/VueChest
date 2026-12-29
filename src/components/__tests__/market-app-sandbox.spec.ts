@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/storage', () => ({
-  getStorage: mocks.getStorage,
+  getStorageAsync: mocks.getStorage,
   setStorage: vi.fn(),
   removeStorage: vi.fn(),
 }))

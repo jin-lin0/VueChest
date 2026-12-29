@@ -93,6 +93,22 @@ async function play(root: HTMLElement) {
 }
 
 describe('曲目榜', () => {
+  it('部分成绩损坏时保留可确认的分数，选曲不会因缺少准确率而中断', async () => {
+    const title = song.title + ' - ' + song.artist
+    storage.set(STORAGE_KEYS.RHYTHM_SCORES, [
+      null, { title, songId: title, score: 456, rank: 'S' },
+    ])
+    const { root } = mount()
+    await vi.waitFor(() => expect(root.querySelector('.ranking .song')).toBeTruthy())
+    root.querySelector<HTMLButtonElement>('.ranking .song')!.click()
+    await vi.waitFor(() => expect(root.querySelector('.extras .score')?.textContent).toContain('456'))
+    expect(root.querySelector('.extras .score')?.textContent).toContain('—')
+    await play(root)
+    expect(storage.get(STORAGE_KEYS.RHYTHM_SCORES)).toMatchObject([
+      { score: 850000 }, { score: 456 },
+    ])
+  })
+
   it('本机取每首曲目的最高分，重复演奏只占一席，最多一百首', () => {
     const history = Array.from(
       { length: 102 },

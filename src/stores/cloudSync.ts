@@ -1,4 +1,5 @@
-import { STORAGE as TOOLBOX_STORAGE } from '@/apps/dev-toolbox/storage'
+import { TOOLBOX_LOCAL_STORAGE_KEYS } from '@/apps/dev-toolbox/storage'
+import { gameSaveKeys, validGameEntry, validGameData } from '@/apps/game-center/saveData'
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { STORAGE_KEYS } from '@/config'
@@ -14,6 +15,7 @@ export type CloudSyncCategoryId =
   | 'api-manager'
   | 'music'
   | 'stock'
+  | 'games'
 
 export interface CloudSyncCategoryDefinition {
   id: CloudSyncCategoryId
@@ -64,6 +66,7 @@ export const CLOUD_SYNC_CATEGORIES: CloudSyncCategoryDefinition[] = [
     title: '音乐播放设置',
     description: '播放队列、音量、播放模式、搜索记录',
   },
+  { id: 'games', title: '游戏存档', description: '进度、成绩、成就与游戏设置' },
   {
     id: 'stock',
     title: '股票本地数据',
@@ -79,6 +82,7 @@ const STORAGE_CATEGORY_KEYS: Record<
   Exclude<CloudSyncCategoryId, 'workspace' | 'toolbox'>,
   string[]
 > = {
+  games: gameSaveKeys,
   interview: [STORAGE_KEYS.INTERVIEW_FAVORITES],
   'api-manager': [
     STORAGE_KEYS.API_MANAGER_USER_APIS,
@@ -103,14 +107,6 @@ const STORAGE_CATEGORY_KEYS: Record<
     STORAGE_KEYS.STOCK_POSITIONS,
   ],
 }
-
-const TOOLBOX_LOCAL_STORAGE_KEYS = [
-  'dev-toolbox:realtime',
-  'dev-toolbox:pinned',
-  'dev-toolbox:collapsed',
-  TOOLBOX_STORAGE.presets,
-  TOOLBOX_STORAGE.operations,
-]
 
 const isCategoryId = (value: unknown): value is CloudSyncCategoryId =>
   CLOUD_SYNC_CATEGORIES.some((category) => category.id === value)
@@ -185,6 +181,7 @@ async function applyCategoryData(
   const values = payload.data.storage
   if (!values || typeof values !== 'object' || Array.isArray(values))
     throw new Error('云端数据格式无效')
+  if (id === 'games' && !validGameData(values)) throw new Error('游戏存档格式不正确')
   const allowed = new Set(STORAGE_CATEGORY_KEYS[id])
   await applyStoragePatch(
     Object.fromEntries(
@@ -256,6 +253,7 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
   const isLoading = ref(false)
   const isSyncing = ref(false)
   let remoteRevision = 0
+  let remoteLoaded = false
   let activePreview: CloudSyncDownloadPreview | null = null
   const backupKey = (owner = workspace.ownerId) => `cloud-sync:backup:${owner ?? 'guest'}`
   const localBackup = ref<CloudSyncBackup | null>(getStorage(backupKey()))
@@ -263,6 +261,7 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
     () => workspace.ownerId,
     () => {
       remoteRevision++
+      remoteLoaded = false
       activePreview = null
       remote.value = null
       remoteUpdatedAt.value = null
@@ -277,7 +276,7 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
   const checkIdle = () => {
     if (isSyncing.value) throw new Error('已有同步操作正在进行，请稍后重试')
   }
-  async function saveBackup(ids: CloudSyncCategoryId[]) {
+  async function saveBackup(ids: CloudSyncCategoryId[], incoming: CloudSyncBackup['categories']) {
     const snapshot: CloudSyncBackup = {
       version: 1,
       createdAt: Date.now(),
@@ -287,11 +286,23 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
     }
     for (const id of ids) {
       if (id === 'workspace') snapshot.workspace = cloneSnapshot(workspace.config)
-      else snapshot.categories[id] = cloneSnapshot(collectCategoryData(id))
+      else {
+        const payload = cloneSnapshot(collectCategoryData(id))
+        if (id === 'games') {
+          // 下载和撤销都只备份即将替换的条目，损坏的本机条目不能阻断其他成绩恢复。
+          const target = incoming.games?.data?.storage ?? {}
+          const values = payload.data.storage!
+          for (const key of Object.keys(values)) {
+            if (!(key in target) || !validGameEntry(key, values[key])) delete values[key]
+          }
+        }
+        snapshot.categories[id] = payload
+      }
     }
     await applyStoragePatch({ [backupKey(snapshot.ownerId)]: snapshot })
     assertOwner(snapshot.ownerId)
     localBackup.value = snapshot
+    return snapshot
   }
 
   const selectedSet = computed(() => new Set(selection.value))
@@ -326,6 +337,7 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
       assertOwner(owner)
       if (revision !== remoteRevision) throw new Error('云端检查已被新的操作替代，请重试')
       remote.value = data?.config || null
+      remoteLoaded = true
       remoteUpdatedAt.value = data
         ? data.config.updatedAt || Date.parse(data.updatedAt) || Date.now()
         : null
@@ -339,43 +351,55 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
     }
   }
 
-  async function uploadSelected() {
+  async function writeSelection(remove: boolean, workspaceBase?: number | null) {
     checkIdle()
     if (!selection.value.length) throw new Error('请至少选择一类数据')
-    isSyncing.value = true
     const owner = workspace.ownerId
     const ids = [...selection.value]
+    isSyncing.value = true
     try {
-      await fetchRemote({ adoptSelection: false })
+      // 只使用用户查看过的版本。检查和提交之间的远端变化由服务端整批拒绝。
+      if (!remoteLoaded) await fetchRemote({ adoptSelection: false })
       assertOwner(owner)
-      if (ids.includes('workspace')) {
-        const uploaded = await workspace.pushToServer(true)
-        if (!uploaded) throw new Error('工作区布局上传失败')
-      }
-      assertOwner(owner)
-
-      const categories = { ...(remote.value?.categories || {}) }
+      const categories: SelectiveCloudSyncConfig['categories'] = {}
+      const base: Record<string, number | null> = {}
       for (const id of ids) {
-        if (id === 'workspace') continue
-        categories[id] = collectCategoryData(id)
+        if (id === 'workspace') {
+          if (workspaceBase === undefined) throw new Error('请先刷新云端工作区')
+          base.workspace = workspaceBase
+          continue
+        }
+        base[id] = remote.value?.categories[id]?.updatedAt ?? null
+        if (!remove) {
+          const payload = collectCategoryData(id)
+          if (id === 'games' && !validGameData(payload.data.storage)) throw new Error('游戏存档格式不正确')
+          categories[id] = payload
+        }
       }
       const config: SelectiveCloudSyncConfig = {
-        version: 1,
-        selection: ids,
-        categories,
-        updatedAt: Date.now(),
+        version: 1, selection: ids, categories, updatedAt: Date.now(),
       }
-      const { data } = await api.put<{
-        data: { config: SelectiveCloudSyncConfig; updatedAt: string }
-      }>('/api/auth/sync', { config })
-      assertOwner(owner)
-      remote.value = data.config
-      remoteUpdatedAt.value = data.config.updatedAt || Date.parse(data.updatedAt) || Date.now()
+      const submit = async (snapshot?: WorkspaceCloudConfig) => {
+        assertOwner(owner)
+        const { data, workspaceUpdatedAt } = await api.put<{
+          data: { config: SelectiveCloudSyncConfig; updatedAt: string } | null
+          workspaceUpdatedAt: number | null
+        }>('/api/auth/sync', { config, base, remove, workspace: remove ? undefined : snapshot })
+        assertOwner(owner)
+        remote.value = data?.config ?? null
+        remoteUpdatedAt.value = data ? data.config.updatedAt || Date.parse(data.updatedAt) : null
+        return workspaceUpdatedAt
+      }
+      if (ids.includes('workspace')) await workspace.commitCloudWorkspace(submit)
+      else await submit()
       return ids.length
     } finally {
       isSyncing.value = false
     }
   }
+
+  const uploadSelected = (workspaceBase?: number | null) => writeSelection(false, workspaceBase)
+  const deleteSelectedCloudData = (workspaceBase?: number | null) => writeSelection(true, workspaceBase)
 
   async function prepareDownload(): Promise<CloudSyncDownloadPreview> {
     checkIdle()
@@ -431,8 +455,16 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
       const missing = preview.entries.filter((entry) => !entry.available).map((entry) => entry.id)
       const applied: CloudSyncCategoryId[] = []
       const failed: Array<{ id: CloudSyncCategoryId; message: string }> = []
-      if (available.length) await saveBackup(available)
-      for (const id of available) {
+      // 先排除无效云存档，避免一次没有写入的下载覆盖上次的撤销备份。
+      const pending = available.filter((id) => {
+        if (id !== 'games') return true
+        const values = preview.categories.games?.data?.storage
+        if (values && Object.keys(values).length && validGameData(values)) return true
+        failed.push({ id, message: '游戏存档格式不正确' })
+        return false
+      })
+      if (pending.length) await saveBackup(pending, preview.categories)
+      for (const id of pending) {
         assertOwner(preview.ownerId)
         try {
           if (id === 'workspace') await workspace.applyCloudWorkspace(preview.workspace!)
@@ -457,7 +489,7 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
     isSyncing.value = true
     try {
       // 先保存当前数据，使本次恢复也可以撤销。
-      await saveBackup(backup.selection)
+      const undo = await saveBackup(backup.selection, backup.categories)
       const applied: CloudSyncCategoryId[] = []
       const failed: Array<{ id: CloudSyncCategoryId; message: string }> = []
       for (const id of backup.selection) {
@@ -477,53 +509,17 @@ export const useCloudSyncStore = defineStore('cloud-sync', () => {
         assertOwner(backup.ownerId)
       }
       if (failed.length) {
-        // 部分类别恢复失败时保留原恢复点，供重试使用。
-        await applyStoragePatch({ [backupKey(backup.ownerId)]: backup })
+        // 只为失败项保留原备份，成功恢复的分类仍可撤销。
+        const retry = cloneSnapshot(undo)
+        for (const { id } of failed) {
+          if (id === 'workspace') retry.workspace = backup.workspace
+          else retry.categories[id] = backup.categories[id]
+        }
+        await applyStoragePatch({ [backupKey(backup.ownerId)]: retry })
         assertOwner(backup.ownerId)
-        localBackup.value = backup
+        localBackup.value = retry
       }
       return { applied, failed }
-    } finally {
-      isSyncing.value = false
-    }
-  }
-
-  async function deleteSelectedCloudData() {
-    checkIdle()
-    if (!selection.value.length) throw new Error('请至少选择一类数据')
-    isSyncing.value = true
-    const owner = workspace.ownerId
-    const ids = [...selection.value]
-    try {
-      await fetchRemote({ adoptSelection: false })
-      assertOwner(owner)
-      if (ids.includes('workspace')) await workspace.deleteCloudWorkspace()
-      assertOwner(owner)
-
-      const categories = { ...(remote.value?.categories || {}) }
-      for (const id of ids) {
-        if (id !== 'workspace') delete categories[id]
-      }
-
-      if (Object.keys(categories).length) {
-        const config: SelectiveCloudSyncConfig = {
-          version: 1,
-          selection: ids,
-          categories,
-          updatedAt: Date.now(),
-        }
-        const { data } = await api.put<{
-          data: { config: SelectiveCloudSyncConfig; updatedAt: string }
-        }>('/api/auth/sync', { config })
-        assertOwner(owner)
-        remote.value = data.config
-        remoteUpdatedAt.value = data.config.updatedAt || Date.parse(data.updatedAt) || Date.now()
-      } else {
-        await api.delete('/api/auth/sync')
-        assertOwner(owner)
-        remote.value = null
-        remoteUpdatedAt.value = null
-      }
     } finally {
       isSyncing.value = false
     }

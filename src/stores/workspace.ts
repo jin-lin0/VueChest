@@ -41,6 +41,7 @@ export interface WorkspaceConfig {
   preferences: WorkspacePreferences
   background: HomeBackground
   layoutUpdatedAt: number
+  cloudBase?: number | null
 }
 
 export interface WorkspaceCloudConfig {
@@ -198,6 +199,7 @@ function normalizeConfig(value: unknown): WorkspaceConfig {
     },
     background: normalizeBackground(raw.background),
     layoutUpdatedAt: Number.isFinite(raw.layoutUpdatedAt) ? Number(raw.layoutUpdatedAt) : 0,
+    cloudBase: raw.cloudBase === null || Number.isFinite(raw.cloudBase) ? raw.cloudBase : undefined,
   }
 }
 
@@ -222,7 +224,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const cloudSyncEnabled = ref(true)
   let syncTimer: ReturnType<typeof setTimeout> | null = null
   let contextRevision = 0
-  let pushQueue = Promise.resolve(false)
+  let layoutRevision = 0
+  let pushQueue = Promise.resolve()
 
   function invalidateSync() {
     contextRevision++
@@ -252,6 +255,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function saveLayout() {
+    layoutRevision++
     config.value.layoutUpdatedAt = Math.max(Date.now(), config.value.layoutUpdatedAt + 1)
     saveLocal()
     scheduleCloudSync()
@@ -273,36 +277,57 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     syncTimer = setTimeout(() => void pushToServer(), 800)
   }
 
-  async function pushToServer(force = false) {
-    if (ownerId.value === null || (!cloudSyncEnabled.value && !force)) return false
-    if (config.value.layoutUpdatedAt <= 0) {
-      config.value.layoutUpdatedAt = Date.now()
-      saveLocal()
-    }
+  // 手动整批同步与自动布局保存共用队列。排队期间的本机修改仍保留为待同步状态。
+  function commitCloudWorkspace(
+    write: (snapshot: WorkspaceCloudConfig) => Promise<number | null>,
+  ) {
     const owner = ownerId.value
     const revision = contextRevision
     const snapshot = getCloudConfig()
-    const current = () => ownerId.value === owner && contextRevision === revision
-    const operation = pushQueue
-      .catch(() => false)
-      .then(async () => {
-        if (!current()) return false
-        syncState.value = 'syncing'
-        try {
-          await api.put('/api/auth/workspace', { config: snapshot })
-          if (!current()) return false
-          if (config.value.layoutUpdatedAt === snapshot.updatedAt) {
-            lastSyncedAt.value = Date.now()
-            syncState.value = 'synced'
-          }
-          return true
-        } catch {
-          if (current()) syncState.value = 'error'
-          return false
+    const layout = layoutRevision
+    const current = () => owner !== null && ownerId.value === owner && contextRevision === revision
+    if (syncTimer) clearTimeout(syncTimer)
+    syncTimer = null
+    const operation = pushQueue.then(async () => {
+      if (!current()) throw new Error('工作区或账号已变化，请重新操作')
+      syncState.value = 'syncing'
+      try {
+        const version = await write(snapshot)
+        if (!current()) throw new Error('工作区或账号已变化，请重新操作')
+        if (version !== null && !Number.isFinite(version)) throw new Error('云端版本无效')
+        config.value.cloudBase = version
+        const unchanged = layoutRevision === layout
+        if (version !== null) {
+          config.value.layoutUpdatedAt = unchanged
+            ? version
+            : Math.max(config.value.layoutUpdatedAt, version + 1)
         }
-      })
-    pushQueue = operation
+        saveLocal()
+        lastSyncedAt.value = version
+        syncState.value = unchanged && version !== null ? 'synced' : 'local'
+      } catch (error) {
+        if (current()) syncState.value = 'error'
+        throw error
+      }
+    })
+    pushQueue = operation.catch(() => {})
     return operation
+  }
+
+  async function pushToServer(force = false) {
+    if (ownerId.value === null || (!cloudSyncEnabled.value && !force)) return false
+    try {
+      await commitCloudWorkspace(async (snapshot) => {
+        const { data } = await api.put<{ data: { config: WorkspaceCloudConfig } }>(
+          '/api/auth/workspace',
+          { config: snapshot, base: config.value.cloudBase ?? null },
+        )
+        return data.config.updatedAt
+      })
+      return true
+    } catch {
+      return false
+    }
   }
 
   function bindUserConfig(userId: number) {
@@ -327,39 +352,41 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
     syncState.value = 'syncing'
     try {
-      const { data } = await api.get<{
-        data: { config: WorkspaceCloudConfig; updatedAt: string } | null
-      }>('/api/auth/workspace')
+      const remote = await fetchCloudWorkspace()
       if (!current()) return
-      if (config.value.layoutUpdatedAt !== layoutAtStart) {
+      const base = config.value.cloudBase
+      const edited = config.value.layoutUpdatedAt !== layoutAtStart
+      const localChanged = base !== undefined && base !== config.value.layoutUpdatedAt
+
+      // 上次同步后两端均有修改时，保留双方，等待用户在同步页选择上传或下载。
+      if ((edited || localChanged) && (base ?? null) !== (remote?.updatedAt ?? null)) {
+        syncState.value = 'error'
+        return
+      }
+      if (!remote && !edited && (base === null || base === layoutAtStart)) {
+        // 已删除的云端副本不能因刷新页面自动复活。
+        config.value.cloudBase = null
+        saveLocal()
+        lastSyncedAt.value = null
+        syncState.value = 'local'
+        return
+      }
+      if (!remote || edited || localChanged) {
         await pushToServer()
         return
       }
-
-      if (data?.config) {
-        const remote = normalizeCloudConfig(data.config)
-        if (remote.updatedAt > config.value.layoutUpdatedAt) {
-          config.value.workspaces = remote.workspaces
-          config.value.background = remote.background
-          Object.assign(config.value.preferences, remote.preferences)
-          config.value.layoutUpdatedAt = remote.updatedAt
-          if (!remote.workspaces.some((item) => item.id === config.value.activeWorkspaceId)) {
-            config.value.activeWorkspaceId = remote.workspaces[0].id
-          }
-          saveLocal()
-          lastSyncedAt.value = Date.parse(data.updatedAt) || Date.now()
-          syncState.value = 'synced'
-          return
-        }
-
-        if (remote.updatedAt === config.value.layoutUpdatedAt) {
-          lastSyncedAt.value = Date.parse(data.updatedAt) || Date.now()
-          syncState.value = 'synced'
-          return
-        }
+      if (base === undefined && layoutAtStart > remote.updatedAt) {
+        syncState.value = 'error'
+        return
       }
-
-      await pushToServer()
+      if (remote.updatedAt !== layoutAtStart) {
+        await applyCloudWorkspace(remote)
+        return
+      }
+      config.value.cloudBase = remote.updatedAt
+      saveLocal()
+      lastSyncedAt.value = remote.updatedAt
+      syncState.value = 'synced'
     } catch {
       if (current()) syncState.value = 'error'
     }
@@ -391,53 +418,49 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return data?.config ? normalizeCloudConfig(data.config) : null
   }
 
-  async function downloadCloudWorkspace() {
-    const remote = await fetchCloudWorkspace()
-    if (!remote) throw new Error('云端还没有工作区数据')
-    await applyCloudWorkspace(remote)
-  }
-
   async function applyCloudWorkspace(remote: WorkspaceCloudConfig) {
     const next = clone(config.value)
     const cloud = normalizeCloudConfig(remote)
     next.workspaces = cloud.workspaces
     next.background = cloud.background
     Object.assign(next.preferences, cloud.preferences)
-    next.layoutUpdatedAt = remote.updatedAt
+    next.layoutUpdatedAt = cloud.updatedAt
+    next.cloudBase = cloud.updatedAt
     if (!next.workspaces.some((item) => item.id === next.activeWorkspaceId)) {
       next.activeWorkspaceId = next.workspaces[0].id
     }
-    await restoreLocalConfig(next)
-    lastSyncedAt.value = Date.now()
+    await replaceLocalConfig(next)
+    lastSyncedAt.value = cloud.updatedAt
     syncState.value = 'synced'
   }
 
-  async function restoreLocalConfig(snapshot: WorkspaceConfig) {
+  function restoreLocalConfig(snapshot: WorkspaceConfig) {
+    // 本机恢复的布局未与当前云端对账，不能沿用备份中的同步版本。
+    return replaceLocalConfig({ ...snapshot, cloudBase: null })
+  }
+
+  async function replaceLocalConfig(snapshot: WorkspaceConfig) {
     const owner = ownerId.value
     invalidateSync()
     const revision = contextRevision
+    const layout = layoutRevision
     const next = normalizeConfig(clone(snapshot))
-    await applyStoragePatch({ [storageKey(owner)]: next })
+    try {
+      await applyStoragePatch({ [storageKey(owner)]: next })
+    } catch (error) {
+      if (ownerId.value === owner && revision === contextRevision) syncState.value = 'error'
+      throw error
+    }
     if (ownerId.value !== owner || revision !== contextRevision)
       throw new Error('工作区或账号已变化，请重新操作')
+    if (layout !== layoutRevision) {
+      saveLocal()
+      syncState.value = 'error'
+      throw new Error('工作区已编辑，请重新操作')
+    }
     config.value = next
     syncState.value = 'local'
     lastSyncedAt.value = null
-  }
-
-  async function deleteCloudWorkspace() {
-    if (ownerId.value === null) return
-    const owner = ownerId.value
-    invalidateSync()
-    const revision = contextRevision
-    await pushQueue.catch(() => false)
-    if (ownerId.value !== owner || contextRevision !== revision)
-      throw new Error('账号已切换，请重新操作')
-    await api.delete('/api/auth/workspace')
-    if (ownerId.value !== owner || contextRevision !== revision)
-      throw new Error('账号已切换，请重新操作')
-    lastSyncedAt.value = null
-    syncState.value = 'local'
   }
 
   function switchToGuest() {
@@ -670,10 +693,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     switchToUser,
     setCloudSyncEnabled,
     fetchCloudWorkspace,
-    downloadCloudWorkspace,
     applyCloudWorkspace,
     restoreLocalConfig,
-    deleteCloudWorkspace,
+    commitCloudWorkspace,
     pushToServer,
     switchToGuest,
     getPhoto,

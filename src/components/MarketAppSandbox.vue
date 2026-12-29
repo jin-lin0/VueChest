@@ -13,7 +13,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { getStorage } from '@/lib/storage'
+import { getStorageAsync } from '@/lib/storage'
 import { useTheme } from '@/composables/useTheme'
 import { useMarketStore } from '@/stores/market'
 import {
@@ -86,7 +86,7 @@ async function bootstrap() {
     caps.permissions = permissions
 
     // 本地无缓存（如跨设备 / 清过 storage / 直接深度链接）时，从服务端按需拉取并缓存
-    let code = getStorage<string>(`market-bundle-${props.appId}`, '')
+    let code = await getStorageAsync<string>(`market-bundle-${props.appId}`, '')
     if (!code) {
       code = (await market.ensureBundle(Number(props.appId))) || ''
     }

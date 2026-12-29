@@ -5,6 +5,7 @@ import {
   CloudDownload,
   CloudUpload,
   ChartLine,
+  Gamepad2,
   History,
   PanelsTopLeft,
   Music,
@@ -35,6 +36,7 @@ const icons = {
   'api-manager': Send,
   music: Music,
   stock: ChartLine,
+  games: Gamepad2,
 }
 const action = ref<'upload' | 'preview' | 'download' | 'delete' | 'restore'>()
 const loadError = ref('')
@@ -125,7 +127,7 @@ async function uploadCloud() {
     return
   action.value = 'upload'
   try {
-    const count = await cloudSync.uploadSelected()
+    const count = await cloudSync.uploadSelected(cloudWorkspace.value?.updatedAt ?? null)
     if (cloudSync.selectedSet.has('workspace')) await refresh()
     message.value = `已上传 ${count} 类数据：${selectedTitles.value.join('、')}`
   } catch (error) {
@@ -160,7 +162,7 @@ async function applyDownload() {
     message.value = [
       applied.length ? `已下载：${applied.map(categoryTitle).join('、')}` : '本次没有数据下载成功',
       missing.length ? `云端暂无副本：${missing.map(categoryTitle).join('、')}` : '',
-      ...failed.map((item) => `${categoryTitle(item.id)}失败：${item.message}，可从本机备份恢复`),
+      ...failed.map((item) => `${categoryTitle(item.id)}失败：${item.message}`),
     ]
       .filter(Boolean)
       .join('；')
@@ -200,7 +202,7 @@ async function deleteCloud() {
   if (!ok) return
   try {
     action.value = 'delete'
-    await cloudSync.deleteSelectedCloudData()
+    await cloudSync.deleteSelectedCloudData(cloudWorkspace.value?.updatedAt ?? null)
     if (cloudSync.selectedSet.has('workspace')) cloudWorkspace.value = null
     message.value = '所选云端数据已删除，本机数据未改变'
   } catch (error) {
