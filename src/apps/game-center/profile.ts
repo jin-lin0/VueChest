@@ -1,7 +1,8 @@
 import { getStorage, setStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
+import { gameIds, type GameId } from './routes'
 
-export type GameId = 'racing' | 'rhythm' | 'snake' | 'neon-survivor'
+export type { GameId } from './routes'
 
 export interface GameResult {
   id: string
@@ -14,8 +15,15 @@ export interface GameResult {
   metadata?: Record<string, string | number | boolean | null>
 }
 
+export interface OzakiProgress {
+  completed: number
+  score: number
+  seconds: number
+}
+
 export interface GameCenterProfile {
   version: 2
+  ozaki: OzakiProgress
   launches: Record<GameId, number>
   recent: Array<{ gameId: GameId; openedAt: number }>
   results: GameResult[]
@@ -32,18 +40,12 @@ export interface DailyChallenge {
 
 export const DEFAULT_GAME_PROFILE: GameCenterProfile = {
   version: 2,
-  launches: { racing: 0, rhythm: 0, snake: 0, 'neon-survivor': 0 },
+  ozaki: { completed: 0, score: 0, seconds: 0 },
+  launches: { racing: 0, rhythm: 0, snake: 0, 'neon-survivor': 0, ozaki: 0 },
   recent: [],
   results: [],
   dailyCompletions: {},
   streak: { current: 0, best: 0, lastDate: '' },
-}
-
-const ROUTES: Record<GameId, string> = {
-  racing: '/racing',
-  rhythm: '/rhythm',
-  snake: '/snake',
-  'neon-survivor': '/neon-survivor',
 }
 
 function dateKey(date = new Date()) {
@@ -59,30 +61,34 @@ function previousDateKey(key: string) {
 export function normalizeGameProfile(value: unknown): GameCenterProfile {
   if (!value || typeof value !== 'object') return structuredClone(DEFAULT_GAME_PROFILE)
   const raw = value as Partial<GameCenterProfile>
-  const ids = Object.keys(ROUTES) as GameId[]
   const results = Array.isArray(raw.results)
     ? raw.results
         .filter((item): item is GameResult =>
-          Boolean(item && ids.includes(item.gameId) && Number.isFinite(item.playedAt)),
+          Boolean(item && gameIds.includes(item.gameId) && Number.isFinite(item.playedAt)),
         )
         .slice(0, 200)
     : []
   const dailyCompletions = Object.fromEntries(
     Object.entries(raw.dailyCompletions || {}).filter(([, item]) =>
       Boolean(
-        item && ids.includes(item.gameId) && Number.isFinite(item.completedAt) && item.resultId,
+        item && gameIds.includes(item.gameId) && Number.isFinite(item.completedAt) && item.resultId,
       ),
     ),
   )
+  const progress = raw.ozaki
+  const valid = progress && Number.isInteger(progress.completed) && progress.completed > 0 && progress.completed < 8 &&
+    Number.isSafeInteger(progress.score) && progress.score > 0 && Number.isFinite(progress.seconds) && progress.seconds > 0
   return {
     version: 2,
+    ozaki: valid ? { completed: progress.completed, score: progress.score, seconds: progress.seconds }
+      : { ...DEFAULT_GAME_PROFILE.ozaki },
     launches: Object.fromEntries(
-      ids.map((id) => [id, Math.max(0, Number(raw.launches?.[id]) || 0)]),
+      gameIds.map((id) => [id, Math.max(0, Number(raw.launches?.[id]) || 0)]),
     ) as Record<GameId, number>,
     recent: Array.isArray(raw.recent)
       ? raw.recent
           .filter((item): item is { gameId: GameId; openedAt: number } =>
-            Boolean(item && ids.includes(item.gameId) && Number.isFinite(item.openedAt)),
+            Boolean(item && gameIds.includes(item.gameId) && Number.isFinite(item.openedAt)),
           )
           .slice(0, 12)
       : [],
@@ -115,13 +121,6 @@ export function recordGameLaunch(gameId: GameId): GameCenterProfile {
     ...profile.recent.filter((item) => item.gameId !== gameId),
   ].slice(0, 12)
   return saveGameProfile(profile)
-}
-
-export function recordGameLaunchFromRoute(path: string): GameCenterProfile | null {
-  const match = (Object.entries(ROUTES) as Array<[GameId, string]>).find(
-    ([, route]) => path === route || path.startsWith(`${route}/`),
-  )
-  return match ? recordGameLaunch(match[0]) : null
 }
 
 export function recordGameResult(

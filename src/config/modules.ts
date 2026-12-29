@@ -14,6 +14,7 @@ export interface AppModule {
 // Three.js、图表、编辑器和游戏引擎全部拉进首屏依赖图。
 export const APP_MODULES: AppModule[] = [
   { id: 18, name: '游戏中心', icon: '🎮', route: '/games', summary: '游戏挑战与成就', description: '集中查看游戏、挑战、成绩与本机成就' },
+  { id: 19, name: '尾崎八项', icon: '🛶', route: '/ozaki', summary: '3D 极限运动 · 八项连闯', description: '从峡谷漂流到悬崖跳水，连续挑战八项极限运动', defaultHidden: true },
   { id: 17, name: '星渊幸存者', icon: '🚀', route: '/neon-survivor', summary: '肉鸽生存射击', description: '六分钟星际远征，搭配进化武器、争夺补给与异变，击破三阶段 Boss', defaultHidden: true },
   { id: 16, name: '音游', icon: '🎹', route: '/rhythm', summary: '跟随音乐节拍演奏', description: '自动分析音乐节拍生成谱面，4 键下落式音游', defaultHidden: true },
   { id: 14, name: 'B站字幕', icon: '📝', route: '/bilibili-subtitle', summary: '提取 B 站视频字幕', description: '粘贴 B站视频链接，一键提取字幕文本用于分析' },

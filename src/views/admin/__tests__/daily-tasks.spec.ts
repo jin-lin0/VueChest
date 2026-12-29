@@ -273,6 +273,22 @@ describe('每日任务', () => {
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 
+  it('AI 福利站默认使用本机独立登录，刷新状态不提交浏览器凭据', async () => {
+    const rows = await mount(true, [
+      { ...base, id: 'apifuli', name: 'AI 福利站', configured: false, todayCompleted: false },
+    ])
+    button(rows.find((row) => row.getAttribute('aria-label') === 'AI 福利站')!, '配置凭据').click()
+    await flush()
+    const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+    expect(dialog.querySelector('code')?.textContent).toBe('pnpm run login apifuli')
+    expect(dialog.querySelector('input,textarea')).toBeNull()
+    button(dialog, '刷新状态').click()
+    await flush()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(api.put).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it('派猫共用账号，按独立状态检查奖励和暂停，不重复统计凭据', async () => {
     const [, travel] = await mount()
     expect(root.querySelector('.task-summary')?.textContent?.replace(/\s/g, '')).toContain(
@@ -357,6 +373,10 @@ describe('每日任务', () => {
     button(rows.find((row) => row.getAttribute('aria-label') === name)!, '配置凭据').click()
     await flush()
     const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
+    if (id === 'apifuli') {
+      button(dialog, '手动填写令牌').click()
+      await flush()
+    }
     const fields = dialog.querySelectorAll<HTMLInputElement>('input[type=password]')
     expect(Array.from(fields, (field) => field.required)).toEqual([true, false])
     fields[0]!.value = ' web-session '
@@ -399,13 +419,13 @@ describe('每日任务', () => {
     const rows = await mount(true, [
       {
         ...base,
-        id: 'newapi-token-shop',
-        name: '模型 Token 小店',
+        id: 'newapi-rplay',
+        name: 'RPlay 灵感实验室',
         configured: false,
         todayCompleted: false,
         site: {
-          href: 'https://www.zdncp.com/wallet',
-          credentialHref: 'https://www.zdncp.com/security',
+          href: 'https://rplay.cc/wallet',
+          credentialHref: 'https://rplay.cc/security',
           credentialTitle: '安全与访问 · 创建令牌',
         },
         credentialFields: [
@@ -414,20 +434,20 @@ describe('每日任务', () => {
       },
     ])
     const row = rows.at(-1)!
-    expect(row.querySelector('h3 a')?.getAttribute('href')).toBe('https://www.zdncp.com/wallet')
+    expect(row.querySelector('h3 a')?.getAttribute('href')).toBe('https://rplay.cc/wallet')
     button(row, '配置凭据').click()
     await flush()
     const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
     const input = dialog.querySelector<HTMLInputElement>('input[type=password]')!
     expect(input.required).toBe(true)
-    expect(dialog.querySelector('a')?.href).toBe('https://www.zdncp.com/security')
+    expect(dialog.querySelector('a')?.href).toBe('https://rplay.cc/security')
     input.value = ' nap_example '
     input.dispatchEvent(new Event('input'))
     api.put.mockRejectedValueOnce(new Error('请检查钱包权限'))
     input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flush()
     expect(dialog.textContent).toContain('请检查钱包权限')
-    expect(api.put).toHaveBeenCalledWith('/api/daily/admin/credentials/newapi-token-shop', {
+    expect(api.put).toHaveBeenCalledWith('/api/daily/admin/credentials/newapi-rplay', {
       accessToken: 'nap_example',
     })
     expect(dialog.textContent).not.toContain('nap_example')

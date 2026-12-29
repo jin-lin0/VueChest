@@ -24,6 +24,7 @@ import {
   X,
 } from '@lucide/vue'
 import { useMusicStore } from '@/stores/music'
+import { gameForPath } from '@/apps/game-center/routes'
 import { useMusicMediaSession } from '@/apps/music/useMusicMediaSession'
 import { useNextSongSource } from '@/apps/music/useNextSongSource'
 import { setStorage } from '@/lib/storage'
@@ -72,8 +73,7 @@ const selecting = ref(false)
 const NowPlaying = defineAsyncComponent(() => import('@/apps/music/components/NowPlaying.vue'))
 // 沉浸式游戏页隐藏播放条，并把空格和方向键等快捷键留给游戏。
 const route = useRoute()
-const GAME_ROUTE_PREFIXES = ['/snake', '/racing', '/rhythm', '/neon-survivor']
-const isGameRoute = computed(() => GAME_ROUTE_PREFIXES.some((p) => route.path.startsWith(p)))
+const isGameRoute = computed(() => Boolean(gameForPath(route.path)))
 
 // 播放条作为 App.vue 外壳的 flex 兄弟节点钉在底部（见 App.vue 的 .app / .app-main 布局），
 // 预留空间只在根布局发生一次，本组件不再操作 body / 不再向各页面注入逻辑。

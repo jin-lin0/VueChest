@@ -11,10 +11,20 @@ vi.mock('@/lib/storage', () => ({
 
 import { applyGameResult, dailyChallenge, normalizeGameProfile } from '../profile'
 import { exportGameArchive, importGameArchive } from '../archive'
+import { gameForPath, gameIds } from '../routes'
 
 beforeEach(() => mocks.storage.clear())
 
 describe('game center profile', () => {
+  it('matches game routes and their children without matching similar paths', () => {
+    for (const id of gameIds) {
+      expect(gameForPath('/' + id)).toBe(id)
+      expect(gameForPath('/' + id + '/play')).toBe(id)
+      expect(gameForPath('/' + id + '-other')).toBeUndefined()
+    }
+    expect(gameForPath('/games')).toBeUndefined()
+  })
+
   it('normalizes damaged local data', () => {
     const result = normalizeGameProfile({ launches: { racing: -2, rhythm: 3 }, recent: [] })
     expect(result.launches.racing).toBe(0)
@@ -43,7 +53,10 @@ describe('game center profile', () => {
   })
 
   it('exports and restores every game store through one IndexedDB-shaped archive', () => {
-    const profile = normalizeGameProfile({ launches: { racing: 2 } })
+    const profile = normalizeGameProfile({
+      launches: { racing: 2, ozaki: 3 },
+      ozaki: { completed: 4, seconds: 138.2, score: 23700 },
+    })
     mocks.storage.set(STORAGE_KEYS.GAME_CENTER_PROFILE, profile)
     mocks.storage.set(STORAGE_KEYS.RACING_SAVE, { version: 1, championshipWins: 2 })
     mocks.storage.set(STORAGE_KEYS.RACING_SETTINGS, { quality: 'high' })
@@ -55,6 +68,7 @@ describe('game center profile', () => {
 
     const archive = exportGameArchive()
     expect(archive.version).toBe(2)
+    expect(archive.profile.ozaki).toEqual({ completed: 4, seconds: 138.2, score: 23700 })
     expect(archive.gameData.racingSettings).toEqual({ quality: 'high' })
     expect(archive.gameData.survivorBestScore).toBe(50_000)
 

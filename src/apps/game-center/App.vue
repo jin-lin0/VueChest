@@ -17,6 +17,7 @@ import {
   Target,
   Trophy,
   Upload,
+  Waves,
 } from '@lucide/vue'
 import { getStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
@@ -53,6 +54,15 @@ const archiveInput = ref<HTMLInputElement | null>(null)
 const challengeCompleted = computed(() => isDailyChallengeComplete(profile.value))
 
 const games: GameCard[] = [
+  {
+    id: 'ozaki',
+    name: '尾崎八项',
+    route: '/ozaki',
+    description: '从峡谷激流到悬崖一跃',
+    meta: ['3D 极限运动', '八项连闯', '单项试练'],
+    tone: 'teal',
+    icon: Waves,
+  },
   {
     id: 'racing',
     name: '3D 赛车',
@@ -112,7 +122,7 @@ const achievements = computed(() => [
   {
     id: 'explorer',
     name: '游戏探索者',
-    detail: '体验全部四款游戏',
+    detail: '体验全部游戏',
     unlocked: Object.values(profile.value.launches).every((count) => count > 0),
     icon: Gamepad2,
   },
@@ -640,6 +650,9 @@ onActivated(reloadProfile)
 }
 .game-card.cyan .card-visual {
   background: linear-gradient(145deg, #075985, #0e7490);
+}
+.game-card.teal .card-visual {
+  background: linear-gradient(145deg, #104757, #0a9582);
 }
 .game-card.violet .card-visual {
   background: linear-gradient(145deg, #4c1d95, #6d28d9);

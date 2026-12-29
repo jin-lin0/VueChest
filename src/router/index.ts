@@ -55,6 +55,12 @@ const router = createRouter({
       meta: { title: '游戏中心' },
     },
     {
+      path: '/ozaki',
+      name: 'ozaki',
+      component: () => import('../apps/ozaki/App.vue'),
+      meta: { title: '尾崎八项' },
+    },
+    {
       path: '/racing',
       name: 'racing',
       component: () => import('../apps/racing/App.vue'),
