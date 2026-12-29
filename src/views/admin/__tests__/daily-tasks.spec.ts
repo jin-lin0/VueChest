@@ -273,22 +273,6 @@ describe('每日任务', () => {
     expect(api.get).toHaveBeenCalledTimes(2)
   })
 
-  it('AI 福利站默认使用本机独立登录，刷新状态不提交浏览器凭据', async () => {
-    const rows = await mount(true, [
-      { ...base, id: 'apifuli', name: 'AI 福利站', configured: false, todayCompleted: false },
-    ])
-    button(rows.find((row) => row.getAttribute('aria-label') === 'AI 福利站')!, '配置凭据').click()
-    await flush()
-    const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
-    expect(dialog.querySelector('code')?.textContent).toBe('pnpm run login apifuli')
-    expect(dialog.querySelector('input,textarea')).toBeNull()
-    button(dialog, '刷新状态').click()
-    await flush()
-    expect(api.get).toHaveBeenCalledTimes(2)
-    expect(api.put).not.toHaveBeenCalled()
-    expect(api.post).not.toHaveBeenCalled()
-  })
-
   it('派猫共用账号，按独立状态检查奖励和暂停，不重复统计凭据', async () => {
     const [, travel] = await mount()
     expect(root.querySelector('.task-summary')?.textContent?.replace(/\s/g, '')).toContain(
@@ -373,10 +357,6 @@ describe('每日任务', () => {
     button(rows.find((row) => row.getAttribute('aria-label') === name)!, '配置凭据').click()
     await flush()
     const dialog = document.querySelector<HTMLElement>('[role=dialog]')!
-    if (id === 'apifuli') {
-      button(dialog, '手动填写令牌').click()
-      await flush()
-    }
     const fields = dialog.querySelectorAll<HTMLInputElement>('input[type=password]')
     expect(Array.from(fields, (field) => field.required)).toEqual([true, false])
     fields[0]!.value = ' web-session '

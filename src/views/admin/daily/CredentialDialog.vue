@@ -24,14 +24,9 @@ const formError = ref('')
 const manual = ref(false)
 const lobster = computed(() => props.task.id === 'lobsterai')
 const minimax = computed(() => props.task.id === 'minimax')
-const loginCommand = computed(() => {
-  if (props.task.id === 'apifuli') return 'pnpm run login apifuli'
-  if (lobster.value && !props.task.localLogin) return 'pnpm run login lobsterai'
-  return ''
-})
-const canToggleManual = computed(() => lobster.value || !!loginCommand.value)
-const showFields = computed(() => !minimax.value && (!canToggleManual.value || manual.value))
+const showFields = computed(() => !minimax.value && (!lobster.value || manual.value))
 const userCode = ref('')
+const loginCommand = 'pnpm run login lobsterai'
 const authorizing = ref(false)
 let loginController: AbortController | undefined
 onScopeDispose(() => loginController?.abort())
@@ -184,9 +179,9 @@ async function clearCredentials() {
       @input="formError = ''"
       @submit.prevent="saveCredentials"
     >
-      <template v-if="canToggleManual || minimax">
+      <template v-if="lobster || minimax">
         <button
-          v-if="!loginCommand"
+          v-if="minimax || task.localLogin"
           type="button"
           class="admin-button primary"
           :disabled="saving || authorizing"
@@ -210,7 +205,7 @@ async function clearCredentials() {
           </div>
         </div>
         <button
-          v-if="canToggleManual && !authorizing"
+          v-if="lobster && !authorizing"
           class="admin-button quiet small"
           type="button"
           :disabled="saving"
@@ -320,7 +315,7 @@ async function clearCredentials() {
         {{ authorizing ? '取消登录' : '取消' }}
       </button>
       <button
-        v-if="loginCommand && !manual"
+        v-if="lobster && !task.localLogin && !manual"
         type="button"
         class="admin-button primary"
         @click="emit('changed')"
