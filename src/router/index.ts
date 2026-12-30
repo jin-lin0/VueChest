@@ -58,7 +58,7 @@ const router = createRouter({
       path: '/ozaki',
       name: 'ozaki',
       component: () => import('../apps/ozaki/App.vue'),
-      props: route => ({ startSurf: route.query.practice === 'surf' }),
+      props: route => ({ startSurf: route.query.practice === 'surf', resume: route.query.resume === '1' }),
       meta: { title: '尾崎八项' },
     },
     {

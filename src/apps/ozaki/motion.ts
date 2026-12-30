@@ -29,6 +29,11 @@ export class BoatMotion {
       const from = this.previous[key]
       this.pose[key] = from + (run[key] - from) * fraction
     }
+    // 压板和冲刺开始时倒计时跳到满值。跨过这一刻才开始递减，否则一帧内会倒放整个动作。
+    if (run.stage===3 && fraction<1) {
+      if (run.cooldown>this.previous.cooldown) this.pose.cooldown = this.previous.cooldown
+      if (run.burst>this.previous.burst) this.pose.burst = this.previous.burst
+    }
     const remaining = Math.max(this.previous.immunity, run.immunity)
     this.pose.immunity = remaining + (run.immunity - remaining) * fraction
     this.pose.phase = run.phase

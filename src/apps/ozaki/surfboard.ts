@@ -3,6 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { outputColor } from './environment'
 import { air, mesh, patch, type SetPiece } from './outdoors'
 import { castShadow } from './shadow'
+import { surface } from './surf'
+
+const columns = (lowPower: boolean) => lowPower ? 32 : 48
 
 // 从尾到头放样。中段留出平整的站位，内凹的板底向两侧圆边过渡。
 function blank(lowPower: boolean) {
@@ -11,7 +14,7 @@ function blank(lowPower: boolean) {
     [.276,.002,.43],[.291,0,.09],[.288,0,-.18],[.266,.001,-.45],
     [.226,.017,-.72],[.154,.059,-.94],[.062,.122,-1.109],[.001,.18,-1.19],
   ].map(([x,y,z])=>new THREE.Vector3(x,y,z)))
-  const rows = lowPower ? 55 : 88, cols = lowPower ? 32 : 48
+  const rows = lowPower ? 55 : 88, cols = columns(lowPower)
   const profile = outline.getPoints(rows)
   const hull = patch(cols,rows,(p,i,j)=>{
     const {x:width,y:rocker,z} = profile[j]
@@ -35,6 +38,51 @@ function blank(lowPower: boolean) {
     n.setXYZ(b,v.x,v.y,v.z)
   }
   return hull
+}
+
+// 从板尾到板腰取实际截面。每行从板面中线绕一圈，正中一列是板底。
+export function waterline(board: THREE.Mesh, lowPower: boolean) {
+  const cols = columns(lowPower)
+  const vertices = board.geometry.attributes.position
+  const rows: number[] = []
+  for (let start=0; vertices.getZ(start)>0; start+=cols+1) {
+    if (vertices.getZ(start)<.82) rows.push(start+cols/2)
+  }
+  const wet = new THREE.Vector3(), dry = new THREE.Vector3()
+  function depth(p: THREE.Vector3, index: number, center: THREE.Vector3, rotation: THREE.Quaternion, time: number) {
+    p.fromBufferAttribute(vertices,index).applyQuaternion(rotation).add(center)
+    return surface(p.x,-p.z,time)-p.y
+  }
+  return (p: THREE.Vector3, center: THREE.Vector3, rotation: THREE.Quaternion, side: number, tail: number, time: number) => {
+    // 翘起的板尾可能已经离水，沿同侧向板腰找仍有吃水的截面。
+    let i = Math.floor(tail*rows.length)
+    let below = depth(wet,rows[i],center,rotation,time)
+    while (below<=0 && i<rows.length-1) {
+      i = Math.ceil((i+rows.length-1)/2)
+      below = depth(wet,rows[i],center,rotation,time)
+    }
+    if (below<=0) return false
+    let a = 0, b = cols/2
+    const row = rows[i]
+    let above = -depth(dry,row-side*b,center,rotation,time)
+    if (above<=0) return false
+    while (b-a>1) {
+      const column = (a+b)>>1
+      const d = depth(p,row-side*column,center,rotation,time)
+      if (d>0) {
+        below = d
+        a = column
+        wet.copy(p)
+      } else {
+        above = -d
+        b = column
+        dry.copy(p)
+      }
+    }
+    p.lerpVectors(wet,dry,below/(below+above))
+    p.y = surface(p.x,-p.z,time)
+    return true
+  }
 }
 
 // 鞋底在板面坐标的最低点为 76 mm。防滑垫顶面压到鞋底下方，边缘倒角，尾端留出脚挡。

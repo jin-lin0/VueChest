@@ -8,8 +8,9 @@ import GameCenter from '../../game-center/App.vue'
 import { exportGameArchive, importGameArchive } from '../../game-center/archive'
 import { loadGameProfile, saveGameProfile, scoreCategory } from '../../game-center/profile'
 import { distance, gates, maxHull, Run, type Direction } from '../course'
+import { drills } from '../drills'
 import type { RunPose } from '../motion'
-import { airReplay, approachReplays, archReplay, carveReplay, dynoReplay, lockReplay, railReplay, replays, riskReplays, rollReplays, spotReplays, spinReplay, tubeReplay, twistReplays } from './replay'
+import { airReplay, approachReplays, archReplay, carveReplay, drillInput, dynoReplay, lockReplay, railReplay, replays, riskReplays, rollReplays, spotReplays, spinReplay, tubeReplay, twistReplays } from './replay'
 
 const storage = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('@/lib/storage', () => ({
@@ -39,6 +40,7 @@ let touchPreference: MediaQueryList
 let portraitPreference: MediaQueryList
 const frames = new Map<number, FrameRequestCallback>()
 const finish = vi.fn()
+const practiceFinish = vi.fn()
 const exit = vi.fn()
 let nextId = 0
 let frameTime = 0
@@ -50,8 +52,8 @@ function tick(now: number) {
   pending.forEach((fn) => fn(now))
 }
 
-function key(type: 'keydown' | 'keyup', direction: Direction, time = frameTime) {
-  const event = new KeyboardEvent(type, { key: direction })
+function key(type: 'keydown' | 'keyup', keyName: Direction | 'Enter', time = frameTime) {
+  const event = new KeyboardEvent(type, { key: keyName })
   Object.defineProperty(event, 'timeStamp', { value: time })
   window.dispatchEvent(event)
 }
@@ -126,7 +128,7 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
   root = document.createElement('div')
   document.body.append(root)
-  app = createApp(Rapids, { best: Infinity, progress: { completed: 0, score: 0, seconds: 0 }, onFinish: finish, onExit: exit })
+  app = createApp(Rapids, { best: Infinity, progress: { completed: 0, score: 0, seconds: 0 }, onFinish: finish, onPracticeFinish: practiceFinish, onExit: exit })
   app.mount(root)
 })
 
@@ -672,10 +674,10 @@ it('试练跳水可用空格展体，完成后回到原来的正式关卡，不�
   expect(root.textContent).toContain('激流漂流')
 })
 
-it('真实入口在第三项关闭后可续关，单项练习与失手都不影响最终结算', async () => {
-  function open() {
+it('第三项关闭后点继续可续关，单项练习与失手都不影响最终结算', async () => {
+  function open(resume = false) {
     app.unmount()
-    app = createApp(OzakiApp)
+    app = createApp(OzakiApp, { resume })
     app.mount(root)
   }
   open()
@@ -683,7 +685,7 @@ it('真实入口在第三项关闭后可续关，单项练习与失手都不影�
   let seconds = 0
   for (let i=0; i<8; i++) {
     if (i===3) {
-      open()
+      open(true)
       expect(root.textContent).toContain('巨浪冲浪')
       await click('.practice')
       await click('.roster button:nth-child(8)')
@@ -719,7 +721,30 @@ it('真实入口在第三项关闭后可续关，单项练习与失手都不影�
   expect(root.textContent).toContain('激流漂流')
 })
 
-it('从游戏中心进入冲浪试练，通关分数在单项榜和导入后的主界面一致，保留连闯进度', async () => {
+function mountGameCenter() {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: GameCenter }] })
+  app = createApp(GameCenter).use(router)
+  app.mount(root)
+  return vi.spyOn(router, 'push').mockResolvedValue(undefined)
+}
+
+it('新档首个入口从力之涌现开始连闯，只保留冲浪试练为次入口', async () => {
+  app.unmount()
+  const push = mountGameCenter()
+  expect(root.querySelector('.feature h2')?.textContent).toBe('力之涌现')
+  expect(root.querySelector('.series')?.textContent).toContain('01 / 08')
+  expect(root.querySelector('.feature p')?.textContent).toContain('激流漂流')
+  expect(root.querySelector('.resume')).toBeNull()
+  const [journey, practice] = Array.from(root.querySelectorAll<HTMLButtonElement>('.feature-actions button'))
+  expect(journey.textContent).toContain('八项连闯')
+  journey.click()
+  expect(push).toHaveBeenLastCalledWith('/ozaki')
+  expect(practice.textContent).toContain('冲浪试练')
+  practice.click()
+  expect(push).toHaveBeenLastCalledWith('/ozaki?practice=surf')
+})
+
+it('冲浪试练分数只显示在对应排行榜，导入或刷新后第一项与续关入口仍分开', async () => {
   app.unmount()
   const progress = { completed: 2, score: 10900, seconds: 98 }
   saveGameProfile({ ...loadGameProfile(), ozaki: progress })
@@ -750,13 +775,119 @@ it('从游戏中心进入冲浪试练，通关分数在单项榜和导入后的�
       gameId: 'ozaki', score: run.score, duration: run.seconds, metadata: { stage: 4, practice: true },
     }],
   })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: GameCenter }] })
-  app = createApp(GameCenter).use(router)
-  app.mount(root)
-  expect(root.querySelector('.feature')?.textContent).toContain('最高 ' + formatted + ' 分')
-  expect(root.querySelector('.feature')?.textContent).toContain('继续八项')
+  const push = mountGameCenter()
+  expect(root.querySelector('.feature h2')?.textContent).toBe('力之涌现')
+  expect(root.querySelector('.series')?.textContent).toContain('01 / 08')
+  expect(root.querySelector('.feature')?.textContent).not.toContain('最高 ' + formatted + ' 分')
+  expect(root.querySelector('.feature-actions button')?.textContent).toContain('从头开始')
+  await click('.feature-actions button')
+  expect(push).toHaveBeenCalledWith('/ozaki')
+  expect(root.querySelector('.resume')?.textContent).toContain('继续第 3 项')
+  await click('.resume')
+  expect(push).toHaveBeenLastCalledWith('/ozaki?resume=1')
   expect(root.querySelector('.rank-list li')?.textContent).toContain('水之生灵')
   expect(root.querySelector('.rank-score')?.textContent).toBe(formatted + '分')
+
+  saveGameProfile({ ...loadGameProfile(), ozaki: { ...progress, completed: 3 } })
+  await click('[aria-label="刷新记录"]')
+  expect(root.querySelector('.feature h2')?.textContent).toBe('力之涌现')
+  expect(root.querySelector('.series')?.textContent).toContain('01 / 08')
+  expect(root.querySelector('.feature')?.textContent).not.toContain('最高 ' + formatted + ' 分')
+  expect(root.querySelector('.resume')?.textContent).toContain('继续第 4 项')
+  await click('.feature-actions button:last-child')
+  expect(push).toHaveBeenLastCalledWith('/ozaki?practice=surf')
+})
+
+const savedJourney = { completed: 3, score: 10900, seconds: 98 }
+
+async function openWithSave(props: { startSurf?: boolean; resume?: boolean } = {}) {
+  app.unmount()
+  saveGameProfile({ ...loadGameProfile(), ozaki: savedJourney })
+  app = createApp(OzakiApp, props)
+  app.mount(root)
+  await nextTick()
+}
+
+it('从冲浪试练返回八项挑战时先显示第一项，选择续关才能进入正式第四项', async () => {
+  await openWithSave({ startSurf: true })
+  expect(root.querySelector('.chapter b')?.textContent).toBe('04')
+  expect(root.querySelector('.training')?.textContent).toBe('试练')
+  await click('.practice')
+  await click('.roster + button')
+  expect(root.querySelector('h1')?.textContent).toBe('力之涌现')
+  expect(root.querySelector('.chapter b')?.textContent).toBe('01')
+  expect(root.querySelector('.training')).toBeNull()
+  expect(loadGameProfile().ozaki).toEqual(savedJourney)
+  await click('.practice')
+  await click('.roster button:nth-child(2)')
+  await click('[aria-label="返回"]')
+  expect(root.querySelector('h1')?.textContent).toBe('力之涌现')
+  await click('.resume')
+  expect(root.querySelector('h1')?.textContent).toBe('水之生灵')
+  expect(root.querySelector('.training')).toBeNull()
+  expect(loadGameProfile().ozaki).toEqual(savedJourney)
+})
+
+it('有第四项进度时普通入口仍是第一项，取消重开后能从准备页续关', async () => {
+  await openWithSave()
+  expect(root.querySelector('h1')?.textContent).toBe('力之涌现')
+  expect(root.querySelector('.chapter b')?.textContent).toBe('01')
+  expect(root.querySelector('.chapter .done, .training, .scores')).toBeNull()
+  expect(root.querySelector('.launch')?.textContent).toContain('开始漂流')
+  key('keydown', 'Enter')
+  await nextTick()
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain('第 4 项')
+  key('keydown', 'Enter')
+  await nextTick()
+  expect(root.querySelector('.running')).toBeNull()
+  document.querySelector<HTMLButtonElement>('[role="alertdialog"] [autofocus]')!.click()
+  await nextTick()
+  expect(loadGameProfile().ozaki).toEqual(savedJourney)
+  expect(root.querySelector('.resume')?.textContent).toContain('继续第 4 项')
+  await click('.resume')
+  expect(root.querySelector('h1')?.textContent).toBe('水之生灵')
+  expect(root.querySelector('.chapter b')?.textContent).toBe('04')
+  expect(root.querySelectorAll('.chapter .done')).toHaveLength(3)
+  expect(root.querySelector('.training, .resume')).toBeNull()
+  expect(root.querySelector('.scores')?.textContent).toContain('10900 分')
+  await launch()
+  sendRecording(3)
+  await nextTick()
+  expect(loadGameProfile().ozaki.completed).toBe(4)
+})
+
+it('重开时试练、确认及失手都保留旧进度，漂流通关后才用新成绩从第二项续玩', async () => {
+  await openWithSave()
+  await click('.practice')
+  await click('.roster button:nth-child(4)')
+  await launch()
+  sendRecording(3)
+  await nextTick()
+  expect(loadGameProfile().ozaki).toEqual(savedJourney)
+  await click('[aria-label="返回"]')
+  expect(root.querySelector('h1')?.textContent).toBe('力之涌现')
+  await click('.launch')
+  document.querySelector<HTMLButtonElement>('[role="alertdialog"] .danger')!.click()
+  await nextTick()
+  expect(root.querySelector('.running')).toBeTruthy()
+  expect(loadGameProfile().ozaki).toEqual(savedJourney)
+  for (let n = 0; n < 900 && frames.size; n++) tick(frameTime + 80)
+  await nextTick()
+  expect(root.querySelector('.lost')).toBeTruthy()
+  expect(loadGameProfile().ozaki).toEqual(savedJourney)
+  await launch()
+  sendRecording(0)
+  await nextTick()
+  const run: Run = renderer.render.mock.lastCall![0]
+  expect(run.phase).toBe('won')
+  expect(loadGameProfile().ozaki).toEqual({ completed: 1, score: run.score, seconds: run.seconds })
+  expect(loadGameProfile().highScores.some(item => scoreCategory(item) === 4)).toBe(true)
+  await click('.launch')
+  expect(root.querySelector('h1')?.textContent).toBe('天之降诞')
+  await launch()
+  sendRecording(1)
+  await nextTick()
+  expect(loadGameProfile().ozaki.completed).toBe(2)
 })
 
 it('同一物理步内按下和释放也能触发一次起跳', async () => {
@@ -817,7 +948,7 @@ it('切关中断重建后忽略旧的加载结果，当前试练准备好才能�
   pending.reject(new Error('旧上下文'))
   await Promise.resolve()
   await nextTick()
-  expect(renderer.prepareStage).toHaveBeenLastCalledWith(2, false)
+  expect(renderer.prepareStage).toHaveBeenLastCalledWith(2, false, expect.objectContaining({ stage:2, phase:'ready' }))
   expect(root.querySelector('[role="alert"]')).toBeNull()
   expect(root.querySelector('.launch:disabled')).toBeTruthy()
   fresh.resolve()
@@ -1111,4 +1242,169 @@ it.each([1,2] as const)('跳伞 %i 触控松开后能定点踩靶，试练不写
   expect(root.textContent).toContain('俯冲踩靶')
   expect(renderer.render.mock.lastCall![0]).toMatchObject({phase:'won',risks:3,score:stage===1 ? 28195 : 22376})
   expect(finish).not.toHaveBeenCalled()
+})
+
+async function chooseDrill(stage: Run['stage']) {
+  await Promise.resolve()
+  await nextTick()
+  await click('.drills')
+  expect(root.querySelector('.roster')!.children).toHaveLength(8)
+  await click('.roster button:nth-child('+(stage+1)+')')
+  expect(root.querySelector('h1')!.textContent).toBe(drills[stage].title)
+  expect(root.querySelector('.rank-button')).toBeNull()
+  expect(renderer.prepareStage.mock.lastCall![2]).toMatchObject({stage, meters:new Run(stage,'drill').meters})
+}
+
+it.each([false,true])('八段技巧逐步完成，沿用同一画布且不触发任何成绩事件，半速触控 %s', async slow => {
+  const canvas = root.querySelector('canvas')
+  for (let i=0;i<drills.length;i++) {
+    const stage = i as Run['stage']
+    await chooseDrill(stage)
+    if (slow && i === 0) await click('.slow')
+    expect(root.querySelector('.slow')?.getAttribute('aria-pressed')).toBe(String(slow))
+    await launch()
+    const pad = slow && mobilePad()
+    const reference = new Run(stage,'drill')
+    reference.start()
+    const start = frameTime + 230
+    const interval = (slow ? 2000 : 1000)/60
+    let held = new Set<Direction>()
+    const steps = new Set([root.querySelector('.step-track')!.getAttribute('aria-valuenow')])
+    tick(start)
+    for (let n=0;n<900 && reference.phase==='running';n++) {
+      const keys = drillInput(reference,n)
+      // 出浪后留出 0.2 秒反应时间。物理回放另测首个可冲刺的步。
+      if (stage === 3 && reference.seconds-reference.exitAt < .2) keys.delete('Space')
+      const time = start+n*interval
+      if (pad) pad.apply(keys,time)
+      else {
+        for (const k of held) if (!keys.has(k)) key('keyup',k,time)
+        for (const k of keys) if (!held.has(k)) key('keydown',k,time)
+        held = keys
+      }
+      reference.step(1/60,keys)
+      if (n%3===2 || reference.phase!=='running') {
+        tick(start+(n+1)*interval)
+        await nextTick()
+        const track = root.querySelector('.step-track')
+        if (track) steps.add(track.getAttribute('aria-valuenow'))
+      }
+    }
+    expect([...steps],drills[stage].title).toEqual(['0','1','2'])
+    expect(root.querySelector('h1')?.textContent).toBe('技巧达成')
+    expect(root.querySelectorAll('.steps .met')).toHaveLength(3)
+    expect(renderer.render.mock.lastCall![0].seconds).toBeCloseTo(reference.seconds,8)
+    expect(root.querySelector('canvas')).toBe(canvas)
+    if (stage===1 || stage===6) {
+      expect(root.querySelector('.landing, .finale')).toBeNull()
+      expect(frames.size).toBe(0)
+    }
+  }
+  await click('.drills')
+  expect(root.querySelectorAll('.cleared')).toHaveLength(8)
+  expect(finish).not.toHaveBeenCalled()
+  expect(practiceFinish).not.toHaveBeenCalled()
+  await click('.itinerary .secondary')
+  expect(root.textContent).toContain('开始漂流')
+  expect(root.querySelector('.slow')).toBeNull()
+  await launch()
+  sendRecording(0)
+  await nextTick()
+  expect(finish).toHaveBeenCalledOnce()
+  expect(finish.mock.lastCall![0].phase).toBe('won')
+})
+
+it('重试技巧回到起跑时的浪面，继续挑战保留暂停时的浪面', async () => {
+  await chooseDrill(3)
+  tick(0)
+  tick(75)
+  const clock = () => renderer.render.mock.lastCall![1]
+  const opening = clock()
+  expect(opening).toBeGreaterThan(0)
+  await launch()
+  tick(100)
+  expect(clock()).toBe(opening)
+  tick(200)
+  const paused = clock()
+  expect(paused).toBeGreaterThan(opening)
+  await click('[aria-label="暂停"]')
+  await launch()
+  // 等倒数结束且确实绘制了下一帧，再核对是否接着暂停时的浪面变化。
+  const renders = renderer.render.mock.calls.length
+  for (let i=0;i<=12 && renderer.render.mock.calls.length===renders;i++) tick(300+i*100)
+  expect(renderer.render.mock.calls.length).toBeGreaterThan(renders)
+  expect(clock()).toBeCloseTo(paused+.1)
+  await click('[aria-label="暂停"]')
+  await click('.retry')
+  tick(1600)
+  expect(clock()).toBe(opening)
+  for (let i=1;i<=80 && frames.size;i++) tick(1600+i*100)
+  await nextTick()
+  expect(root.querySelector('.lost')).toBeTruthy()
+  await launch()
+  tick(10000)
+  expect(clock()).toBe(opening)
+  await click('[aria-label="暂停"]')
+  await chooseDrill(5)
+  await launch()
+  tick(10100)
+  expect(clock()).toBe(0)
+})
+
+it('技巧失手与暂停都可原地重试，返回时保留征程存档', async () => {
+  app.unmount()
+  const base = loadGameProfile()
+  const progress = {completed:4,score:5200,seconds:132}
+  saveGameProfile({...base,ozaki:progress})
+  app = createApp(OzakiApp, { resume: true })
+  app.mount(root)
+  await nextTick()
+  await chooseDrill(0)
+  await launch()
+  tick(0)
+  for (let n=1;n<=40;n++) tick(n*100)
+  await nextTick()
+  expect(root.querySelector('.lost h1')?.textContent).toBe('错过浪脊')
+  await launch()
+  tick(4100)
+  expect(renderer.render.mock.lastCall![0].meters).toBe(0)
+  await click('[aria-label="暂停"]')
+  await click('.retry')
+  expect(root.querySelector('.running.drilling')).toBeTruthy()
+  tick(4200)
+  tick(4300)
+  expect(renderer.render.mock.lastCall![0].seconds).toBeLessThan(.11)
+  await click('[aria-label="暂停"]')
+  await click('[aria-label="返回"]')
+  expect(root.textContent).toContain('翼装飞行')
+  expect(loadGameProfile().ozaki).toEqual(progress)
+})
+
+it('收翼时暂停，倒数内重新按住，动作窗口不会丢失', async () => {
+  await chooseDrill(4)
+  await launch()
+  const step = 1000/60
+  tick(100)
+  let held = new Set<Direction>()
+  for (let n=0;n<200 && frames.size;n++) {
+    if (n===140) {
+      await click('[aria-label="暂停"]')
+      expect(root.querySelectorAll('.steps .met')).toHaveLength(1)
+      await launch()
+      held = new Set()
+      const start = 100+n*step
+      tick(start)
+      key('keydown','Space',start+550)
+      for(let i=1;i<=11;i++) tick(start+i*100)
+      expect(root.querySelector('.running')).toBeTruthy()
+    }
+    const keys = archReplay[85+Math.floor(n/12)]
+    const t = 100+n*step+(n>=140 ? 1100 : 0)
+    for(const k of held) if(!keys.has(k)) key('keyup',k,t)
+    for(const k of keys) if(!held.has(k)) key('keydown',k,t)
+    held = keys
+    tick(t+step)
+  }
+  await nextTick()
+  expect(root.querySelector('h1')?.textContent).toBe('技巧达成')
 })

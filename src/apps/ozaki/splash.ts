@@ -4,12 +4,12 @@ import type { RunPose } from './motion'
 import { mesh, patch, type SetPiece } from './outdoors'
 import { swell } from './surf'
 
-export const poolColumns = 136
+export const poolColumns = (lowPower: boolean) => lowPower ? 92 : 120
 
 // 海面网格在靶区加密。先定位所在四边形，再按实际索引对三角形内的波高插值。
-export function basinSampler(grid: THREE.BufferGeometry) {
+export function basinSampler(grid: THREE.BufferGeometry, lowPower: boolean) {
   const p = grid.getAttribute('position')
-  const stride = poolColumns+1
+  const stride = poolColumns(lowPower)+1
   const rows = p.count/stride
   const elevation = (i: number,time: number) => p.getY(i)+swell(p.getX(i),-p.getZ(i),time)
   return (x: number,z: number,time: number) => {

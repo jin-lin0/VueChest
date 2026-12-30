@@ -246,31 +246,53 @@ function suitMaterial(ctx: SetPiece, flex: THREE.Vector4) {
 const down = new THREE.Vector3(0,-1,0)
 const identity = new THREE.Quaternion()
 
-// 雪杖和伞绳拉环始终握在掌中。沿掌指关节卷起四指，拇指留在握把另一侧。
-// 只在装配握把时处理一次，不能改写其他项目共用的绑定姿态。
-function wrapFingers(skin: THREE.SkinnedMesh) {
-  const geometry = skin.geometry = skin.geometry.clone()
-  const p = geometry.getAttribute('position')
-  for (let i=0; i<p.count; i++) {
-    const side = Math.sign(p.getX(i))
-    const reach = Math.abs(p.getX(i)) - .845
-    if (reach <= 0 || p.getZ(i) < -.056) continue
-    const angle = Math.min(Math.PI,reach/.033)
-    const radius = p.getY(i) - .407
-    p.setX(i,side*(.845 + radius*Math.sin(angle)))
-    p.setY(i,.407 + radius*Math.cos(angle))
+// 让四指沿圆弧包住握把，指腹原有的弯曲随收紧逐渐展平，避免指尖穿过杆心。
+// 只在手势变化时更新指节所在的小段缓冲，深度通道和主画面共用同一套变形。
+function handGrip(skin: THREE.SkinnedMesh) {
+  const source = skin.geometry
+  const geometry = skin.geometry = source.clone()
+  const rest = source.getAttribute('position'), normal = source.getAttribute('normal')
+  const p = geometry.getAttribute('position') as THREE.BufferAttribute
+  const n = geometry.getAttribute('normal')
+  const packed = n instanceof THREE.InterleavedBufferAttribute ? n.data : n
+  const stride = packed instanceof THREE.InterleavedBuffer ? packed.stride : packed.itemSize
+  const axis = new THREE.Vector3()
+  function hand(side: number) {
+    const fingers: number[] = []
+    for (let i=0;i<rest.count;i++) {
+      if (side*rest.getX(i)>.845 && rest.getZ(i)>=-.056) fingers.push(i)
+    }
+    const first = fingers[0], count = fingers[fingers.length-1]-first+1
+    let previous = -1
+    return (amount: number) => {
+      if (amount===previous) return
+      previous = amount
+      const radius = .036
+      for (const i of fingers) {
+        const reach = side*rest.getX(i)-.845
+        const angle = amount*reach/radius
+        const sin = Math.sin(angle), cos = Math.cos(angle)
+        const along = amount ? radius*sin/amount : reach
+        const depth = amount ? radius*(cos-1)/amount : 0
+        const offset = rest.getY(i)-.407-radius+.021*amount*THREE.MathUtils.smoothstep(reach,.015,.108)
+        p.setX(i,side*(.845+along+offset*sin))
+        p.setY(i,.407+radius+depth+offset*cos)
+        // 法线来自量化的 Int8。旋转后先归一化，避免再次量化放大误差。
+        axis.fromBufferAttribute(normal,i).normalize()
+        n.setXYZ(i,axis.x*cos+side*axis.y*sin,axis.y*cos-side*axis.x*sin,axis.z)
+      }
+      p.addUpdateRange(3*first,3*count)
+      packed.addUpdateRange(stride*first,stride*count)
+      p.needsUpdate = packed.needsUpdate = true
+    }
   }
-  // 原模型的法线用归一化 Int8 保存。逐三角形累加时面积向量会被量化成零，
-  // 先让 Three.js 在浮点缓冲中求和、归一化，再写回压缩格式。
-  const packed = geometry.getAttribute('normal')
-  geometry.deleteAttribute('normal')
-  geometry.computeVertexNormals()
-  const normals = geometry.getAttribute('normal')
-  for (let i=0;i<p.count;i++) {
-    if (Math.abs(p.getX(i))<.81) continue
-    packed.setXYZ(i,normals.getX(i),normals.getY(i),normals.getZ(i))
+  const left = hand(-1), right = hand(1)
+  function grip(l: number, r: number) {
+    left(l)
+    right(r)
   }
-  geometry.setAttribute('normal',packed)
+  grip(1,1)
+  return grip
 }
 
 // 两段骨骼用余弦定理定位肘或膝。目标在可及范围外时限制伸展，不缩放骨骼。
@@ -319,7 +341,7 @@ export function rig(ctx: SetPiece) {
   if (!ctx.model) throw new Error('缺少运动员模型')
   const model = clone(ctx.model)
   const skin = model.getObjectByName('suit') as THREE.SkinnedMesh
-  if (ctx.stage === 5 || ctx.stage === 1 || ctx.stage === 2) wrapFingers(skin)
+  const grip = ctx.stage === 5 || ctx.stage === 1 || ctx.stage === 2 ? handGrip(skin) : undefined
   const flex = new THREE.Vector4(0,0,0,0)
   skin.material = suitMaterial(ctx,flex)
   skin.frustumCulled = false
@@ -328,5 +350,5 @@ export function rig(ctx: SetPiece) {
   const limbs = [-1,1].map(side => ({
     side, arm: chain(bone,true,side,flex), leg: chain(bone,false,side,flex),
   }))
-  return { model, spine, head, hips, limbs }
+  return { model, spine, head, hips, limbs, grip }
 }

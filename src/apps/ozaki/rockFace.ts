@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { hash, outputColor, visibleRows } from './environment'
+import { hash, outputColor } from './environment'
 import { batch } from './equipment'
 import { bedrock, crags, mesh, patch, type SetPiece } from './outdoors'
 import { clamp, climbRate, gripX, holds, lockOff, riskLines, summit } from './routes'
@@ -16,18 +16,24 @@ export function rimDepth(x: number) {
   return face(x,rim)
 }
 
+const palmOffset = .034
 const ledges = [{ at:0,x:0 },...holds,...riskLines[6]].map((step,i) => {
   const x = gripX(step.x), y = summit(step.at)
   const alt = i>holds.length
-  return { x, y, z:face(x,y), alt, width:alt ? .096 : .176+.079*hash(i+14) }
+  const width = alt ? .096 : .176+.079*hash(i+14)
+  const tilt = Math.atan(.014*Math.sin(i*27.1)/width)
+  const z = face(x,y)
+  const palm = new THREE.Vector3(x,y-palmOffset,z+.145)
+  return { x, y, z, alt, width, tilt, palm, step }
 })
+const alternates = new Map(ledges.filter(l=>l.alt).map(l=>[l.step.at,l]))
 
-export function contact(point: THREE.Vector3, at: number, lateral: number) {
-  const x = gripX(lateral), y = summit(at)
-  return point.set(x,y-.034,face(x,y)+.145)
+export function ledgeAt(at: number, lateral: number) {
+  const other = alternates.get(at)
+  return other?.step.x===lateral ? other : ledges[at]
 }
 
-// 顶点色依次存储岩缝遮蔽、镁粉厚度和金色标记。只在进场时烘焙，不生成额外贴图。
+// 顶点色依次存储岩缝遮蔽、镁粉厚度和横向距离（险线加 1）。只在进场时烘焙。
 function bake(geometry: THREE.BufferGeometry, cap: boolean) {
   const p = geometry.getAttribute('position')
   const shade = new THREE.BufferAttribute(new Float32Array(3*p.count),3)
@@ -49,7 +55,7 @@ function bake(geometry: THREE.BufferGeometry, cap: boolean) {
 }
 
 export function rockFace(ctx: SetPiece) {
-  const { scene,camera } = ctx
+  const { scene,scenery } = ctx
   const wall = bedrock(ctx,'limestone',3.8)
   const cols=120, rows=195
   const cliff = patch(cols,rows,(p,c,r) => {
@@ -57,7 +63,7 @@ export function rockFace(ctx: SetPiece) {
     p.set(x,y,face(x,y))
   })
   bake(cliff,false)
-  mesh(scene,cliff,wall,'face')
+  scenery.includeSections(mesh(scene,cliff,wall,'face'),cols*2*5)
   const cap = patch(cols,56,(p,c,r) => {
     const x=(c-60)*.087, d=r*(.071+r*.002)
     const ragged = crags(x*1.6,d*1.5)-.5
@@ -67,29 +73,41 @@ export function rockFace(ctx: SetPiece) {
     p.set(x,rim+(ragged*.81-.67*far*far)*outer*smooth(d,0,.37),rimDepth(x)-d)
   })
   bake(cap,true)
-  mesh(scene,cap,wall,'summit')
+  scenery.includeSections(mesh(scene,cap,wall,'summit'),cols*2*4)
   const gold = batch(), rock = batch()
   const ridge = [[-.117,-.02],[-.058,.087],[-.02,.114],[.02,.123],
     [.036,.12],[.037,.11],[.027,.101],[.006,.093],[.011,.071],[.056,-.057]]
-  for (const [i,{x,y,z,width,alt}] of ledges.entries()) {
+  // 普通岩台和险线按高度合批，原序号仍决定碎边和粉印。
+  const layers = [...ledges.entries()].sort(([,a],[,b])=>a.y-b.y)
+  for (const [i,{x,y,z,width,alt,tilt}] of layers) {
+    const cos = Math.cos(tilt), sin = Math.sin(tilt)
+    // 握持区按手宽留出。小岩台缩短的是两侧的碎边，指腹下的截面与普通岩台一致。
+    const edge = Math.max(.32,.065/width)
     const block = patch(24,ridge.length-1,(p,c,r) => {
       const u=(c-12)/12
-      const taper=smooth(Math.abs(u),alt ? .5 : .32,1)
+      const taper=smooth(Math.abs(u),edge,1)
       const [h,d]=ridge[r]
-      p.set(x+width*u+.014*(hash(c+r*25+i)-.5)*taper,
-        y+h*(1-.61*taper)+.026*taper*Math.sin(c*.81+i),
-        z+d-taper*(.15+.041*hash(c+i)))
+      const fracture = Math.sin(i*2.49+c*.73+.07*r)
+      const chip = smooth(Math.abs(u),edge,.94)*(.45+.55*fracture)
+      const across = width*u+.014*(hash(c+r*25+i)-.5)*taper
+      const up = h*(1-.61*taper)+.026*taper*Math.sin(c*.81+i)-.018*chip+palmOffset
+      p.set(x+across*cos-up*sin,y-palmOffset+across*sin+up*cos,
+        z+d-taper*(.15+.041*hash(c+i))-.026*chip)
     })
     rock.add(block,0xffffff)
     const color = block.getAttribute('color')
     for (let j=0;j<color.count;j++) {
       const u = (j%25-12)/12, row = Math.floor(j/25)
-      const spread = smooth(Math.abs(u),.28,.93)
+      const spread = smooth(Math.abs(u),.22,.96)
       const powder = smooth(row,1,4)*(1-smooth(row,5,8))*(1-spread)
       color.setXYZ(j,.29+.71*smooth(row,0,2)*(1-smooth(row,5,8)),
-        powder*(.79+.38*hash(j+397*i)),Number(alt))
+        powder*(.67+.37*hash(j+397*i)),Number(alt)+width*u)
     }
-    if (alt) gold.cord([[x-.046,y+.007,z+.124],[x,y-.023,z+.119],[x+.046,y+.007,z+.124]],.009,0xffbd15)
+    if (alt) {
+      const mark = (dx: number, dy: number, dz: number): [number,number,number] =>
+        [x+dx*cos-dy*sin,y-palmOffset+dx*sin+dy*cos,z+dz]
+      gold.cord([mark(-.046,.034,.119),mark(0,.004,.109),mark(.046,.034,.119)],.005,0xffbd15)
+    }
   }
   const holdsMesh = rock.mesh(wall)
   holdsMesh.name = 'holds'
@@ -97,26 +115,8 @@ export function rockFace(ctx: SetPiece) {
   goldMesh.name = 'risk-line'
   scene.add(holdsMesh,goldMesh)
 
-  const sections: THREE.Box3[] = []
-  const vertex = new THREE.Vector3()
-  const stride = 5
-  const positions = cliff.getAttribute('position')
-  for (let start=0;start<rows;start+=stride) {
-    const box = new THREE.Box3()
-    for (let j=start*(cols+1);j<(start+stride+1)*(cols+1);j++) {
-      box.expandByPoint(vertex.fromBufferAttribute(positions,j))
-    }
-    sections.push(box)
-  }
-  const frustum = new THREE.Frustum(), projection = new THREE.Matrix4()
-  return () => {
-    camera.updateMatrixWorld()
-    frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
-    let start=0,end=sections.length
-    while (start<end && !frustum.intersectsBox(sections[start])) start++
-    while (start<end && !frustum.intersectsBox(sections[end-1])) end--
-    visibleRows(cliff,start*stride,end*stride,cols)
-  }
+  scenery.includeSections(holdsMesh,24*(ridge.length-1)*2)
+  scenery.includeSections(goldMesh,goldMesh.geometry.index!.count/(3*alternates.size))
 }
 
 // 一次抓握只生成一团粉尘。用模拟时间计算飞散和沉降，暂停或切窗不会积压粒子。
@@ -126,16 +126,17 @@ export function chalkDust(ctx: SetPiece) {
   const seeds = new THREE.BufferAttribute(new Float32Array(count*3),3)
   for (let i=0;i<count;i++) seeds.setXYZ(i,hash(i),hash(i+178),hash(i+345))
   geometry.setAttribute('position',seeds)
-  const age = { value:0 }
+  const age = { value:0 }, impact = { value:0 }
   const dust = new THREE.Points(geometry,new THREE.ShaderMaterial({
-    uniforms:{uAge:age,uPixels:ctx.uniforms.uPixels},transparent:true,depthWrite:false,
+    uniforms:{uAge:age,uImpact:impact,uPixels:ctx.uniforms.uPixels},transparent:true,depthWrite:false,
     vertexShader: /* glsl */`
       uniform float uAge;
+      uniform float uImpact;
       uniform float uPixels;
       varying float vOpacity;
       void main() {
         float t = max(0.,uAge-.044*position.y);
-        float spray = 1.-exp(-7.*t);
+        float spray = (.78+.56*uImpact)*(1.-exp(-7.*t));
         float fine = step(.35,position.z);
         vec3 p = vec3((position.x-.5)*(.095+.34*spray)-.21*t,
           .056+position.y*.089*spray-mix(4.35,.69,fine)*t*t, .112*position.z*spray);
@@ -143,7 +144,7 @@ export function chalkDust(ctx: SetPiece) {
         float size = mix(.008,.039*t+.013,fine);
         gl_PointSize = clamp(uPixels*size*projectionMatrix[1][1]/max(.18,-2.*view.z),1.,24.);
         gl_Position = projectionMatrix*view;
-        vOpacity = smoothstep(0.,.05,t)*(1.-smoothstep(.09,.37,t))*mix(.87,.24,fine);
+        vOpacity = smoothstep(0.,.04,t)*(1.-smoothstep(.085,.225,uAge))*mix(.85,.26,fine)*(.78+.42*uImpact);
       }
     `,
     fragmentShader: /* glsl */`
@@ -158,9 +159,14 @@ export function chalkDust(ctx: SetPiece) {
   dust.name='chalk'
   dust.frustumCulled=false
   ctx.scene.add(dust)
-  return (at: number,anchor: number,lift: number,reduced: boolean) => {
+  return (at: number,anchor: number,lift: number,reduced: boolean,leap: number) => {
     age.value=(lift-lockOff.grip)/climbRate
+    impact.value=leap
     dust.visible=at>0 && !reduced && age.value>=0 && lift<1
-    if (dust.visible) contact(dust.position,at,anchor)
+    if (dust.visible) {
+      const ledge = ledgeAt(at,anchor)
+      dust.position.copy(ledge.palm)
+      dust.rotation.z = ledge.tilt
+    }
   }
 }

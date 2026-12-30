@@ -86,11 +86,14 @@ export function wingFabric(ctx: SetPiece, root: THREE.Group, limbs: ReturnType<t
     `,
   }),'wingsuit')
   cloth.frustumCulled = false
-  const inner = new THREE.Vector3(), outer = new THREE.Vector3(), leading = new THREE.Vector3()
+  const inner = new THREE.Vector3(), outer = new THREE.Vector3(), bend = new THREE.Vector3()
   const arch = new Float32Array(cols+1)
+  const elbow = .31/.58
+  const weights = new Float32Array(cols+1)
   for (let i=0; i<=cols; i++) {
     const t = i/cols
     arch[i] = Math.sin(Math.PI*t)*(.088+.012*Math.sin(t*18*Math.PI))
+    weights[i] = Math.min(t/elbow,(1-t)/(1-elbow))
   }
   function legAt(index: number, f: number, out: THREE.Vector3) {
     const leg = limbs[index].leg
@@ -103,6 +106,9 @@ export function wingFabric(ctx: SetPiece, root: THREE.Group, limbs: ReturnType<t
     for (let panel=0; panel<3; panel++) {
       const tail = panel===2
       const { arm, leg, side } = limbs[tail ? 0 : panel]
+      // 位移由肘关节相对肩腕连线的偏差决定，整片翼面共用，沿翼弦向后衰减。
+      bend.lerpVectors(arm.start,arm.reach,elbow).subVectors(arm.joint,bend)
+      const load = pressure*(tail ? .52-.26*folded : (1+side*run.lean*.18)*(1-.69*folded))
       for (let j=0; j<=rows; j++) {
         const f = j/rows
         if (tail) {
@@ -113,21 +119,17 @@ export function wingFabric(ctx: SetPiece, root: THREE.Group, limbs: ReturnType<t
           else legAt(panel,(f*3-1)/2,inner)
           outer.lerpVectors(arm.reach,leg.reach,f)
         }
-        const load = pressure*(tail ? .52-.26*folded : (1+side*run.lean*.18)*(1-.69*folded))
         const tension = load*Math.min(1,5*f,4*(1-f))
-        const ripple = .01*pressure*Math.sin(time*17-f*14+side)*Math.sin(Math.PI*f)
+        const ripple = tail ? 0 : .01*pressure*Math.sin(time*17-f*14+side)*Math.sin(Math.PI*f)
+        const falloff = tail ? 0 : (1-f)**3
+        outer.sub(inner)
+        outer.z += ripple
         for (let i=0; i<=cols; i++) {
           const t = i/cols
-          leading.lerpVectors(inner,outer,t)
-          if (!tail) {
-            // 手肘弯曲的位移在靠近腕带的一排连续传递到翼面。
-            const elbow = .31/.58
-            const weight = Math.min(t/elbow,(1-t)/(1-elbow))*(1-f)**3
-            leading.addScaledVector(arm.joint,weight).addScaledVector(arm.start,(elbow-1)*weight)
-              .addScaledVector(arm.reach,-elbow*weight)
-          }
+          const weight = weights[i]*falloff
           const k = panel*count+j*(cols+1)+i
-          position.setXYZ(k,leading.x,leading.y,leading.z+arch[i]*tension+(tail ? 0 : ripple*t))
+          position.setXYZ(k,inner.x+outer.x*t+bend.x*weight,inner.y+outer.y*t+bend.y*weight,
+            inner.z+outer.z*t+bend.z*weight+arch[i]*tension)
         }
       }
     }

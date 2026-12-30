@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { clamp, rapids } from './course'
 import { grid } from './environment'
-import { batch, gearMaterial, loft } from './equipment'
+import { batch, gearMaterial, loft, smoothRings } from './equipment'
 import type { RunPose } from './motion'
+import { addGrips, shaftRadius } from './paddleGrip'
 import { paddlingArm, sleeve } from './paddler'
 import { swell } from './river'
 
@@ -52,7 +53,7 @@ function collar(supports: THREE.Vector3[]) {
   }
   geometry.setAttribute('uv', uv)
   geometry.setAttribute('color', colors)
-  geometry.computeVertexNormals()
+  smoothRings(geometry,sides,true)
   return geometry
 }
 
@@ -105,37 +106,25 @@ function hull(normalMap: THREE.Texture, equipment: THREE.Material, supports: THR
   return boat
 }
 
-function makePaddle(material: THREE.Material) {
+const bladeProfile: Section[] = [
+  [.87,.017,.018], [.99,.049,.018,.008], [1.15,.081,.012,.014,.004],
+  [1.29,.091,.008,.018,.013], [1.36,.078,.007,.026,.021],
+  [1.395,.041,.005,.036,.025], [1.4,.001,.002,.036,.026],
+]
+const bladeEdge = bladeProfile.map(([x,r,,y=0,z=0])=>new THREE.Vector3(x,y-r,z))
+
+function makePaddle(material: THREE.Material, lowPower: boolean) {
   const paddle = batch()
-  paddle.add(loft([[-0.99, 0.0165, 0.0165], [0.99, 0.0165, 0.0165]]), 0x242a2e)
+  paddle.add(loft([[-.99, shaftRadius, shaftRadius], [.99, shaftRadius, shaftRadius]],24), 0x242a2e)
   for (const s of [-1, 1]) {
     const side = (part: THREE.BufferGeometry) => part.rotateY(s < 0 ? Math.PI : 0)
-    const blade = loft([[0.87, 0.017, 0.018], [0.99, 0.049, 0.018, 0.008],
-      [1.15, 0.081, 0.012, 0.014, 0.004], [1.29, 0.091, 0.008, 0.018, 0.013],
-      [1.36, 0.078, 0.007, 0.026, 0.021], [1.395, 0.041, 0.005, 0.036, 0.025],
-      [1.4, 0.001, 0.002, 0.036, 0.026]])
-    paddle.add(side(blade), 0xe27b10)
+    paddle.add(side(loft(bladeProfile)), 0xe27b10)
     paddle.add(side(loft([[0.78, 0.017, 0.017], [0.80, 0.038, 0.038], [0.805, 0.016, 0.016]])), 0x171b1d)
     paddle.add(side(loft([[0.81, 0.017, 0.017], [0.846, 0.017, 0.017]])), 0xc7c5b6)
-
-    // 握桨时四指包住碳纤维杆，拇指从掌心内侧扣回。
-    const glove = loft([[0.332, 0.019, 0.026, 0.008, 0.02], [0.35, 0.039, 0.045, 0.01, 0.022],
-      [0.411, 0.044, 0.052, 0.01, 0.023], [0.442, 0.031, 0.039, 0.005, 0.016],
-      [0.451, 0.012, 0.019, 0.004, 0.016]])
-    paddle.add(glove.translate((s - 1) * 0.39, 0, 0), 0x1c252b)
-    for (let i = 0; i < 4; i++) {
-      const x = s * (0.35 + i * 0.025)
-      const y = 0.044 - 0.003 * Math.abs(i - 1)
-      const pad = new THREE.SphereGeometry(1,10,7).scale(.011,.009,.023)
-      paddle.add(pad.rotateX(.45).translate(x,y+.002,.027),0x3e5159)
-      paddle.cord([[x,y,.042],[x,.035,.058],[x-.002*s,.015,.069]],.0015,0x85897e)
-      paddle.cord([[x, 0.023, 0.051], [x, y, 0.003], [x, y - 0.016, -0.022],
-        [x, -0.002, -0.029], [x, -0.019, -0.015]], 0.0128, 0x30383b)
-    }
-    paddle.cord([[s * 0.37, 0, 0.048], [s * 0.332, -0.01, 0.024],
-      [s * 0.323, -0.024, -0.003], [s * 0.343, -0.021, -0.019]], 0.017, 0x252a2b)
   }
-  return paddle.mesh(material)
+  const mesh = paddle.mesh(material)
+  addGrips(mesh,lowPower)
+  return mesh
 }
 
 export class Raft {
@@ -144,36 +133,70 @@ export class Raft {
   private readonly paddle: THREE.Mesh
   private readonly arms: ReturnType<typeof paddlingArm>[]
   readonly blade = new THREE.Vector4(0, 0, 0, 0)
-  private readonly tip = new THREE.Vector3()
-  private readonly throat = new THREE.Vector3()
+  private readonly axis = new THREE.Quaternion()
+  private readonly center = new THREE.Vector3()
+  private readonly edge = new THREE.Vector3()
+  private readonly wet = new THREE.Vector3()
+  private readonly dry = new THREE.Vector3()
 
-  constructor(rubber: THREE.Texture) {
+  constructor(rubber: THREE.Texture, lowPower = false) {
     const fabric = gearMaterial({ roughness: 0.47 })
     this.root = hull(rubber, fabric, this.supports)
     this.paddle = makePaddle(gearMaterial({
       roughness: .35, normalMap: rubber, normalScale: new THREE.Vector2(.15,.15),
-    }))
+    }),lowPower)
     this.paddle.name = 'paddle'
     const cloth = sleeve(rubber)
     this.arms = [-1,1].map(side => paddlingArm(side,cloth))
     this.root.add(this.paddle, ...this.arms.map(a => a.skin))
   }
 
-  // 用下侧桨叶的刃口和桨根与当地浪面求交。w 表示有效浸深，水花和泡沫共享同一接触点。
-  private immersion(tilt: number, time: number) {
-    const { tip, throat, blade, root, paddle } = this
-    blade.w = 0
-    if (Math.abs(tilt) < .42) return
-    const side = Math.sign(tilt)
-    tip.set(side*1.36,-.05,side*.021).applyQuaternion(paddle.quaternion).add(paddle.position)
-      .applyQuaternion(root.quaternion).add(root.position)
-    const below = swell(tip.x,-tip.z,time)-tip.y
-    if (below <= 0) return
-    throat.set(side*.93,0,0).applyQuaternion(paddle.quaternion).add(paddle.position)
-      .applyQuaternion(root.quaternion).add(root.position)
-    const above = throat.y-swell(throat.x,-throat.z,time)
-    tip.lerp(throat,below/(below+Math.max(0,above)))
-    blade.set(tip.x,swell(tip.x,-tip.z,time),tip.z,THREE.MathUtils.smoothstep(below,0,.16))
+  // 按艇的实际横摇选下侧桨叶。从桨根沿网格下缘找入水段，浸深取整片桨刃的最大值。
+  private immersion(time: number) {
+    const { axis, center, edge, wet, dry, blade, root, paddle } = this
+    axis.multiplyQuaternions(root.quaternion,paddle.quaternion)
+    center.copy(paddle.position).applyQuaternion(root.quaternion).add(root.position)
+    const side = edge.set(1,0,0).applyQuaternion(axis).y>0 ? -1 : 1
+    let depth = 0, below = 0, above = -1
+    for (const p of bladeEdge) {
+      edge.set(side*p.x,p.y,side*p.z).applyQuaternion(axis).add(center)
+      const d = swell(edge.x,-edge.z,time)-edge.y
+      if (depth===0) {
+        if (d>0) {
+          wet.copy(edge)
+          below = d
+        } else {
+          dry.copy(edge)
+          above = -d
+        }
+      }
+      depth = Math.max(depth,d)
+    }
+    if (depth===0) {
+      blade.set(0,0,0,0)
+      return 0
+    }
+    // 整片桨叶浸没时，交点会移到桨杆上。用同一段上的浪高修正斜浪中的线性估算。
+    if (above<0) {
+      dry.set(side*.46,-shaftRadius,0).applyQuaternion(axis).add(center)
+      above = Math.max(0,dry.y-swell(dry.x,-dry.z,time))
+    }
+    const pressure = THREE.MathUtils.smoothstep(depth,0,.16)
+    for (let i=0; i<4; i++) {
+      edge.lerpVectors(wet,dry,below/(below+above))
+      const level = swell(edge.x,-edge.z,time)
+      const d = level-edge.y
+      blade.set(edge.x,level,edge.z,pressure)
+      if (Math.abs(d)<.0001) break
+      if (d>0) {
+        wet.copy(edge)
+        below = d
+      } else {
+        dry.copy(edge)
+        above = -d
+      }
+    }
+    return side
   }
 
   update(run: RunPose, reducedMotion: boolean, time: number) {
@@ -188,10 +211,15 @@ export class Raft {
     const tilt = clamp(stroke * effort + run.lean * .38 * drive + press*run.braceSide, -1, 1)
     const lift = reducedMotion ? 0 : rapids(run.meters) * .042 * pull
     const sweep = effort * pull
-    // 桨叶先向前探入，再向髋部拉回。下桨时将握点移过气囊内缘。
-    this.paddle.position.set(tilt*.355, .68 + Math.max(-.022,lift) + .066*tilt**2 + .096*brace, -.46-.065*sweep)
-    this.paddle.rotation.set(.09*tilt,.45*sweep,-.68*tilt,'YXZ')
+    // 下侧桨叶先向前探入，再向髋部拉回。换侧时前探量也要反向，避免一侧推得过远。
+    this.paddle.position.set(tilt*.355, .68 + Math.max(-.022,lift) + .066*tilt**2 + .096*brace, -.46-.025*tilt*sweep)
+    this.paddle.rotation.set(.04*tilt**2,.36*sweep,-.68*tilt,'YXZ')
+    const side = this.immersion(time)
+    const grip = this.paddle.morphTargetInfluences!
+    const driveLoad = .18*effort+.26*press
+    const resistance = this.blade.w*(1-driveLoad)
+    grip[0] = driveLoad+resistance*(side<0 ? 1 : .46)
+    grip[1] = driveLoad+resistance*(side>0 ? 1 : .46)
     for (const arm of this.arms) arm.pose(this.paddle,tilt,sweep,brace)
-    this.immersion(tilt,time)
   }
 }

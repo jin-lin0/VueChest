@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { afterAll, describe, expect, it } from 'vitest'
 import { distance, gateRadius, gates, riverCenter, rocks, Run, type Direction } from '../course'
-import { StageMaps, terrainMaps } from '../environment'
+import { riverFogRange, StageMaps, terrainMaps } from '../environment'
 import { BoatMotion } from '../motion'
 import { reefs } from '../reefs'
 import { swell } from '../river'
@@ -42,6 +42,19 @@ describe('第一关三维场景', () => {
         expect(bow.y).toBeLessThan(0)
       }
     }
+  })
+
+  it('漂流加速时跳过中间帧不改变同一时刻的取景', () => {
+    const projection = (drawStart: boolean) => {
+      const run = new Run()
+      frame(run)
+      run.start()
+      if (drawStart) frame(run)
+      run.step(1/60,replays[0][0])
+      frame(run)
+      return camera.projectionMatrix.clone()
+    }
+    expect(projection(true)).toEqual(projection(false))
   })
 
   it('横竖屏都从艇内看向航道，艇首留在画面下半部', () => {
@@ -281,10 +294,10 @@ describe('第一关三维场景', () => {
     const water = scene.getObjectByName('water') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
     expect(water.material.uniforms.uReflection.value).toBe(reflection.target.texture)
     expect(water.material.uniforms.uMirror.value).toBe(reflection.projection)
-    for (const name of ['rocks', 'flags', 'poles']) {
+    for (const name of ['rocks', 'flags', 'poles', 'river-pines']) {
       expect(reflection.camera.layers.test(scene.getObjectByName(name)!.layers)).toBe(true)
     }
-    for (const name of ['water', 'water-mid', 'water-far', 'paddle', 'rock-spray', 'bow-spray']) {
+    for (const name of ['water', 'water-mid', 'water-far', 'paddle', 'rock-spray', 'bow-spray', 'river-pine-boughs']) {
       expect(reflection.camera.layers.test(scene.getObjectByName(name)!.layers)).toBe(false)
     }
     const run = new Run()
@@ -382,6 +395,65 @@ describe('第一关三维场景', () => {
     expect(peak).toBeLessThan(15_000)
   })
 
+  it('近岸枝条与远景树冠同根，经过急流再重开仍能恢复', () => {
+    const trees = scene.getObjectByName('river-pines') as THREE.InstancedMesh<THREE.BufferGeometry,THREE.ShaderMaterial>
+    const detail = scene.getObjectByName('river-pine-boughs') as THREE.InstancedMesh
+    expect(trees.geometry.index!.count/3).toBeLessThanOrEqual(8)
+    expect(detail.material).toBe(trees.material)
+    const run = new Run()
+    camera.aspect = 16/9
+    camera.updateProjectionMatrix()
+    const matrix = new THREE.Matrix4()
+    const root = new THREE.Vector3()
+    const snapshots = [0,126,510,933,1200,0].map(d=>{
+      run.meters = d
+      frame(run)
+      const roots = new Set<string>()
+      for (let i=0;i<trees.count;i++) {
+        trees.getMatrixAt(i,matrix)
+        roots.add(matrix.elements.join())
+      }
+      expect(detail.count).toBeGreaterThan(0)
+      expect(detail.count).toBeLessThan(trees.count/4)
+      for (let i=0;i<detail.count;i++) {
+        detail.getMatrixAt(i,matrix)
+        expect(roots.has(matrix.elements.join())).toBe(true)
+        expect(root.setFromMatrixPosition(matrix).distanceTo(camera.position)).toBeLessThan(trees.material.uniforms.uBoughRange.value)
+      }
+      return detail.instanceMatrix.array.slice(0,detail.count*16)
+    })
+    expect(snapshots[0]).toEqual(snapshots.at(-1))
+  })
+
+  it('河道每次切换分段前后，雾里还能看见的树冠都留给主视图和倒影', () => {
+    const fresh = makeWorld().world
+    try {
+      const trees = fresh.scene.getObjectByName('river-pines') as THREE.InstancedMesh<THREE.BufferGeometry,THREE.ShaderMaterial>
+      expect(trees.material.uniforms.uRange.value).toBe(riverFogRange)
+      const source = trees.instanceMatrix.array.slice()
+      const run = new Run()
+      const eye = fresh.camera.position
+      const root = new THREE.Vector3()
+      for (let d=16;d<=distance;d+=16) {
+        for (const at of [d-.01,d]) {
+          run.meters = at
+          fresh.update(run,0,0,false,720)
+          fresh.reflection.update(fresh.camera,0,true)
+          const mirror = fresh.reflection.camera.position
+          const shown = new Set<number>()
+          for (let i=0;i<trees.count;i++) shown.add(trees.instanceMatrix.array[16*i+14])
+          for (let i=0;i<source.length;i+=16) {
+            root.fromArray(source,i+12)
+            if (root.z>eye.z || Math.min(eye.distanceToSquared(root),mirror.distanceToSquared(root))>=riverFogRange**2) continue
+            if (!shown.has(root.z)) throw new Error(`河道 ${run.meters} 米处漏掉了 ${-root.z} 米的树冠`)
+          }
+        }
+      }
+    } finally {
+      fresh.dispose()
+    }
+  })
+
   it('峡谷遮光同时作用于岩石、旗门、水花、水面和艇身，沿途能驶入阴影并返回阳光下', () => {
     const run = new Run()
     const sun = scene.children.find((object) =>
@@ -389,7 +461,7 @@ describe('第一关三维场景', () => {
     const water = scene.getObjectByName('water') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
     const map = water.material.uniforms.uCanyon.value
     expect(map).toBeInstanceOf(THREE.DataTexture)
-    for (const name of ['rocks', 'poles', 'flags', 'bow-spray', 'rock-spray']) {
+    for (const name of ['rocks', 'poles', 'flags', 'bow-spray', 'rock-spray', 'river-pines', 'river-pine-boughs']) {
       const object = scene.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
       expect(object.material.uniforms.uCanyon.value).toBe(map)
     }
@@ -498,6 +570,22 @@ describe('第一关三维场景', () => {
     }
     expect(gap).toBeGreaterThan(0)
     expect(submerged.size).toBe(2)
+  })
+
+  it('干衣袖管在贴图接缝两侧的顶点、法线与布料颜色连续', () => {
+    const sleeve = raft.root.getObjectByName('left-sleeve') as THREE.SkinnedMesh
+    const { position, normal, uv, color } = sleeve.geometry.attributes
+    const a = new THREE.Vector3(), b = a.clone()
+    let start = 0, seams = 0
+    for (let i=0;i<uv.count;i++) {
+      if (uv.getY(i)===0) start = i
+      if (uv.getY(i)!==1) continue
+      for (const attr of [position, normal, color]) {
+        expect(a.fromBufferAttribute(attr,start).distanceTo(b.fromBufferAttribute(attr,i))).toBeLessThan(1e-6)
+      }
+      seams++
+    }
+    expect(seams).toBeGreaterThan(20)
   })
 
   it('换桨和转向时腕封跟随握点，屈肘不改变臂长，袖口避开气囊', () => {

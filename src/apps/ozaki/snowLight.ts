@@ -38,13 +38,13 @@ export function snowLight(ctx: SetPiece) {
     imprint(rock.x,rock.at,.68*rock.radius,rock.radius,.98)
   }
 
-  function pine(i: number,x: number,d: number,h: number) {
+  function pine(i: number,x: number,d: number,h: number,base: number) {
     if (x<-13 || d>1275) return
     const seed = hash(i+45)
     for (let j=0;j<14;j++) {
       const t = (j+1)/15
       const width = .19*h*(1-t)*(.7+.46*hash(i*15+j))
-      imprint(x+.43*width*Math.sin(j*2.9+seed*6),d,t*h,.16+width,.96)
+      imprint(x+.43*width*Math.sin(j*2.9+seed*6),d,base+t*h,.16+width,.96)
     }
   }
   // 人物进入树影时，以腰部沿光线投到雪面的位置采样，离地后影子仍不会粘在脚下。

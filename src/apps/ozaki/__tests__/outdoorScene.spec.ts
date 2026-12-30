@@ -9,7 +9,7 @@ import { StageMaps } from '../environment'
 import { Run } from '../course'
 import { OutdoorScene } from '../outdoorScene'
 import { BoatMotion } from '../motion'
-import { gripX, heelTarget, mantleTime, riskLines, shaftRadius, shaftX, shaftY, skiFloor, skiRocks, stages, streamLevel, streamWidth, streamX, wingCenter, wingFloor, wingWall } from '../routes'
+import { crevasses, gapLength, gripX, heelTarget, mantleTime, riskLines, shaftRadius, shaftX, shaftY, skiFloor, skiRocks, stages, streamLevel, streamWidth, streamX, valleyFir, wingCenter, wingFloor, wingWall } from '../routes'
 import { airReplay, approachReplays, archReplay, carveReplay, dynoReplay, lockReplay, railReplay, replays, ripReplays, riskReplays, rollReplays, spotReplays, spinReplay, tubeReplay, twistReplays } from './replay'
 import { snowSurface } from '../skiContact'
 import { rim, rimDepth } from '../rockFace'
@@ -27,6 +27,86 @@ afterEach(() => setImmediate())
 function scene(stage: 1 | 2 | 3 | 4 | 5 | 6 | 7) {
   return new OutdoorScene(stage, false, new StageMaps(undefined,{load: () => new THREE.Texture()}), model)
 }
+
+it.each([false,true])('雪道松树避开冰缝，树根落在雪坡或山脊上，近远共用同一根树干 · 低功耗 %s', low => {
+  const world = new OutdoorScene(5,low,new StageMaps(undefined,{load:()=>new THREE.Texture()}),model)
+  const crowns = world.scene.getObjectByName('fir-crowns') as THREE.InstancedMesh
+  const branches = world.scene.getObjectByName('fir-boughs') as THREE.InstancedMesh
+  const ground = world.scene.children.filter(m=>m.name==='snowfield' || m.name==='ridge')
+  const ray = new THREE.Raycaster()
+  ray.ray.direction.set(0,-1,0)
+  const root = new THREE.Vector3(), matrix = new THREE.Matrix4(), trunk = new THREE.Matrix4()
+  expect(crowns.count).toBeGreaterThan(400)
+  let missed = 0, error = 0
+  for (let i=0;i<crowns.count;i++) {
+    crowns.getMatrixAt(i,matrix)
+    root.setFromMatrixPosition(matrix)
+    if (crevasses.some(edge=>-root.z>=edge && -root.z<=edge+gapLength)) missed++
+    if (i%23) continue
+    ray.ray.origin.copy(root).setY(600)
+    const hit = ray.intersectObjects(ground,false)[0]
+    error = Math.max(error,Math.abs(hit.point.y-root.y-.08))
+  }
+  expect(missed).toBe(0)
+  expect(error).toBeLessThan(.001)
+  expect(crowns.count).toBe(branches.count)
+  expect(crowns.geometry.index!.count/3).toBeLessThanOrEqual(low ? 4 : 8)
+  for (let i=0;i<crowns.count;i+=11) {
+    crowns.getMatrixAt(i,matrix)
+    branches.getMatrixAt(i,trunk)
+    expect(matrix.equals(trunk)).toBe(true)
+  }
+  expect(crowns.instanceColor!.array).toEqual(branches.instanceColor!.array)
+  expect(Math.min(...crowns.instanceColor!.array)).toBeLessThan(.25)
+  expect(Math.max(...crowns.instanceColor!.array)).toBeGreaterThan(.8)
+  world.dispose()
+})
+
+it('翼装林梢顶点与碰撞圆锥共轴，近处枝叶不另生树尖', () => {
+  const world = scene(4)
+  const crowns = world.scene.getObjectByName('fir-crowns') as THREE.InstancedMesh
+  const branches = world.scene.getObjectByName('fir-boughs') as THREE.InstancedMesh
+  const tip = new THREE.Vector3(), matrix = new THREE.Matrix4()
+  let error = 0
+  for (let i=0;i<branches.count;i++) {
+    const tree = valleyFir(i)
+    for (const mesh of [crowns,branches]) {
+      mesh.getMatrixAt(i,matrix)
+      tip.set(0,1,0).applyMatrix4(matrix)
+      error = Math.max(error,Math.hypot(tip.x-tree.x,tip.z+tree.d,tip.y-wingFloor(tree.d)-tree.height+1))
+    }
+  }
+  expect(error).toBeLessThan(.0001)
+  world.dispose()
+})
+
+it('海岛只剔除完全沉没的三角形，俯冲后重开可以重新看见远岛', () => {
+  const world = scene(1)
+  const island = world.scene.getObjectByName('island') as THREE.Mesh
+  const sea = world.scene.getObjectByName('sea')!
+  const distant = world.scene.getObjectByName('archipelago')!
+  const p = island.geometry.getAttribute('position')
+  const index = island.geometry.index!
+  let above = 0, shore = 0
+  for (let i=0;i<index.count;i+=3) {
+    const a = p.getY(index.getX(i)), b = p.getY(index.getX(i+1)), c = p.getY(index.getX(i+2))
+    if (Math.min(a,b,c)>=sea.position.y) above++
+    else if (Math.max(a,b,c)>=sea.position.y) shore++
+  }
+  expect(shore).toBeGreaterThan(0)
+  expect(above).toBeGreaterThan(shore)
+  expect((above+shore)*3).toBe(index.count)
+  world.camera.aspect = 16/9
+  world.camera.updateProjectionMatrix()
+  const run = new Run(1)
+  run.start()
+  for (const altitude of [1400,225,1400]) {
+    run.meters = run.chapter.length-altitude
+    world.update(run,0,0,false,480)
+    expect(distant.visible).toBe(altitude===1400)
+  }
+  world.dispose()
+})
 
 it.each([1, 2, 3, 4, 5, 6, 7] as const)('第 %i 项开场避开标题与操作区，开赛后复原跟拍视野', stage => {
   const world = scene(stage)
@@ -76,7 +156,46 @@ it.each([1,2,5] as const)('第 %i 项握紧拉环或雪杖后全身仍有单位�
   world.dispose()
 })
 
-it.each([1, 2, 7] as const)('第 %i 项横竖屏回放能看到目标，开伞时不遮挡运动员', (stage) => {
+it.each([1,2] as const)('跳伞 %i 抽伞只收右手，双手握绳，卸力后松开，重开恢复原手势', stage => {
+  const world = scene(stage)
+  const skin = world.scene.getObjectByName('suit') as THREE.SkinnedMesh
+  const p = skin.geometry.getAttribute('position') as THREE.BufferAttribute
+  const n = skin.geometry.getAttribute('normal')
+  const v = new THREE.Vector3(), run = new Run(stage)
+  function span(pitch: number, t = 0) {
+    run.pitch = pitch
+    world.update(run,t,0,false,540)
+    let left = 0, right = 0, error = 0
+    for (let i=0;i<p.count;i++) {
+      left = Math.max(left,-p.getX(i))
+      right = Math.max(right,p.getX(i))
+      if (Math.abs(p.getX(i))>.8) error = Math.max(error,Math.abs(1-v.fromBufferAttribute(n,i).length()))
+    }
+    expect(error).toBeLessThan(.008)
+    return [left,right]
+  }
+  const open = span(0)
+  expect(Math.min(...open)).toBeGreaterThan(.94)
+  const pull = span(.19)
+  expect(pull[0]).toBe(open[0])
+  expect(pull[1]).toBeLessThan(.91)
+  expect(Math.max(...span(1))).toBeLessThan(.91)
+  const version = p.version
+  span(1)
+  expect(p.version).toBe(version)
+  run.meters = run.chapter.length
+  run.phase = 'won'
+  span(1,4)
+  expect(span(1,5)).toEqual(open)
+  run.phase = 'ready'
+  run.meters = 0
+  expect(span(0)).toEqual(open)
+  world.dispose()
+})
+
+it.each(([1, 2, 7] as const).flatMap(stage =>
+  [16 / 9, 390 / 844].map(aspect => ({ stage, aspect })),
+))('第 $stage 项横竖屏回放能看到目标，开伞时不遮挡运动员 · $aspect', ({ stage, aspect }) => {
   const world = scene(stage)
   const { camera } = world
   const pilot = world.scene.getObjectByName('athlete')!
@@ -84,32 +203,32 @@ it.each([1, 2, 7] as const)('第 %i 项横竖屏回放能看到目标，开伞�
   const ray = new THREE.Raycaster()
   const target = new THREE.Vector3()
   let outside = 0, blocked = 0
-  for (const aspect of [16 / 9, 390 / 844]) {
-    camera.aspect = aspect
-    camera.updateProjectionMatrix()
-    const run = new Run(stage)
-    run.start()
-    for (let i = 0; i < 4000 && run.phase === 'running'; i++) {
-      run.step(1 / 60, replays[stage][Math.floor(i / 12)])
-      world.update(run, run.seconds, Math.max(0, 1 - run.seconds / .8) ** 2, false, 720)
-      world.scene.updateMatrixWorld(true)
-      const object = world.scene.getObjectByName('ring-' + run.nextGate) ?? world.scene.getObjectByName('landing')!
-      target.copy(object.position).project(camera)
-      if (Math.abs(target.x) > 1 || Math.abs(target.y) > 1 || target.z > 1) outside++
-      if (canopy?.visible && run.pitch < 1) {
-        ray.set(camera.position, target.copy(pilot.position).sub(camera.position).normalize())
-        ray.far = pilot.position.distanceTo(camera.position) - .25
-        if (ray.intersectObject(canopy).length) blocked++
-      }
+  camera.aspect = aspect
+  camera.updateProjectionMatrix()
+  const run = new Run(stage)
+  run.start()
+  for (let i = 0; i < 4000 && run.phase === 'running'; i++) {
+    run.step(1 / 60, replays[stage][Math.floor(i / 12)])
+    world.update(run, run.seconds, Math.max(0, 1 - run.seconds / .8) ** 2, false, 720)
+    world.scene.updateMatrixWorld(true)
+    const object = world.scene.getObjectByName('ring-' + run.nextGate) ?? world.scene.getObjectByName('landing')!
+    target.copy(object.position).project(camera)
+    if (Math.abs(target.x) > 1 || Math.abs(target.y) > 1 || target.z > 1) outside++
+    if (canopy?.visible && run.pitch < 1) {
+      ray.set(camera.position, target.copy(pilot.position).sub(camera.position).normalize())
+      ray.far = pilot.position.distanceTo(camera.position) - .25
+      if (ray.intersectObject(canopy).length) blocked++
     }
-    expect(run.phase).toBe('won')
   }
+  expect(run.phase).toBe('won')
   expect(outside).toBe(0)
   expect(blocked).toBe(0)
   world.dispose()
 })
 
-it.each([1,2,4,7] as const)('第 %i 项追踪主环和险线时，横竖屏能看见运动员、环心和落点', stage => {
+it.each(([1, 2, 4, 7] as const).flatMap(stage =>
+  [16 / 9, 9 / 21].map(aspect => ({ stage, aspect })),
+))('第 $stage 项追踪主环和险线时，横竖屏能看见运动员、环心和落点 · $aspect', ({ stage, aspect }) => {
   const world = scene(stage)
   const { camera } = world
   const pilot = world.scene.getObjectByName('athlete')!
@@ -128,31 +247,29 @@ it.each([1,2,4,7] as const)('第 %i 项追踪主环和险线时，横竖屏能�
     target.copy(point).project(camera)
     edge = Math.max(edge,Math.abs(target.x),Math.abs(target.y),target.z > 1 ? Infinity : 0)
   }
-  for (const aspect of [16/9,9/21]) {
-    camera.aspect = aspect
-    camera.updateProjectionMatrix()
-    for (const reduced of [true,false]) for (const recording of [replays[stage],riskReplays[stage]]) {
-      const run = new Run(stage)
-      run.start()
-      for (let i=0; i<4000 && run.phase==='running'; i++) {
-        run.step(1/60,recording[Math.floor(i/12)] ?? new Set())
-        world.update(run,run.seconds,reduced ? 0 : Math.max(0,1-run.seconds/.8)**2,reduced,720)
-        camera.updateMatrixWorld()
-        if (i) turn = Math.max(turn,camera.quaternion.angleTo(previous))
-        previous.copy(camera.quaternion)
-        check(pilot.position)
-        const main = run.chapter.marks[run.nextGate]
-        const risk = run.risk
-        if (main) check(world.scene.getObjectByName('ring-'+run.nextGate)!.position)
-        else if (stage!==4) check(world.scene.getObjectByName('landing')!.position)
-        if ((recording===riskReplays[stage] || stage===7) && risk && risk.at < (main?.at ?? Infinity)
-            && risk.at-run.meters < Math.max(44,run.speed*3.1)) {
-          if (stage===4) check(target.set(risk.x,risk.y,-risk.at))
-          else check(target.set(risk.x,run.chapter.length-risk.at,-risk.y))
-        }
+  camera.aspect = aspect
+  camera.updateProjectionMatrix()
+  for (const reduced of [true,false]) for (const recording of [replays[stage],riskReplays[stage]]) {
+    const run = new Run(stage)
+    run.start()
+    for (let i=0; i<4000 && run.phase==='running'; i++) {
+      run.step(1/60,recording[Math.floor(i/12)] ?? new Set())
+      world.update(run,run.seconds,reduced ? 0 : Math.max(0,1-run.seconds/.8)**2,reduced,720)
+      camera.updateMatrixWorld()
+      if (i) turn = Math.max(turn,camera.quaternion.angleTo(previous))
+      previous.copy(camera.quaternion)
+      check(pilot.position)
+      const main = run.chapter.marks[run.nextGate]
+      const risk = run.risk
+      if (main) check(world.scene.getObjectByName('ring-'+run.nextGate)!.position)
+      else if (stage!==4) check(world.scene.getObjectByName('landing')!.position)
+      if ((recording===riskReplays[stage] || stage===7) && risk && risk.at < (main?.at ?? Infinity)
+          && risk.at-run.meters < Math.max(44,run.speed*3.1)) {
+        if (stage===4) check(target.set(risk.x,risk.y,-risk.at))
+        else check(target.set(risk.x,run.chapter.length-risk.at,-risk.y))
       }
-      expect(run.phase).toBe('won')
     }
+    expect(run.phase).toBe('won')
   }
   expect(edge).toBeLessThan(.98)
   expect(turn).toBeLessThan(.032)
@@ -187,13 +304,83 @@ it('洞穴和翼装壁面网格共用碰撞轮廓', () => {
   }
 })
 
-it.each([3, 5] as const)('第 %i 项压板、转向时脚底固定在板面，重开清空喷溅', (stage) => {
+it.each([3, 5] as const)('关卡 %i 加速时跳过中间帧不改变同一时刻的取景', stage => {
+  const world = scene(stage)
+  const projection = (drawStart: boolean) => {
+    const run = new Run(stage)
+    world.update(run,0,1,false,720)
+    run.start()
+    if (drawStart) world.update(run,0,0,false,720)
+    run.step(1/60,(stage === 3 ? railReplay : spinReplay)[0])
+    world.update(run,run.seconds,0,false,720)
+    return world.camera.projectionMatrix.clone()
+  }
+  expect(projection(true)).toEqual(projection(false))
+  world.dispose()
+})
+
+it.each([3,5] as const)('第 %i 项待机不重复上传空喷溅，发射跨过缓冲区末端后只更新新粒子', stage => {
+  const world = scene(stage)
+  const spray = world.scene.getObjectByName('edge-spray') as THREE.Points
+  const { geometry } = spray
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute
+  const launch = geometry.getAttribute('launch') as THREE.BufferAttribute
+  const run = new Run(stage)
+  world.update(run,0,1,false,720)
+  const idle = launch.version
+  world.update(run,1/30,1,false,720)
+  expect(launch.version).toBe(idle)
+  expect(spray.visible).toBe(false)
+  expect(geometry.drawRange.count).toBe(0)
+
+  run.start()
+  let wraps = 0
+  for (let i=0;i<150;i++) {
+    run.step(1/60,replays[stage][Math.floor(i/12)])
+    const time = 1/30+run.seconds
+    world.update(run,time,0,false,720)
+    const changed: number[] = []
+    for (let j=0;j<launch.count;j++) {
+      if (launch.getW(j)>time-1/60) changed.push(j)
+    }
+    if (launch.updateRanges.length===2) wraps++
+    for (const attribute of [position,launch]) {
+      const slots = attribute.updateRanges.flatMap(({start,count}) =>
+        Array.from({length:count/attribute.itemSize},(_,j)=>start/attribute.itemSize+j))
+      expect(slots.sort((a,b)=>a-b)).toEqual(changed)
+      attribute.clearUpdateRanges()
+    }
+    expect(spray.visible).toBe(true)
+    expect(geometry.drawRange.count).toBeGreaterThan(changed.at(-1)!)
+  }
+  expect(wraps).toBeGreaterThan(0)
+  world.update(new Run(stage),0,1,false,720)
+  expect(spray.visible).toBe(false)
+  expect(geometry.drawRange.count).toBe(0)
+  world.dispose()
+})
+
+it.each([3, 5] as const)('第 %i 项压板、转向时脚底固定在板面，重开清空喷溅并恢复首帧', (stage) => {
   const world = scene(stage)
   const run = new Run(stage)
   const deck = world.scene.getObjectByName(stage === 3 ? 'board' : 'skis')!
   const particles = world.scene.getObjectByName('edge-spray') as THREE.Points
   const launch = particles.geometry.getAttribute('launch')
   const feet = ['left-boot', 'right-boot'].map(name => deck.getObjectByName(name)!)
+  const firstSpray = () => {
+    const attempt = new Run(stage)
+    world.update(attempt,0,1,true,720)
+    expect(launch.getW(0)).toBeLessThan(0)
+    attempt.start()
+    attempt.step(1/60,replays[stage][0])
+    world.update(attempt,attempt.seconds,0,true,720)
+    const active: number[] = []
+    for (let i=0;i<launch.count;i++) if (launch.getW(i)>=0) active.push(i)
+    return active
+  }
+  const first = firstSpray()
+  expect(first.length).toBeGreaterThan(0)
+  world.update(run,0,1,false,720)
   run.start()
   const local = new THREE.Vector3()
   const at = () => feet.map(boot => deck.worldToLocal(boot.getWorldPosition(local)).clone())
@@ -207,8 +394,7 @@ it.each([3, 5] as const)('第 %i 项压板、转向时脚底固定在板面，�
   }
   expect(separation).toBeLessThan(.0001)
   expect(launch.getW(0)).toBeGreaterThan(0)
-  world.update(new Run(stage), 0, 1, false, 720)
-  expect(launch.getW(0)).toBeLessThan(0)
+  expect(firstSpray()).toEqual(first)
   world.dispose()
 })
 
@@ -282,8 +468,8 @@ it.each([
   { aspect:9/21, route:'一周半', keys:ripReplays[1] },
   { aspect:16/9, route:'左转体', keys:twistReplays[0] },
   { aspect:9/21, route:'右转体', keys:twistReplays[1] },
-])('压水花时指尖触及波面，展体和水下转向时四肢不跳变或出画 · $route $aspect', ({aspect,keys}) => {
-  const world = scene(7)
+].flatMap(entry=>[false,true].map(low=>({...entry,low}))))('压水花时指尖触及波面，展体和水下转向时四肢不跳变或出画 · $route $aspect 低功耗 $low', ({aspect,keys,low}) => {
+  const world = new OutdoorScene(7,low,new StageMaps(undefined,{load:()=>new THREE.Texture()}),model)
   const { camera } = world
   camera.aspect = aspect
   camera.updateProjectionMatrix()
@@ -820,7 +1006,7 @@ it.each([['腾空',airReplay],['抓板',railReplay]] as const)('%s甩尾时脚�
   const p = new THREE.Vector3(), last = new THREE.Vector3()
   const stance = new THREE.Vector3(0,.166,.32)
   const direction = new THREE.Vector3(), grip = new THREE.Vector3(-.332,.142,-.046)
-  let ticks = 0, slip = 0, jump = 0, resumed = 0, bend = 0, grabs = 0
+  let ticks = 0, slip = 0, jump = 0, resumed = 0, bend = 0, grabs = 0, faded = 0
   run.start()
   for (let i=0; i<recording.length*12 && run.phase==='running'; i++) {
     run.step(1/60,recording[Math.floor(i/12)])
@@ -840,13 +1026,23 @@ it.each([['腾空',airReplay],['抓板',railReplay]] as const)('%s甩尾时脚�
     if (run.y>.35) {
       ticks++
       expect(strength).toBe(0)
+      let latest = -Infinity
       for (let j=0;j<launch.count;j++) {
-        if (launch.getW(j)>run.seconds-1/60) throw new Error('空中仍在扬水')
+        latest = Math.max(latest,launch.getW(j))
+      }
+      expect(latest).toBeLessThanOrEqual(run.seconds-1/60)
+      if (!spray.visible) {
+        expect(latest).toBeLessThanOrEqual(run.seconds-.7)
+        faded++
       }
     }
-    if (run.landingTime>=0 && run.seconds-run.landingTime<.15 && strength>0) resumed++
+    if (run.landingTime>=0 && run.seconds-run.landingTime<.15 && strength>0) {
+      expect(spray.visible).toBe(true)
+      resumed++
+    }
   }
   expect(ticks).toBeGreaterThan(200)
+  expect(faded).toBeGreaterThan(0)
   expect(resumed).toBeGreaterThan(30)
   expect(slip).toBeLessThan(.001)
   expect(jump).toBeLessThan(.11)
@@ -952,8 +1148,8 @@ it.each([false,true])('翼装收翼穿过两处岩窗，翼膜随手脚缝合，
   world.dispose()
 })
 
-it('翼装溪流两岸与谷底网格接合，掠溪判定使用相同的宽度与高度', () => {
-  const world = scene(4)
+it.each([false,true])('翼装溪流两岸与谷底网格接合，掠溪判定使用相同的宽度与高度 · 低功耗 %s', lowPower => {
+  const world = new OutdoorScene(4,lowPower,new StageMaps(undefined,{load:()=>new THREE.Texture()}),model)
   const water = (world.scene.getObjectByName('glacial-stream') as THREE.Mesh).geometry.getAttribute('position')
   const banks = (world.scene.getObjectByName('valley') as THREE.Mesh).geometry.getAttribute('position')
   const p = new THREE.Vector3(), q = new THREE.Vector3()
@@ -967,6 +1163,16 @@ it('翼装溪流两岸与谷底网格接合，掠溪判定使用相同的宽度�
     }
   }
   expect(error).toBeLessThan(.0002)
+  const run = new Run(4)
+  for (const d of [0,129,650,1500,0]) {
+    run.meters = d
+    world.update(run,0,0,false,540)
+    for (const suffix of ['', '-far']) {
+      const a = (world.scene.getObjectByName('valley'+suffix) as THREE.Mesh).geometry.drawRange
+      const b = (world.scene.getObjectByName('glacial-stream'+suffix) as THREE.Mesh).geometry.drawRange
+      expect([a.start/46,a.count/46]).toEqual([b.start/10,b.count/10])
+    }
+  }
   world.dispose()
 })
 
@@ -981,7 +1187,9 @@ it.each([false,true])('主旗和险线受力后回弹，插值帧中杖托和板
   const matrix = new THREE.Matrix4(), local = matrix.clone()
   const p = new THREE.Vector3()
   const bent = new Set<number>()
-  const start = flags.instanceMatrix.array.slice()
+  world.update(new Run(5),0,1,lowPower,540)
+  const start = flags.instanceMatrix.array.slice(0,flags.count*16)
+  const colors = flags.instanceColor!.array.slice(0,flags.count*3)
   let gap = Infinity, samples = 0
   const dispose = vi.spyOn(flags,'dispose')
   for (const route of [spinReplay,carveReplay]) {
@@ -997,7 +1205,10 @@ it.each([false,true])('主旗和险线受力后回弹，插值帧中杖托和板
         const pose = motion.sample(run,k/8)
         world.update(pose,pose.seconds,0,lowPower,540)
         deck.updateMatrixWorld()
-        const id = index*2+Number(pose.x>mark.x)
+        let id = 0
+        while (id<flags.count && flags.instanceMatrix.array[id*16+14]!==-mark.at) id+=2
+        if (id>=flags.count) throw new Error('近处的旗门被裁剪')
+        id += Number(pose.x>mark.x)
         flags.getMatrixAt(id,matrix)
         if (matrix.elements[5]<.98) bent.add(mark.at)
         if (Math.abs(matrix.elements[12]-pose.x)>1.5) continue
@@ -1020,7 +1231,9 @@ it.each([false,true])('主旗和险线受力后回弹，插值帧中杖托和板
     }
     expect(run.phase).toBe('won')
     world.update(new Run(5),0,1,lowPower,540)
-    expect(flags.instanceMatrix.array).toEqual(start)
+    expect(flags.count*16).toBe(start.length)
+    expect(flags.instanceMatrix.array.slice(0,flags.count*16)).toEqual(start)
+    expect(flags.instanceColor!.array.slice(0,flags.count*3)).toEqual(colors)
   }
   for (const at of [107,458,495,585]) expect(bent.has(at)).toBe(true)
   expect(samples).toBeGreaterThan(120)
@@ -1045,8 +1258,6 @@ it('正撞、斜切和落在岩顶时只扣一次防护，插值帧的雪板与�
   for (const [at,offset,turn,lead] of [[898,0,0,6],[107,-1.5,1,6],[192,1.5,-1,6],[546,0,0,16],[625,0,-1,13]]) {
     const index = skiRocks.findIndex(rock=>rock.at===at)
     const rock = skiRocks[index]
-    stones.getMatrixAt(index,stone.matrixWorld)
-    sphere.copy(stone.geometry.boundingSphere!).applyMatrix4(stone.matrixWorld)
     const run = new Run(5)
     run.start()
     run.meters = at-lead
@@ -1058,6 +1269,12 @@ it('正撞、斜切和落在岩顶时只扣一次防护，插值帧的雪板与�
       run.lean = turn
       run.drift = turn*6
     }
+    world.update(run,0,0,false,720)
+    let slot = 0
+    while (slot<stones.count && stones.instanceMatrix.array[slot*16+14]!==-at) slot++
+    expect(slot).toBeLessThan(stones.count)
+    stones.getMatrixAt(slot,stone.matrixWorld)
+    sphere.copy(stone.geometry.boundingSphere!).applyMatrix4(stone.matrixWorld)
     for (let i=0;i<120 && run.meters<at+5;i++) {
       const {meters,x} = run
       motion.capture(run)
@@ -1335,5 +1552,77 @@ it('洞壁碰撞跟随真实伞衣的翼尖、俯冲前缘和刹车后缘', () =
   }
   expect(collisions).toBeGreaterThan(3)
   expect(collisions).toBeLessThan(16)
+  world.dispose()
+})
+
+it.each([false,true])('雪坡远近两档均在裂缝两侧截止，冰壁上沿逐点接合 · 低功耗 %s', low => {
+  const world = new OutdoorScene(5,low,new StageMaps(undefined,{load:()=>new THREE.Texture()}),model)
+  const meshes = (name: string) => world.scene.children.filter(o=>o.name===name) as THREE.Mesh[]
+  const fields = meshes('snowfield'), distant = meshes('snowfield-far')
+  const walls = meshes('rift')
+  expect(walls).toHaveLength(6)
+  const p = new THREE.Vector3(), q = new THREE.Vector3()
+  for (const [i,wall] of walls.entries()) {
+    const field = Math.ceil(i/2)
+    const edge = wall.geometry.getAttribute('position')
+    const width = edge.count/17
+    const near = fields[field].geometry.getAttribute('position')
+    const far = distant[field].geometry
+    expect(far.getAttribute('position')).toBe(near)
+    expect(far.index!.getX(far.index!.count-1)).toBe(near.count-1)
+    for (let k=0;k<width;k++) {
+      p.fromBufferAttribute(near,(i%2 ? 0 : near.count-width)+k)
+      q.fromBufferAttribute(edge,k)
+      expect(p.distanceTo(q)).toBeLessThan(.0001)
+    }
+  }
+  world.dispose()
+})
+
+it.each([false,true])('主环与岩窗分批绘制，过窗后折返能恢复环心和精细网格 · 低功耗 %s', low => {
+  const world = new OutdoorScene(4,low,new StageMaps(undefined,{load:()=>new THREE.Texture()}),model)
+  const rings = world.scene.getObjectByName('course-rings') as THREE.InstancedMesh
+  const windows = world.scene.children.filter(o=>o.name==='rock-window') as THREE.Mesh[]
+  const run = new Run(4)
+  const matrix = new THREE.Matrix4()
+  const mark = arches[0]
+  const full = (low ? 80*20 : 144*32)*6
+  for (const d of [0,mark.at-45,mark.at+300,mark.at-45,0]) {
+    run.meters = d
+    run.x = wingCenter(d)
+    run.y = wingFloor(d)+42
+    world.update(run,0,0,false,540)
+    const visible = run.chapter.marks.filter(m=>m.at>d-2 && m.at<d+510)
+    expect(rings.count).toBe(visible.length)
+    visible.forEach((m,i)=>{
+      rings.getMatrixAt(i,matrix)
+      const center = new THREE.Vector3().setFromMatrixPosition(matrix)
+      expect(center.distanceTo(new THREE.Vector3(m.x,m.y,-m.at))).toBeLessThan(.0001)
+    })
+    const {drawRange,index} = windows[0].geometry
+    expect(drawRange.start+drawRange.count).toBeLessThanOrEqual(index!.count)
+    if (!d) expect(drawRange.count).toBeLessThan(full)
+    if (d===mark.at-45) expect(drawRange).toEqual({start:0,count:full})
+    expect(windows[0].visible).toBe(d<mark.at)
+  }
+  world.dispose()
+})
+
+it('雪道只绘制可见段的旗门和冰缝，近处保留缝底，重开后恢复', () => {
+  const world = scene(5)
+  const gates = world.scene.getObjectByName('ski-gates') as THREE.InstancedMesh
+  const objects = (name: string) => world.scene.children.filter(o=>o.name===name && o.visible)
+  const run = new Run(5)
+  for (const d of [0,350,700,981,1100,0]) {
+    run.meters = d
+    run.y = skiFloor(d)
+    world.update(run,0,0,false,540)
+    const marks = [...run.chapter.marks,...riskLines[5]].filter(m=>m.at>=d-12 && m.at<=d+174)
+    expect(gates.count).toBe(marks.length*2)
+    expect(objects('rift').length).toBeLessThanOrEqual(4)
+    expect(objects('rift-floor')).toHaveLength(d===0 || d===1100 ? 0 : 1)
+    if (d===1100) expect(objects('rift')).toHaveLength(0)
+    if (d===0) expect(objects('rift')).toHaveLength(2)
+  }
   world.dispose()
 })

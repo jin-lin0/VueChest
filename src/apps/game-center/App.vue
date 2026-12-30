@@ -3,11 +3,12 @@ import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowRight, CarFront, Check, ChevronLeft, Crosshair, Download, Flame, Gamepad2,
-  Medal, Music2, Play, RefreshCw, Sparkles, Target, Trophy, Upload, Waves,
+  Medal, MountainSnow, Music2, Play, RefreshCw, Sparkles, Target, Trophy, Upload, Waves,
 } from '@lucide/vue'
 import { getStorage } from '@/lib/storage'
 import { STORAGE_KEYS } from '@/config/storage-keys'
 import { loadRacingSave } from '@/apps/racing/storage'
+import { stages } from '@/apps/ozaki/routes'
 import Toast from '@/components/common/Toast.vue'
 import Leaderboard from './Leaderboard.vue'
 import { games, gameFor } from './catalog'
@@ -38,7 +39,9 @@ const survivorBest = ref(getStorage<number>(STORAGE_KEYS.SURVIVOR_BEST_SCORE, 0)
 const todayChallenge = computed(() => dailyChallenge(today.value))
 const archiveInput = ref<HTMLInputElement | null>(null)
 const challengeCompleted = computed(() => isDailyChallengeComplete(profile.value, today.value))
-const surfBest = computed(() => profile.value.highScores.find(item => scoreCategory(item) === 4))
+const firstChapter = stages[0]
+const firstBest = computed(() => profile.value.highScores.find(item => scoreCategory(item) === 1))
+const resumeStage = computed(() => profile.value.ozaki.completed ? profile.value.ozaki.completed + 1 : 0)
 const racingRecords = computed(() => Object.values(racing.value.records))
 const racingGolds = computed(
   () => racingRecords.value.filter((item) => item.medal === 'gold').length,
@@ -204,13 +207,21 @@ function resultSummary(result: GameResult) {
 
     <main class="center-shell">
       <div class="spotlight">
-        <section class="feature" aria-label="水之生灵">
-          <div class="series"><Waves :size="19" />尾崎八项 <i /> 04 / 08</div>
-          <h2>水之生灵</h2>
-          <p>巨浪冲浪 <i /> 540 m <template v-if="surfBest"><i /> 最高 {{ surfBest.score.toLocaleString('zh-CN') }} 分</template></p>
+        <section class="feature" :aria-label="firstChapter.title">
+          <div class="series"><MountainSnow :size="19" />尾崎八项 <i /> 01 / 0{{ stages.length }}</div>
+          <h2>{{ firstChapter.title }}</h2>
+          <p>
+            {{ firstChapter.sport }} <i /> {{ firstChapter.length }} m
+            <template v-if="firstBest"><i /> 最高 {{ firstBest.score.toLocaleString('zh-CN') }} 分</template>
+          </p>
           <div class="feature-actions">
-            <button class="surf-play" @click="router.push('/ozaki?practice=surf')"><Play :size="16" fill="currentColor" />冲浪试练</button>
-            <button @click="router.push('/ozaki')">{{ profile.ozaki.completed ? '继续八项' : '八项连闯' }}<ArrowRight :size="16" /></button>
+            <button class="journey-play" @click="router.push('/ozaki')">
+              <Play :size="16" fill="currentColor" />{{ resumeStage ? '从头开始' : '八项连闯' }}
+            </button>
+            <button v-if="resumeStage" class="resume" @click="router.push('/ozaki?resume=1')">
+              继续第 {{ resumeStage }} 项<ArrowRight :size="16" />
+            </button>
+            <button @click="router.push('/ozaki?practice=surf')"><Waves :size="16" />冲浪试练</button>
           </div>
         </section>
         <Leaderboard class="panel" :scores="profile.highScores" />
@@ -391,7 +402,7 @@ button:focus-visible { outline: 3px solid var(--mint); outline-offset: 4px; }
   padding: clamp(25px, 3.6vw, 56px);
   min-height: 340px;
   isolation: isolate;
-  background: #064357 url('./art/breaker.svg') 66% 50% / cover;
+  background: #064357 url('./art/ozaki.svg') 66% 60% / cover;
   text-shadow: 0 3px 14px #011a2d80;
   overflow: hidden;
 }
@@ -415,7 +426,7 @@ button:focus-visible { outline: 3px solid var(--mint); outline-offset: 4px; }
   text-shadow: 0 4px #053c5488, 0 6px 22px #06192970;
 }
 .feature p { color: #dbf2f7; font-weight: 600; }
-.feature-actions { margin-top: 36px; gap: 12px; }
+.feature-actions { margin-top: 36px; gap: 12px; flex-wrap: wrap; max-width: 100%; }
 .feature-actions button {
   height: 48px;
   padding: 0 22px;
@@ -425,7 +436,7 @@ button:focus-visible { outline: 3px solid var(--mint); outline-offset: 4px; }
   border: 1px solid #dafcfe66;
   background: #051e30b8;
 }
-.feature-actions .surf-play { background: var(--mint); color: #062a30; border-color: transparent; box-shadow: 0 4px 24px #0cf4d324; }
+.feature-actions .journey-play { background: var(--mint); color: #062a30; border-color: transparent; box-shadow: 0 4px 24px #0cf4d324; }
 .section-head, .game-info, .daily-body { justify-content: space-between; }
 .section-head { margin: 0 0 16px; }
 .stats, .recent { color: var(--sub); font-size: var(--font-size-meta); }
@@ -494,7 +505,7 @@ article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; 
 }
 @media (hover: hover) {
   button:hover { border-color: #c4efff6b; color: white; background-color: #ffffff1c; }
-  .surf-play:hover { color: #001a20; background-color: #acffef; }
+  .feature-actions .journey-play:hover { color: #001a20; background-color: #acffef; }
   .game-card:hover { transform: translateY(-4px); border-color: var(--tone); }
   .game-card:hover img { transform: scale(1.045); }
   .game-card:hover .play { color: #0b1520; background: var(--tone); }
@@ -536,6 +547,8 @@ article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; 
   .feature::before { background: linear-gradient(90deg,#05162cea, #042335bc 44%, transparent 72%), linear-gradient(0deg,#031526ab,transparent 49%); }
   .feature h2 { font-size: clamp(32px, 9.3vw, 50px); margin: 12px 0 10px; }
   .feature-actions { margin-top: 38px; gap: 9px; }
+  .feature-actions:has(.resume) { display: grid; grid-template-columns: 1fr 1fr; margin-top: 22px; }
+  .feature-actions:has(.resume) .journey-play { grid-column: 1 / -1; }
   .feature-actions button { height: 43px; padding-inline: 14px; gap: 6px; }
   .feature p, .series { font-size: var(--font-size-meta); gap: 6px; }
   .section-head { margin-bottom: 12px; }

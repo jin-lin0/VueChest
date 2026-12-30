@@ -3,16 +3,20 @@ import cliff from './assets/cliff.jpg'
 import current from './assets/current.png'
 import divide from './assets/divide.png'
 import fir from './assets/fir.png'
+import foam from './assets/foam.jpg'
 import hypalon from './assets/hypalon.png'
 import schist from './assets/schist.jpg'
+import sprig from './assets/sprig.png'
 
 export interface Textures {
   sky: THREE.Texture
   cliff: THREE.Texture
   stone: THREE.Texture
   waves: THREE.Texture
+  foam: THREE.Texture
   rubber: THREE.Texture
   trees: THREE.Texture
+  sprig: THREE.Texture
 }
 
 // 相邻两关共用同一张贴图时移交所有权。只保留当前场景用到的资源。
@@ -80,8 +84,14 @@ export function terrainMaps(load: StageMaps['load']): Textures {
     get cliff() { return load(cliff) },
     get stone() { return load(schist) },
     get waves() { return load(current) },
+    get foam() { return load(foam) },
     get trees() {
       const texture = load(fir)
+      texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping
+      return texture
+    },
+    get sprig() {
+      const texture = load(sprig)
       texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping
       return texture
     },
@@ -108,6 +118,7 @@ export function hash(seed: number) {
 }
 
 export const sunDirection = new THREE.Vector3(0.272, 0.366, -0.89)
+export const riverFogRange = 196
 
 // 远景来自预计算的山脊和实拍天空，水平覆盖 ±100°，仰角 -8° 到 59°。
 export const atmosphere = /* glsl */`
@@ -116,7 +127,7 @@ export const atmosphere = /* glsl */`
 
   vec3 aerial(vec3 color, vec3 ray) {
     float depth = length(ray);
-    float mist = smoothstep(0.0, 196.0, depth);
+    float mist = smoothstep(0.0, ${riverFogRange.toFixed(1)}, depth);
     float glow = pow(max(0.0, dot(ray / max(depth, 0.01), sunlight)), 12.0);
     return mix(color, haze + vec3(0.26, 0.18, 0.085) * glow, mist);
   }
@@ -133,19 +144,20 @@ export function visibleRows(geometry: THREE.BufferGeometry, start: number, end: 
   geometry.setDrawRange(start * stride, (end - start) * stride)
 }
 
-export function gridIndex(columns: number, rows: number, stride = 1) {
+export function gridIndex(columns: number, rows: number, stride = 1, across = 1) {
   const Index = (columns + 1) * (rows + 1) > 65535 ? Uint32Array : Uint16Array
-  const index = new Index(columns * Math.floor(rows / stride) * 6)
-  for (let i = 0, k = 0; i + stride <= rows; i += stride) {
-    for (let j = 0; j < columns; j++) {
+  const index = new Index(Math.ceil(columns/across) * Math.ceil(rows / stride) * 6)
+  for (let i = 0, k = 0; i < rows; i += stride) {
+    for (let j = 0; j < columns; j += across) {
       const a = i * (columns + 1) + j
-      const b = a + (columns + 1) * stride
+      const b = a + (columns + 1) * Math.min(rows-i,stride)
+      const step = Math.min(across,columns-j)
       index[k++] = a
-      index[k++] = a + 1
+      index[k++] = a + step
       index[k++] = b
       index[k++] = b
-      index[k++] = a + 1
-      index[k++] = b + 1
+      index[k++] = a + step
+      index[k++] = b + step
     }
   }
   return new THREE.BufferAttribute(index, 1)

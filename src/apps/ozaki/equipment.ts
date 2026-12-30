@@ -33,6 +33,21 @@ export function batch() {
   return { add, cord, mesh }
 }
 
+// UV 在一圈的两端分别为 0 和 1，顶点不能合并，但需要共用法线。
+export function smoothRings(geometry: THREE.BufferGeometry, sides: number, loop = false) {
+  geometry.computeVertexNormals()
+  const n = geometry.getAttribute('normal')
+  const a = new THREE.Vector3(), b = new THREE.Vector3()
+  function join(i: number, j: number) {
+    a.fromBufferAttribute(n,i).add(b.fromBufferAttribute(n,j)).normalize()
+    n.setXYZ(i,a.x,a.y,a.z)
+    n.setXYZ(j,a.x,a.y,a.z)
+  }
+  const stride = sides+1
+  for (let i=0;i<n.count;i+=stride) join(i,i+sides)
+  if (loop) for (let i=0;i<stride;i++) join(i,n.count-stride+i)
+}
+
 // 各截面沿局部 X 轴放样。桨叶有薄边和中脊，手套与袖口使用偏心椭圆截面。
 export function loft(profile: Section[], segments = 14) {
   const { geometry, position } = grid(segments, profile.length - 1)
@@ -47,6 +62,6 @@ export function loft(profile: Section[], segments = 14) {
     }
   }
   geometry.setAttribute('uv', uv)
-  geometry.computeVertexNormals()
+  smoothRings(geometry,segments)
   return geometry
 }

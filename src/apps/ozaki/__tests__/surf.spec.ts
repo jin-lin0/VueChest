@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { Run, type Direction } from '../course'
 import { instrument } from '../instruments'
+import { BoatMotion } from '../motion'
 import { barrelWidth, foamLine } from '../routes'
 import { breakerProfile, surface, surfBurst, tubes, waveHeight } from '../surf'
 import { tubeReplay } from './replay'
@@ -20,6 +21,28 @@ function firstExit() {
   }
   throw new Error('错过首个浪筒')
 }
+
+it('压板与出筒冲刺的插值帧不提前播放整段动作，计时开始后连续采样', () => {
+  const motion = new BoatMotion()
+  const pump = new Run(3)
+  pump.start()
+  for (const run of [pump,firstExit()]) {
+    motion.capture(run)
+    run.step(step,run===pump ? new Set(['ArrowUp']) : kick)
+    expect(run.cooldown).toBe(1.26)
+    for (let i=0; i<8; i++) {
+      const pose = motion.sample(run,i/8)
+      expect(pose.cooldown).toBeLessThan(.5)
+      expect(pose.burst).toBe(0)
+    }
+    expect(motion.sample(run,1).cooldown).toBe(run.cooldown)
+    motion.capture(run)
+    run.step(step,coast)
+    const middle = motion.sample(run,.5)
+    expect(middle.cooldown).toBeCloseTo(1.26-step/2,8)
+    if (run!==pump) expect(middle.burst).toBeCloseTo(surfBurst.duration-step/2,8)
+  }
+})
 
 it('浪壁从可滑行水面相切抬起，四个浪筒内抛出的浪唇都在外侧触水', () => {
   for (let d=0; d<=540; d++) {

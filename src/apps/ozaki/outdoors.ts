@@ -7,6 +7,7 @@ import strata from './assets/strata.jpg'
 import powder from './assets/powder.jpg'
 import type { RunPose } from './motion'
 import type { Stage } from './routes'
+import { Scenery } from './visibility'
 import { castShadow } from './shadow'
 import { trackShader } from './skiTracks'
 
@@ -19,6 +20,7 @@ export interface SetPiece {
   maps: Textures
   load: LoadMap
   generated: THREE.Texture[]
+  scenery: Scenery
   uniforms: Record<string, THREE.IUniform>
   sunlight: THREE.DirectionalLight
   stage: Stage
@@ -72,7 +74,7 @@ export function createOutdoors(stage: Stage, maps: Textures, load: LoadMap, lowP
   sky.renderOrder = 5
   sky.frustumCulled = false
   scene.add(sky)
-  return { stage, camera, scene, maps, uniforms, lowPower, load, sunlight, generated: [] }
+  return { stage, camera, scene, maps, uniforms, lowPower, load, sunlight, generated: [], scenery: new Scenery() }
 }
 
 // 远景保留实拍的天光和峰线，近景按视线长度和逆光强度衰减。
@@ -158,6 +160,17 @@ export function crags(x: number, z: number) {
     noise(x * 4.93, z * 4.93) * 0.13 + noise(x * 9.68, z * 9.68) * 0.06
 }
 
+// 地表与草叶共用同一套世界坐标。高空的低分辨率 mip 层也不能把边缘颜色带到林外。
+export const palmShadow = /* glsl */`
+  uniform sampler2D uPalms;
+  uniform vec3 uPalmMap;
+  float palmShade(vec2 point) {
+    vec2 uv = (point-uPalmMap.xy)*uPalmMap.z;
+    float edge = max(abs(uv.x),abs(uv.y));
+    return texture2D(uPalms,.5+uv).r*(1.-smoothstep(.475,.5,edge));
+  }
+`
+
 type Finish = 'alpine' | 'snow' | 'limestone' | 'cave' | 'island' | 'atoll' | 'wet'
 
 export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow = false) {
@@ -228,8 +241,8 @@ export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow 
         ${trackShader}
       #endif
       #ifdef ATOLL
-        uniform sampler2D uShore;
-        uniform sampler2D uPalms;
+        uniform sampler2D uForest;
+        ${palmShadow}
       #endif
       ${air}
       #ifdef WET
@@ -259,6 +272,16 @@ export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow 
         float grain = strata.b * (0.64 + 0.74 * micro.b);
         float ledge = n.y;
         vec3 base = mix(vec3(.022,.028,.032),vec3(.49,.39,.27),grain*grain);
+        #ifdef CLIMB
+          // 近处的石粒与斜向层理沿各自的投影方向扰动法线，和岩缝共用采样。
+          vec3 pores = texture2D(uFine,vec2(p.x+.47*p.z,p.y-.62*p.z)*18.).rgb;
+          vec2 joint = vec2(vPoint.x+.31*vPoint.y,vPoint.y+.15*vPoint.x);
+          vec3 seam = texture2D(uStone,joint*vec2(.31,1.05)+.012*micro.xy).rgb;
+          float nearRock = 1.-smoothstep(1.7,4.8,length(ray));
+          vec2 grit = (pores.rg-.5)*(.44*nearRock);
+          bump += vec3(grit.x+.12*grit.y,grit.y,.47*grit.x-.79*grit.y);
+          bump.xy += .36*(seam.rg-.5);
+        #endif
         vec3 normal = normalize(n + 1.25 * (bump - n * dot(bump, n)));
         float cover = 0.;
         float light = 1.;
@@ -269,8 +292,15 @@ export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow 
             vec3 s = texture2D(uPowder, vPoint.xz * .29).rgb;
             cover = smoothstep(.08,.58,ledge + 0.36*(grain-.5));
             vec3 glitter = normalize(n + vec3(s.x-.5, 0., s.y-.5)*.55);
-            normal = mix(normal,glitter,cover);
+            vec2 snowUv = vec2(vPoint.x-.24*vPoint.z,vPoint.z);
+            vec3 drift = texture2D(uPowder,snowUv*vec2(.132,.033)+s.rg*.043).rgb;
+            float dune = sin(4.2*snowUv.x+2.3*drift.r+.31*vPoint.z);
+            glitter.x += .064*dune*(.38+drift.g);
+            normal = normalize(mix(normal,glitter,cover));
             base = mix(base,mix(vec3(.21,.31,.43),vec3(.68,.77,.86),s.b),cover);
+            base *= .81+.19*drift.b+.052*dune;
+            float crystal = smoothstep(.78,.94,s.x)*smoothstep(.55,.88,drift.g);
+            base += vec3(1.,1.12,1.33)*crystal*(1.-smoothstep(4.,19.,length(ray)));
             float lip = iceRim(-vPoint.z+.21*(grain-.5));
             base = mix(base,vec3(.12,.41,.58)*(.71+.49*grain),lip*(.55+.33*micro.b));
             carve(base,normal,grain);
@@ -278,32 +308,53 @@ export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow 
             light = (.65+.35*smoothstep(.15,.72,texture2D(uFine,vPoint.xz*.015).b))*(1.-.9*shade);
             base *= 1.-.1*shade;
           #else
-            base = mix(base, vec3(.67,.83,.94)*(.7+.5*micro.b),cover);
+            float seam = vPoint.y+.21*vPoint.x-.11*vPoint.z;
+            float band = texture2D(uFine,vec2(vPoint.x+.73*vPoint.z,seam)*vec2(.013,.092)).b;
+            float split = smoothstep(.28,.64,band+.21*(grain-.5));
+            base *= mix(vec3(.39,.46,.56),vec3(1.15,1.03,.92),split);
+            cover *= smoothstep(.19,.64,band+.32*ledge);
+            base = mix(base,vec3(.67,.83,.94)*(.7+.5*micro.b),cover);
           #endif
         #elif defined(CAVE)
           float shaft = smoothstep(.18,.85,bedding.b+.26*ledge+.19*micro.b);
           float calcite = texture2D(uFine,seam*vec2(.19,.016)+.062*bedding.rg).b;
           float seep = smoothstep(.34,.68,calcite+.12*micro.b);
           float strataLight = .79+.21*sin(53.*p.y+4.3*grain);
+          vec2 channel = vec2(dot(vPoint.xz,vec2(.68,-.73)),vPoint.y);
+          vec3 flutes = texture2D(uFine,channel*vec2(.74,.043)+.057*bedding.gr).rgb;
+          float groove = smoothstep(.42,.75,flutes.b+.15*micro.b);
+          float drips = texture2D(uWater,channel*vec2(.41,.081)+vec2(.0,.12*uTime)+.04*flutes.rg).b;
+          vec3 side = normalize(vec3(n.z,.01,-n.x));
+          normal = normalize(normal+side*(flutes.r-.5)*(.44+seep));
+          float opening = dot(vPoint,vec3(.81,.58,-.44));
+          float spill = pow(max(0.,sin(.127*opening+.92*bedding.r)),12.);
+          strataLight *= .66+.34*groove;
+          seep = max(seep,groove*drips);
           light = .21+1.57*shaft*(.22+.78*smoothstep(30.,430.,vPoint.y));
-          wet = .47+.53*seep;
+          light *= .66+.62*spill+.28*groove;
+          wet = .22+.78*seep;
           base *= strataLight;
           base = mix(base,vec3(.29,.225,.165)*grain,.67*seep);
           base = mix(base,vec3(.027,.083,.029)*grain,smoothstep(.42,.87,ledge));
         #elif defined(ISLAND) || defined(ATOLL)
-          float forest = smoothstep(2.,15.,vPoint.y) * smoothstep(.45,.88,ledge);
-          base = mix(base, mix(vec3(.019,.052,.024),vec3(.17,.25,.073),grain),forest);
-          base = mix(vec3(.56,.45,.31)*(.52+grain),base,smoothstep(.15,6.,vPoint.y));
+          float fleck = texture2D(uFine,vPoint.xz*.061+micro.rg*.073).b;
+          float soil = vPoint.y+2.7*(grain-.5)+2.*(fleck-.5);
+          float forest = smoothstep(-1.7,3.5,soil) * smoothstep(.53,.88,ledge);
+          vec3 understory = mix(vec3(.011,.031,.015),vec3(.09,.163,.037),fleck*grain*1.54);
+          base = mix(base,understory,forest);
+          float beach = (1.-smoothstep(-2.,.72,soil))*smoothstep(.78,.97,ledge);
+          wet = 1.-smoothstep(-4.,-2.65,soil);
+          base = mix(base,vec3(.68,.53,.32)*(.65+.63*grain),beach);
           #ifdef ATOLL
-            float meadow = 1.-smoothstep(18.,45.,length(vPoint.xz - vec2(10.,-12.)) + 7.*(grain-.5));
             vec2 lawn = vPoint.xz-uTarget.xy;
+            float meadow = 1.-smoothstep(18.,45.,length(lawn) + 7.*(grain-.5));
             float blade = texture2D(uFine,lawn*1.34).b;
             float dry = smoothstep(.19,.77,texture2D(uStone,lawn*.061).b);
             vec3 grass = mix(vec3(.043,.091,.022),vec3(.34,.39,.112),.53*micro.b+.25*grain+.36*blade);
             grass = mix(grass,vec3(.38,.283,.088)*(.58+.81*blade),.35*dry);
             base = mix(base,grass,meadow);
-            float canopy = texture2D(uShore,.5+vPoint.xz/1287.1).g;
-            canopy = max(canopy,texture2D(uPalms,.5+lawn/64.).r);
+            float canopy = texture2D(uForest,.5+vPoint.xz/1152.).r;
+            canopy = max(canopy,palmShade(vPoint.xz));
             light *= 1.-.93*canopy;
             base *= 1.-.4*canopy;
           #endif
@@ -363,16 +414,26 @@ export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow 
           ambient *= 1.-.16*athlete;
         #endif
         #ifdef CLIMB
-          // 岩缝遮蔽和粉印随表面插值，细颗粒打断指印边缘。金粉只留在外侧小岩沿。
-          vec3 pores = texture2D(uFine,vec2(p.x+.47*p.z,p.y-.62*p.z)*18.).rgb;
-          float smear = smoothstep(.11,.79,vRock.g + .73*(pores.b-.5) + .38*(micro.b-.5));
-          vec3 chalk = mix(vec3(.89,.84,.72),vec3(1.6,.86,.03),vRock.b);
-          base = mix(base*(.76+.43*pores.b),chalk,.89*smear*smoothstep(0.,.21,vRock.g));
+          float crack = 1.-smoothstep(.08,.32,seam.b+.21*(pores.b-.5));
+          vec3 patches = texture2D(uFine,joint*.38+.023*pores.rg).rgb;
+          float lichen = smoothstep(.58,.79,patches.b+.23*(pores.b-.5)+.14*ledge);
+          base = mix(base,vec3(.125,.126,.055)*(.58+pores.b),.62*lichen);
+          base *= mix(vec3(.74,.83,.96),vec3(1.09,1.02,.92),smoothstep(.22,.74,seam.b));
+          base *= (1.-.68*crack)*(.76+.42*pores.b);
+          // 近处留下四道断续的粉印，低于像素分辨率后合回一整片磨痕。
+          float gold = step(.5,vRock.b);
+          float across = vRock.b-gold;
+          float fingers = abs(fract(across/.022+.27*(pores.r-.5))-.5);
+          float detail = (1.-smoothstep(.038,.056,abs(across)))*(1.-smoothstep(.002,.009,fwidth(across)));
+          float printMask = 1.-.51*detail*smoothstep(.19,.48,fingers);
+          float smear = smoothstep(.12,.82,vRock.g*printMask+.65*(pores.b-.5)+.34*(micro.b-.5));
+          vec3 chalk = mix(vec3(.9,.85,.76),vec3(1.6,.86,.03),gold);
+          base = mix(base,chalk,.9*smear*smoothstep(0.,.21,vRock.g));
           direct *= vRock.r;
           ambient *= .47+.53*vRock.r;
           float contact = min(length(vPoint-uLeft),length(vPoint-uRight));
-          direct *= .15+.85*smoothstep(.07,.31,contact);
-          ambient *= .45+.55*smoothstep(.02,.22,contact);
+          direct *= .24+.76*smoothstep(.044,.155,contact);
+          ambient *= .38+.62*smoothstep(.025,.104,contact);
         #endif
         #ifdef CAVE
           direct += vec3(.34,.48,.5) * max(0.,normal.y) * light;
@@ -381,6 +442,8 @@ export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow 
           float wave = texture2D(uWater,seam*.13+vec2(.01,.045)*uTime).b;
           float reflection = 1.-smoothstep(.014,.12,abs(wave-.5+.12*bedding.r));
           ambient += vec3(.024,.42,.35)*pool*(.76+reflection)*(.91-.35*normal.y);
+          ambient += vec3(.28,.52,.61)*spill*shaft;
+          flash += .39*groove*seep*smoothstep(.58,.88,drips)*smoothstep(.15,.73,reflected.y);
         #endif
         vec3 color = base * (ambient + direct) * (1.-.56*wet);
         color += vec3(1.,.81,.59)*flash*light*(.08+.84*wet+.22*cover);
@@ -399,7 +462,7 @@ export function bedrock(ctx: SetPiece, finish: Finish, scale = 9, terrainShadow 
 }
 
 export function boulders(ctx: SetPiece, count: number, material: THREE.Material,
-  place: (object: THREE.Object3D, index: number) => void) {
+  place: (object: THREE.Object3D, index: number) => void, range = Infinity) {
   const geometry = new THREE.IcosahedronGeometry(1, 1)
   const pos = geometry.getAttribute('position')
   for (let i = 0; i < pos.count; i++) {
@@ -417,5 +480,6 @@ export function boulders(ctx: SetPiece, count: number, material: THREE.Material,
     stones.setMatrixAt(i, o.matrix)
   }
   ctx.scene.add(stones)
+  ctx.scenery.include(stones,0,range)
   return stones
 }

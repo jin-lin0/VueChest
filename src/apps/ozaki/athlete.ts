@@ -11,6 +11,7 @@ import { canopy } from './canopy'
 import { brakePull } from './parachute'
 import { harness } from './harness'
 import { wingFabric } from './wingFabric'
+import { railRoll, railWrist, surfGrip } from './surfGrip'
 
 const ember = 0xe73b0b, amber = 0xffa716, ivory = 0xeee9d8
 const suit = 0x162639, carbon = 0x0a121e
@@ -106,7 +107,8 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
   const { stage } = ctx
   const wing = stage === 4, surf = stage === 3, ski = stage === 5
   const freefall = stage === 1 || stage === 2
-  const { root, spine, hips, head, limbs } = athleteBody(ctx)
+  const { root, spine, hips, head, limbs, grip: closeHands } = athleteBody(ctx)
+  const holdRail = surf ? surfGrip(root.getObjectByName('suit') as THREE.SkinnedMesh,ctx.lowPower) : null
   const unpack = freefall || wing || ski ? harness(ctx,spine) : undefined
   const sides = limbs.map(({side,arm,leg}) => {
     const gear = ski ? skiEquipment(root,side) : null
@@ -137,6 +139,7 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
     const twist = surf ? THREE.MathUtils.degToRad(run.rotation) : 0
     // 冲浪板顺着浪壁侧倾，脚踝贴板，髋部向坡上移动。躯干以重力方向为参照配平。
     if (surf) {
+      holdRail!(crouch)
       contact.copy(up).applyQuaternion(counter.copy(root.parent!.quaternion).invert())
       counter.setFromUnitVectors(up,contact)
       counter.slerp(orientation.identity(),.12+.5*crouch)
@@ -163,18 +166,20 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
     const rolling = freefall ? THREE.MathUtils.smoothstep(run.tuck,0,1) : 0
     const lead = rolling*THREE.MathUtils.clamp(run.spin/barrelRoll.rate,-1,1)
     const bend = ski ? THREE.MathUtils.lerp(.55+strain*.18+compression*.42,1.23,grab)
-      : surf ? THREE.MathUtils.lerp(.39+.36*compression,1.14,crouch) : .072+1.64*sink+.21*pullFront
+      : surf ? THREE.MathUtils.lerp(.39+.36*compression,1.43,crouch) : .072+1.64*sink+.21*pullFront
     if (freefall) root.position.y = hipHeight
     if (ski || surf) {
-      root.position.set(turn*(ski ? .216 : .143), (ski ? .818 : .78) - .148*compression - .074*strain + breath*.44,
+      root.position.set(ski ? turn*.216 : 0, (ski ? .818 : .78) - .148*compression - .074*strain + breath*.44,
         ski ? .156+.04*compression : .016)
       if (surf) {
         const lateral = contact.x
-        root.position.x += lateral*.405
         root.position.y -= lateral*lateral*.088
+        // 屈膝时髋部坐向脚跟，避免后膝越过脚尖太远。浪壁越陡，重心越靠向高侧。
+        root.position.x = Math.max(.13+.54*(.56-root.position.y),
+          .048+.11*turn+.35*lateral+.075*compression)
         root.position.z += contact.z*.11
-        root.position.lerp(contact.set(.016,.517,.063),aerial)
-        root.position.lerp(contact.set(.012+.032*turn+.16*lateral,.422,.115),crouch)
+        root.position.lerp(contact.set(.132,.538,.063),aerial)
+        root.position.lerp(contact.set(.158+.012*turn+.046*lateral,.468,.072),crouch)
       }
       if (grab) root.position.lerp(contact.set(.046,.488,.188),grab)
     }
@@ -184,6 +189,10 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
     // 抱板时右肩下沉，双膝一起让向左侧，给右上臂留出空间。
     if (grab) torso.premultiply(orientation.setFromAxisAngle(forward,.27*grab))
     if (freefall) {
+      // 抽伞时右手先扣住把手，提带受力后双手握紧，落地卸力再松开。
+      const holding = THREE.MathUtils.smoothstep(run.pitch,.54,.92)*(1-settle)
+      const curl = .08+.92*Math.max(holding,.42*rolling)
+      closeHands!(curl,Math.max(curl,pull))
       // 肩先带动，髋部略滞后。收紧的腿和上臂减小滚转惯量。
       hips.rotation.y -= .13*lead
       torso.multiply(orientation.setFromAxisAngle(poleY,.16*lead))
@@ -208,7 +217,7 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
         poleAxis.set(turn*.35*(1-grab)+s*.135-.14*grab,0,-1)
       } else if (surf) {
         target.set(-root.position.x,.166-root.position.y,-.32*s-root.position.z)
-        poleAxis.set(-.87,.1,-.17-s*.65)
+        poleAxis.set(-.87,.11,s<0 ? .32 : -.84)
       } else if (freefall) {
         target.set(s*(.33-.185*open),-.687-.116*open-.045*run.flare,.252-.517*open+s*air+.114*run.flare)
         target.lerp(contact.set(s*.148,-.828,.092-.067*s*lead),rolling)
@@ -248,7 +257,9 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
           // 后手先绕过膝盖，再向下扣住板沿。向浪壁侧压时仍给腋下留出空间。
           const sweep = 4*crouch*(1-crouch)
           target.x -= .26*Math.max(0,turn)
-          target.lerp(contact.set(-.332-.046*Math.sqrt(1-crouch),.142,-.046).sub(root.position),crouch)
+          target.lerp(contact.copy(railWrist).sub(root.position),crouch)
+          // 手指先从圆边下方抽出，掌心再上提。
+          target.x -= .084*crouch*Math.sqrt(1-crouch)
           target.z -= (.21-.16*aerial)*sweep
           target.x -= .12*sweep
           target.y += .039*sweep
@@ -276,9 +287,9 @@ export function athlete(ctx: SetPiece, skis?: ReturnType<typeof skiContact>) {
       }
       arm.solve(chest,torso,target,poleAxis)
       if (surf && s < 0) {
-        arm.orient(orientation.setFromEuler(euler.set(0,.5*(1-crouch),.36+1.07*crouch)))
-        // 腾空时手掌顺着前臂配平，压住板沿时才固定腕部朝向。
-        arm.end.quaternion.slerp(orientation.identity(),.56*aerial*(1-crouch))
+        arm.orient(orientation.setFromEuler(euler.set(0,.5*(1-crouch),THREE.MathUtils.lerp(.36,railRoll,crouch))))
+        // 平衡时手掌顺着前臂，扣板前再固定腕部朝向。
+        arm.end.quaternion.slerp(orientation.identity(),(.24+.32*aerial)*(1-crouch))
       }
       if (freefall) {
         orientation.setFromAxisAngle(contact.set(0,0,1),s*(open+rolling)*Math.PI/2)

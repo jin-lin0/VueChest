@@ -1,51 +1,69 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef, useId, watch } from 'vue'
 import {
-  ArrowRight, ChevronLeft, Flag, Kayak, MountainSnow, Pause,
+  ArrowRight, Check, ChevronLeft, Crosshair, Flag, Kayak, MountainSnow, Pause,
   Play, RotateCcw, Shield, Timer, Trophy, Volume2, VolumeX, Waves, Wind, Snowflake, Mountain, Cloud, Sunrise, X, Compass,
 } from '@lucide/vue'
 import { useMediaQuery } from '@/composables/useMediaQuery'
 import Modal from '@/components/common/Modal.vue'
 import Leaderboard from '../game-center/Leaderboard.vue'
-import { curl, waveEnergy } from './surf'
 import TouchControls from './TouchControls.vue'
 import { InputBuffer, type Stick } from './controls'
 import { RiverAudio } from './audio'
 import {
-  formatTime, maxHull, rapids, Run, stages, type Direction,
+  formatTime, maxHull, Run, stages, type Direction,
 } from './course'
 import { actions, instrument, units } from './instruments'
+import { drills } from './drills'
 import { advance } from './journey'
-import type { OzakiProgress, ScoredResult } from '../game-center/profile'
+import { DEFAULT_GAME_PROFILE, type OzakiProgress, type ScoredResult } from '../game-center/profile'
 import { approach, feats, mantleTime, riskLines, type Stage } from './routes'
 import { BoatMotion } from './motion'
 import { River3DRenderer } from './river3d'
 
 defineOptions({ name: 'OzakiRapids' })
 
-const props = defineProps<{ best: number; progress: OzakiProgress; scores?: ScoredResult[]; startSurf?: boolean }>()
-const emit = defineEmits<{ finish: [run: Run]; practiceFinish: [run: Run]; exit: [] }>()
+const props = defineProps<{ best: number; progress: OzakiProgress; scores?: ScoredResult[]; startSurf?: boolean; fromStart?: boolean }>()
+const emit = defineEmits<{ finish: [run: Run, mode?: 'restart']; practiceFinish: [run: Run]; exit: [] }>()
 const canvas = ref<HTMLCanvasElement>()
-const checkpoint = shallowRef(props.progress)
+const startingOver = ref(props.fromStart && props.progress.completed > 0)
+const confirmingRestart = ref(false)
+const restartMessage = useId()
+const progress = computed(() => startingOver.value ? DEFAULT_GAME_PROFILE.ozaki : props.progress)
+const checkpoint = shallowRef(progress.value)
 const run = shallowRef(new Run(props.startSurf ? 3 : checkpoint.value.completed as Stage))
-const practice = ref(!!props.startSurf)
+type Mode = 'journey' | 'practice' | 'drill'
+const mode = ref<Mode>(props.startSurf ? 'practice' : 'journey')
+let fromSurfShortcut = props.startSurf
+const practice = computed(() => mode.value !== 'journey')
+const drill = computed(() => run.value.drill && drills[run.value.stage])
+const cleared = ref(new Set<number>())
+const slow = ref(false)
+const resumeIn = ref(0)
 const rankings = ref(false)
-const choosing = ref(false)
+const choosing = ref<Exclude<Mode, 'journey'>>()
 const chapter = computed(() => run.value.chapter)
 const won = computed(() => run.value.phase === 'won')
+const finishedCourse = computed(() => won.value && run.value.remaining <= 0)
 const last = computed(() => run.value.stage === stages.length - 1)
 const touchControls = useMediaQuery('(any-pointer: coarse), (max-width: 760px)')
 const portrait = useMediaQuery('(orientation: portrait)')
 const hud = computed(() => instrument(run.value, touchControls.value))
 const icons = [Kayak, Cloud, Mountain, Waves, Wind, Snowflake, Mountain, Sunrise]
 const title = computed(() => {
-  if (ready.value) return chapter.value.title
+  if (ready.value) return drill.value?.title ?? chapter.value.title
   if (paused.value) return '已暂停'
   if (!won.value) return run.value.failure
+  if (drill.value) return '技巧达成'
   if (practice.value) return '试练成功'
   return last.value ? '八项完成' : '挑战成功'
 })
 const launchText = computed(() => {
+  if (drill.value) {
+    if (ready.value) return '开始挑战'
+    if (paused.value) return '继续挑战'
+    return won.value ? '再练一次' : '重试技巧'
+  }
   if (ready.value || paused.value) return (paused.value ? '继续' : '开始') + actions[run.value.stage]
   if (!won.value) return '重试本关'
   if (practice.value) return '再练一次'
@@ -60,7 +78,7 @@ const paused = computed(() => run.value.phase === 'paused')
 const cumulative = computed(() => {
   if (practice.value) return null
   if (won.value) return advance(checkpoint.value, run.value)
-  return ready.value && props.progress.completed ? props.progress : null
+  return ready.value && progress.value.completed ? progress.value : null
 })
 const buttons = [
   ['ArrowLeft', '←'], ['ArrowRight', '→'], ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['Space', '空格'],
@@ -80,6 +98,7 @@ let previous: number | undefined
 let lastHud = 0
 let remainder = 0
 let elapsed = 0
+let startTime: number | undefined
 let endingUntil = 0
 let reducedMotion = false
 
@@ -134,17 +153,28 @@ function frame(now: number) {
   }
   const delta = previous === undefined ? 0 : Math.min((now - previous) / 1000, 0.1)
   previous = now
-  elapsed += delta
   const current = run.value
+  // 慢练只拉长真实时间，物理仍以 60 Hz 步进。输入边界换算回事件使用的墙钟时间。
+  const rate = current.drill && slow.value && current.phase === 'running' ? .5 : 1
+  if (resumeIn.value > 0) {
+    resumeIn.value = Math.max(0, resumeIn.value - delta)
+    // 丢弃倒数期间已松开的短按，只保留仍按住的动作。
+    inputs.sample(now)
+    animation = requestAnimationFrame(frame)
+    return
+  }
+  elapsed += delta * rate
   if (current.phase === 'running') {
-    remainder += delta
+    remainder += delta * rate
     while (remainder >= step - epsilon && current.phase === 'running') {
       // 按每一步结束的时刻取输入。落在边界上的变化从下一步生效。
-      const end = now - (remainder - step) * 1000
+      const end = now - (remainder - step) * 1000 / rate
       const sample = inputs.sample(end - epsilon * 1000)
       motion.capture(current)
+      const before = current.drill?.completed ?? 0
       const effect = current.step(step, sample.keys, sample.stick)
-      if (effect) audio.effect(effect)
+      const advanced = (current.drill?.completed ?? 0)>before
+      if (effect || advanced || current.landingTime===current.seconds) audio.effect(current,effect,advanced)
       remainder = Math.max(0, remainder - step)
     }
     if (now - lastHud >= 1000 / 30 || current.phase !== 'running') {
@@ -152,19 +182,23 @@ function frame(now: number) {
       lastHud = now
     }
     if (current.phase === 'running') {
-      audio.current(current.speed, current.stage === 0 ? rapids(current.meters)
-        : current.stage === 3 ? .37*waveEnergy(current.meters) + .58*curl(current.meters) +
-          .62*(1-current.charge) + .27*current.burst : Math.abs(current.lean) * 0.44)
+      audio.current(current)
     } else {
       clearInput()
-      audio.current(0, 0)
-      if (current.phase === 'won' && !reducedMotion) {
+      audio.quiet()
+      if (current.phase === 'won' && !current.remaining && !reducedMotion) {
         if (current.stage === 7) endingUntil = elapsed + 2.25
         if (current.stage === 6) endingUntil = elapsed + mantleTime
         if (current.stage === 1 || current.stage === 2) endingUntil = elapsed + approach.settle
       }
-      if (!practice.value) emit('finish', current)
-      else if (current.phase === 'won') emit('practiceFinish', current)
+      if (current.drill) {
+        if (current.phase === 'won') cleared.value.add(current.stage)
+      } else if (practice.value) {
+        if (current.phase === 'won') emit('practiceFinish', current)
+      } else if (startingOver.value && current.phase === 'won') {
+        emit('finish', current, 'restart')
+        startingOver.value = false
+      } else emit('finish', current)
     }
   }
   draw(delta)
@@ -179,7 +213,7 @@ async function prepare() {
   cancelAnimationFrame(animation)
   loading.value = true
   try {
-    await current.prepareStage(run.value.stage,reducedMotion)
+    await current.prepareStage(run.value.stage,reducedMotion,run.value)
     if (current !== renderer) return
     loading.value = false
     refreshIdle()
@@ -192,33 +226,59 @@ async function prepare() {
 
 function back() {
   if (unavailable.value || loading.value) emit('exit')
-  else if (choosing.value) choosing.value = false
-  else if (practice.value && !props.startSurf) select(props.progress.completed, false)
+  else if (choosing.value) choosing.value = undefined
+  else if (drill.value && fromSurfShortcut) select(3, 'practice')
+  else if (practice.value && !fromSurfShortcut) select(progress.value.completed, 'journey')
   else emit('exit')
 }
 
-function select(index: number, training: boolean) {
+function select(index: number, next: Mode) {
   if (playing.value || unavailable.value || loading.value) return
-  choosing.value = false
-  practice.value = training
-  checkpoint.value = props.progress
-  run.value = new Run(index as Stage)
+  choosing.value = undefined
+  if (next === 'journey') fromSurfShortcut = false
+  mode.value = next
+  checkpoint.value = progress.value
+  run.value = new Run(index as Stage, next === 'drill' ? 'drill' : 'course')
   clearInput()
+  resumeIn.value = 0
   elapsed = remainder = endingUntil = 0
+  startTime = undefined
   void prepare()
 }
 
-function start() {
+function resumeJourney() {
+  if (loading.value || unavailable.value || playing.value) return
+  startingOver.value = false
+  select(props.progress.completed, 'journey')
+}
+
+function retry() {
+  if (!drill.value) return select(run.value.stage, mode.value)
+  if (unavailable.value || loading.value || document.hidden) return
+  run.value = new Run(run.value.stage, 'drill')
+  start()
+}
+
+function start(confirmed = false) {
   if (document.hidden || unavailable.value || loading.value || playing.value || choosing.value) return
+  if (startingOver.value && ready.value && !practice.value && !confirmed) {
+    confirmingRestart.value = true
+    return
+  }
+  confirmingRestart.value = false
   if (won.value && !practice.value) {
-    select(last.value ? 0 : run.value.stage + 1, false)
+    select(last.value ? 0 : run.value.stage + 1, 'journey')
     return
   }
   cancelAnimationFrame(animation)
   const resuming = paused.value
-  if (!ready.value && !resuming) run.value = new Run(run.value.stage)
+  if (!ready.value && !resuming) run.value = new Run(run.value.stage, drill.value ? 'drill' : 'course')
+  resumeIn.value = resuming && drill.value ? 1 : 0
   run.value.start()
   if (!resuming) {
+    // 首次出发衔接准备画面的风浪，同关直接重试时回到相同的环境时间。
+    startTime ??= elapsed
+    elapsed = startTime
     endingUntil = 0
     remainder = 0
     motion.capture(run.value)
@@ -235,7 +295,7 @@ function pause() {
   clearInput()
   run.value.pause()
   triggerRef(run)
-  audio.current(0, 0)
+  audio.quiet(true)
 }
 
 function enableSound() {
@@ -254,10 +314,10 @@ function toggleSound() {
 }
 
 function keyDown(event: KeyboardEvent) {
-  if (rankings.value || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+  if (rankings.value || confirmingRestart.value || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
   if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return
   if (choosing.value) {
-    if (event.key === 'Escape') choosing.value = false
+    if (event.key === 'Escape') choosing.value = undefined
     return
   }
   const code = event.key === ' ' ? 'Space' : event.key
@@ -354,7 +414,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="rapids" :class="[run.phase, { choosing, finale: (last || run.stage === 6) && won, landing: won && (run.stage === 1 || run.stage === 2) }]">
+  <div class="rapids" :class="[run.phase, { choosing, drilling: drill, finale: (last || run.stage === 6) && finishedCourse, landing: finishedCourse && (run.stage === 1 || run.stage === 2) }]">
     <canvas ref="canvas" :aria-label="chapter.sport + '赛道'" />
     <header>
       <template v-if="!playing">
@@ -362,8 +422,13 @@ onBeforeUnmount(() => {
           <ChevronLeft />
         </button>
         <strong class="brand"><MountainSnow />尾崎八项</strong>
-        <button v-if="!choosing" class="rank-button" @click="rankings = true"><Trophy :size="17" />排行榜</button>
+        <button v-if="!choosing && !drill" class="rank-button" @click="rankings = true"><Trophy :size="17" />排行榜</button>
       </template>
+      <div v-else-if="drill && run.drill" class="status">
+        <span role="status"><Crosshair :size="17" />{{ run.drill.completed + 1 }}/{{ drill.steps.length }} {{ drill.steps[run.drill.completed] }}</span>
+        <span v-if="slow">½×</span>
+        <span v-else>{{ formatTime(run.seconds) }}</span>
+      </div>
       <div v-else class="status">
         <div v-if="run.stage === 0 || run.stage === 5" class="hull" :aria-label="(run.stage ? '防护' : '艇身耐久') + ' ' + run.hull + ' / ' + maxHull" role="img">
           <Shield :size="18" />
@@ -388,11 +453,23 @@ onBeforeUnmount(() => {
     <Modal v-model:open="rankings" dark title="本机排行榜" :icon="Trophy">
       <Leaderboard :scores="scores ?? []" :initial="!practice && last && won ? 'ozaki' : run.stage+1" />
     </Modal>
+    <Modal v-model:open="confirmingRestart" dark title="重新连闯？" :icon="RotateCcw"
+      role="alertdialog" :described-by="restartMessage" :width="400">
+      <p :id="restartMessage">通过第一项后，将替换当前第 {{ props.progress.completed + 1 }} 项的进度。</p>
+      <template #footer>
+        <button class="vc-modal-action" autofocus @click="confirmingRestart = false">取消</button>
+        <button class="vc-modal-action danger" @click="start(true)">开始漂流</button>
+      </template>
+    </Modal>
     <p v-if="unavailable" role="alert">无法加载赛道</p>
     <template v-else-if="playing">
       <div class="progress">
         <span>{{ hud.distance }}</span>
-        <div class="track" role="progressbar" aria-label="赛程" :aria-valuenow="Math.round(hud.progress * 100)">
+        <div v-if="drill && run.drill" class="step-track" role="progressbar" aria-label="已完成动作"
+          :aria-valuenow="run.drill.completed" :aria-valuemax="drill.steps.length">
+          <i v-for="(item, i) in drill.steps" :key="item" :class="{ done: i < run.drill.completed, current: i === run.drill.completed }" />
+        </div>
+        <div v-else class="track" role="progressbar" aria-label="赛程" :aria-valuenow="Math.round(hud.progress * 100)">
           <div :style="{ transform: 'scaleX(' + hud.progress + ')' }" />
           <i v-for="gate in chapter.marks" :key="gate.at" :class="{ behind: gate.at <= run.meters }"
             :style="{ left: gate.at / chapter.length * 100 + '%' }" />
@@ -401,7 +478,8 @@ onBeforeUnmount(() => {
         <span>{{ hud.speed }}</span>
       </div>
       <div v-if="run.immunity > 1.25" class="impact" />
-      <strong v-if="run.bonusTime > 0" class="bonus">
+      <strong v-if="resumeIn > 0" class="bonus">{{ resumeIn.toFixed(1) }} s</strong>
+      <strong v-else-if="!drill && run.bonusTime > 0" class="bonus">
         <Flag v-if="!run.bonusLabel" /><span v-else>{{ run.bonusLabel }}</span>
         <span class="points">
           +{{ run.bonusValue }}
@@ -427,23 +505,29 @@ onBeforeUnmount(() => {
       />
     </template>
 
-    <section v-else-if="choosing" class="itinerary" aria-label="单项试练">
+    <section v-else-if="choosing" class="itinerary" :aria-label="choosing === 'drill' ? '技巧挑战' : '单项试练'">
       <div class="roster-title">
-        <h2>单项试练</h2>
-        <button aria-label="关闭" @click="choosing = false"><X /></button>
+        <h2>{{ choosing === 'drill' ? '技巧挑战' : '单项试练' }}</h2>
+        <span v-if="choosing === 'drill'" class="met">{{ cleared.size }} / {{ drills.length }}</span>
+        <button aria-label="关闭" @click="choosing = undefined"><X /></button>
       </div>
       <div class="roster">
-        <button v-for="(item, index) in stages" :key="item.title" :aria-current="index === run.stage ? 'step' : undefined" @click="select(index, true)">
+        <button v-for="(item, index) in stages" :key="item.title" :aria-current="index === run.stage ? 'step' : undefined" @click="select(index, choosing)">
           <b>0{{ index + 1 }}</b>
-          <span>{{ item.title }}<small>{{ item.sport }}</small></span>
-          <component :is="icons[index]" :size="22" />
+          <span>{{ choosing === 'drill' ? drills[index].title : item.title }}<small>{{ item.sport }}</small></span>
+          <Check v-if="choosing === 'drill' && cleared.has(index)" :size="22" aria-label="已达成" class="cleared" />
+          <component :is="icons[index]" v-else :size="22" />
         </button>
       </div>
-      <button class="secondary" @click="select(progress.completed, false)">返回八项挑战</button>
+      <button class="secondary" @click="select(progress.completed, 'journey')">返回八项挑战</button>
     </section>
 
     <section v-else class="briefing">
-      <div class="chapter">
+      <div v-if="drill" class="chapter">
+        <b>0{{ run.stage + 1 }}</b> {{ chapter.sport }}
+        <span class="training">{{ ready ? '技巧挑战' : drill.title }}</span>
+      </div>
+      <div v-else class="chapter">
         <b>0{{ run.stage + 1 }}</b> / 0{{ stages.length }}
         <i v-for="(item, index) in stages" :key="item.title"
           :class="{ current: index === run.stage, done: !practice && index < (cumulative?.completed ?? progress.completed) }" />
@@ -451,7 +535,13 @@ onBeforeUnmount(() => {
         <span v-if="practice" class="training">试练</span>
       </div>
       <h1><Pause v-if="paused" fill="currentColor" />{{ title }}</h1>
-      <div v-if="ready" class="course">
+      <ol v-if="drill && run.drill" class="steps" aria-label="挑战动作">
+        <li v-for="(item, i) in drill.steps" :key="item" :aria-current="i === run.drill.completed ? 'step' : undefined"
+          :class="{ met: i < run.drill.completed }">
+          <Check v-if="i < run.drill.completed" :size="16" aria-label="完成" /><b v-else>{{ i + 1 }}</b>{{ item }}
+        </li>
+      </ol>
+      <div v-else-if="ready" class="course">
         <span>
           <component :is="icons[run.stage]" :size="20" />{{ chapter.sport }}
           <b v-if="run.stage !== 6">{{ chapter.length }} m</b>
@@ -464,10 +554,10 @@ onBeforeUnmount(() => {
         <div><dt>用时</dt><dd>{{ formatTime(run.seconds) }}</dd></div>
         <div><dt>得分</dt><dd>{{ run.score }}</dd></div>
       </dl>
-      <p v-if="won && run.bonusTime > 0 && run.bonusLabel" class="record feat">
+      <p v-if="!drill && won && run.bonusTime > 0 && run.bonusLabel" class="record feat">
         {{ run.bonusLabel }} +{{ run.bonusValue }}
       </p>
-      <p v-if="ready || run.stylePoints" class="record feat">
+      <p v-if="!drill && (ready || run.stylePoints)" class="record feat">
         <Trophy :size="16" /><template v-if="ready">{{ feats[run.stage] }} · +300</template>
         <template v-else>技巧 +{{ run.stylePoints }} · {{ run.bestStreak }} 连</template>
         <template v-if="ready && riskLines[run.stage].length"> · 险线 +450</template>
@@ -475,6 +565,9 @@ onBeforeUnmount(() => {
         <template v-if="!ready && run.links"> · 连招 {{ run.links }}</template>
       </p>
       <div class="commands">
+        <button v-if="drill" class="slow" :aria-pressed="slow" @click="slow = !slow">
+          <Timer :size="16" />半速练习<i />
+        </button>
         <div v-if="cumulative || !practice && Number.isFinite(best)" class="scores">
           <p v-if="cumulative" class="record">
             八项累计 {{ formatTime(cumulative.seconds) }} · {{ cumulative.score }} 分
@@ -482,17 +575,21 @@ onBeforeUnmount(() => {
           <p v-if="Number.isFinite(best)" class="record"><Trophy :size="16" />八项最佳 {{ formatTime(best) }}</p>
         </div>
         <div class="options">
-          <button class="launch" :disabled="loading" :aria-busy="loading" @click="start">
+          <button class="launch" :disabled="loading" :aria-busy="loading" @click="start()">
             <Play v-if="ready || paused || won" :size="18" fill="currentColor" /><RotateCcw v-else :size="18" />
             {{ loading ? '准备中' : launchText }} <ArrowRight :size="20" />
           </button>
-          <button v-if="!paused" class="secondary practice" :disabled="loading" @click="choosing = true"><Compass :size="18" />单项试练</button>
-          <button v-else class="secondary" @click="select(run.stage, practice)"><RotateCcw :size="17" />重试本关</button>
+          <button v-if="startingOver && !practice && !paused" class="secondary resume" :disabled="loading" @click="resumeJourney">
+            继续第 {{ props.progress.completed + 1 }} 项<ArrowRight :size="16" />
+          </button>
+          <button v-if="paused" class="secondary retry" :disabled="loading" @click="retry"><RotateCcw :size="17" />{{ drill ? '重试技巧' : '重试本关' }}</button>
+          <button v-if="!paused && !drill" class="secondary practice" :disabled="loading" @click="choosing = 'practice'"><Compass :size="18" />单项试练</button>
+          <button v-if="!paused || drill" class="secondary drills" :disabled="loading" @click="choosing = 'drill'"><Crosshair :size="18" />{{ drill ? '技巧列表' : '技巧挑战' }}</button>
         </div>
         <div v-if="!touchControls && (ready || paused)" class="bindings">
           <span><kbd>←</kbd><kbd>→</kbd> {{ run.stage === 6 ? '横移' : '转向' }}</span>
           <span v-for="[direction, label] in directions.slice(2)" :key="direction">
-            <kbd>{{ label }}</kbd> {{ chapter.controls.labels[direction] }}
+            <kbd>{{ label }}</kbd> {{ drill?.keys[direction] ?? chapter.controls.labels[direction] }}
           </span>
           <span><kbd>Esc</kbd> {{ paused ? '继续' : '暂停' }}</span>
         </div>
@@ -572,7 +669,7 @@ header {
 }
 .brand { letter-spacing: .16em; text-shadow: 0 2px 6px #041724ae; }
 .brand svg, .scores svg, .status svg, .course svg, .chapter b, .feat, h1 svg { color: var(--gold); }
-button {
+button:where(:not(.vc-modal-action)) {
   justify-content: center;
   width: 44px;
   height: 44px;
@@ -588,7 +685,7 @@ button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
 button:active { transform: scale(.96); }
 button:disabled { cursor: wait; opacity: .7; }
 @media (hover: hover) {
-  button:enabled:hover { border-color: var(--gold); background-color: #143a4c; }
+  button:where(:not(.vc-modal-action)):enabled:hover { border-color: var(--gold); background-color: #143a4c; }
   .launch:enabled:hover svg:last-child { transform: translateX(4px); }
 }
 .sound { margin-left: auto; }
@@ -680,6 +777,42 @@ dl div:last-child dd { color: var(--gold); }
   font-size: var(--font-size-meta);
 }
 .options { gap: 14px; }
+.step-track, .steps, .steps li { display: flex; align-items: center; gap: 6px; }
+.step-track { flex: 1; }
+.step-track i { height: 5px; flex: 1; border-radius: 3px; background: var(--rim); }
+.step-track .current { background: var(--gold); }
+.step-track .done { background: var(--mint); }
+.steps {
+  padding: 0;
+  margin: 0;
+  flex-wrap: wrap;
+  gap: clamp(8px, 2vw, 22px);
+  font-weight: 700;
+  color: #cadae5;
+}
+.steps [aria-current] { color: var(--gold); }
+.lost .steps [aria-current] { color: #ff9978; }
+.steps b {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid;
+  width: 1.55em;
+  height: 1.55em;
+  font-size: var(--font-size-meta);
+}
+.slow {
+  border-radius: 20px;
+  padding: 0 12px;
+  margin-bottom: 12px;
+  width: auto;
+  height: 40px;
+  font-weight: 700;
+}
+.slow i { width: 27px; padding: 2px; background: var(--rim); border-radius: 10px; }
+.slow i::before { content: ''; display: block; width: 12px; height: 12px; background: currentColor; border-radius: 50%; }
+.slow[aria-pressed=true] { color: var(--mint); border-color: currentColor; }
+.slow[aria-pressed=true] i::before { margin-left: auto; }
 .launch {
   width: clamp(212px, 19vw, 276px);
   height: clamp(48px, 7vh, 64px);
@@ -842,6 +975,7 @@ kbd {
 .itinerary { gap: 18px; }
 .roster, .roster-title { width: min(100%, 650px); }
 .roster-title { display: flex; align-items: center; justify-content: space-between; }
+.roster-title .met { margin: 0 auto 0 12px; font-weight: 750; }
 h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
 .roster { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .roster button {
@@ -855,7 +989,10 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
 .roster b { color: var(--gold); font-size: var(--font-size-heading); font-style: italic; }
 .roster small { display: block; color: #abd1dc; font-size: var(--font-size-meta); margin-top: 3px; }
 .roster svg { margin-left: auto; color: #d2edf5; }
+.roster svg.cleared { display: block; color: var(--mint); }
 @media (max-width: 960px), (orientation: portrait) {
+  .options:has(.resume) { display: grid; grid-template-columns: 1fr 1fr; }
+  .options:has(.resume) .launch { grid-column: auto; width: 100%; }
   .course { flex-direction: column; align-items: inherit; font-size: var(--font-size-body); }
   .course span + span { padding: 0; border: 0; }
   .bindings { gap: 8px; }
@@ -874,10 +1011,11 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
   h1 { font-size: clamp(38px, min(12.6vw, 8.5vh), 88px); }
   .lost h1 { font-size: clamp(32px, 10vw, 76px); }
   .commands { margin-top: auto; padding-top: 16px; }
-  .options, .scores, .bindings { justify-content: center; }
+  .slow { margin-inline: auto; }
+  .options, .scores, .bindings, .steps { justify-content: center; }
   .briefing .feat { justify-content: center; }
 }
-@media (max-width: 560px) {
+@media (max-width: 600px) {
   .rapids { --edge: 14px; }
   header { gap: 8px; font-size: var(--font-size-control); }
   .status { padding-inline: 9px; }
@@ -888,6 +1026,9 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
   .progress span:last-child { min-width: 4.6em; }
   .commands { width: 100%; }
   .options { gap: 10px; }
+  .options:has(> :nth-child(3)) { display: grid; grid-template-columns: 1fr 1fr; }
+  .options:has(> :nth-child(3):last-child) .launch { grid-column: 1 / -1; width: 100%; }
+  .steps { font-size: var(--font-size-control); }
   .launch { width: min(56vw, 222px); padding-inline: 12px; letter-spacing: .02em; gap: 6px; }
   .secondary { padding-inline: 12px; gap: 4px; white-space: nowrap; }
   .roster { gap: 8px; }
@@ -911,6 +1052,8 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
   h1 { margin-block: 6px 10px; }
 }
 @media (max-width: 350px) {
+  .steps { font-size: var(--font-size-meta); }
+  .steps li { gap: 3px; }
   .rank-button svg { display: none; }
   .status { padding-inline: 6px; font-size: var(--font-size-meta); }
   .status > * + * { margin-left: 6px; padding-left: 6px; }
@@ -941,6 +1084,7 @@ h2 { margin: 0; font-size: var(--font-size-heading); letter-spacing: .1em; }
   .bindings { display: none; }
   .briefing .feat { margin-top: 4px; }
   .commands { margin-top: 14px; }
+  .slow { height: 34px; margin-bottom: 8px; }
   .scores { margin-bottom: 8px; }
   .progress { margin-top: 0; }
   .instruments { top: calc(var(--top) + 80px); gap: 2px; }

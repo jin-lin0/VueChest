@@ -60,9 +60,21 @@ export function riskMarkers(scene: THREE.Scene, stage: Stage, time: THREE.IUnifo
       pennant(parts,s,edge,base,at)
     }
   }
-  const markers = parts.mesh(riskMaterial(time,fall ? 360 : stage === 4 ? 310 : 129,!!height))
+  const range = fall ? 360 : stage === 4 ? 310 : 129
+  const markers = parts.mesh(riskMaterial(time,range,!!height))
   markers.name = 'risk-line'
   scene.add(markers)
+  // 金环按里程有序。为跟拍镜头的后移保留余量，跳过着色器整环丢弃的区间。
+  const lines = riskLines[stage]
+  const stride = markers.geometry.index!.count/lines.length
+  return (meters: number) => {
+    let first = 0
+    while (first<lines.length && lines[first].at<meters-38) first++
+    let end = first
+    while (end<lines.length && lines[end].at<meters+range+38) end++
+    markers.visible = end>first
+    markers.geometry.setDrawRange(first*stride,(end-first)*stride)
+  }
 }
 
 function riskMaterial(time: THREE.IUniform<number>, range: number, flags: boolean) {

@@ -101,6 +101,8 @@ function gateMesh(ctx: SetPiece) {
   const flags = new THREE.InstancedMesh(parts.mesh(material).geometry,material,gates.length*2)
   flags.name = 'ski-gates'
   flags.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  // 整批会随里程前移，不能复用 Three.js 首帧缓存的包围球。
+  flags.frustumCulled = false
   ctx.scene.add(flags)
   return flags
 }
@@ -120,23 +122,28 @@ export function skiGates(ctx: SetPiece) {
 
   function plant(surface: SnowSurface) {
     const posts = gates.flatMap((mark,i) => [-1,1].map((side,j) => {
-      const index = 2*i+j
       const x = mark.x+side*(mark.radius+margin)
       const y = surface(x,mark.at)-buried
-      flags.setColorAt(index,tint.set(i>=stages[5].marks.length ? 0xffbe0c : i%2 ? 0x1262c2 : 0xef3411))
-      mount.position.set(x,y,-mark.at)
-      mount.rotation.set(0,j ? 0 : Math.PI,0)
-      mount.updateMatrix()
-      flags.setMatrixAt(index,mount.matrix)
-      return {mark,x,y,side,j,index,angle:0,hit:0,at:-1}
+      const color = i>=stages[5].marks.length ? 0xffbe0c : i%2 ? 0x1262c2 : 0xef3411
+      return {mark,x,y,side,j,color,index:-1,angle:0,hit:0,at:-1}
     }))
+    // 编译着色器前分配实例色。旗面在 174 米处完全融入雾色。
+    flags.setColorAt(0,tint)
+    flags.instanceColor!.setUsage(THREE.DynamicDrawUsage)
+    flags.count = 0
 
     return (run: RunPose,reduced: boolean) => {
       wind.value = reduced ? 0 : 1
       lane.w = 0
+      let count = 0
       for (const post of posts) {
-        const {mark,x,y,side,j,index} = post
+        const {mark,x,y,side,j} = post
         const ahead = mark.at-run.meters
+        if (ahead < -12 || ahead > 174) {
+          post.at = post.index = -1
+          continue
+        }
+        const index = count++
         const speed = Math.max(run.speed,1)
         // 在杆所在的截面预测肩和板尖的横向位置。越线后保留这次冲量，回正时不跟着人移动。
         let angle = 0
@@ -157,7 +164,12 @@ export function skiGates(ctx: SetPiece) {
           angle = post.hit*Math.exp(-9*age)*(reduced ? 1 : Math.cos(21*age))
         }
         if (Math.abs(angle)<.001) angle = 0
-        if (angle!==post.angle) {
+        if (index!==post.index || angle!==post.angle) {
+          if (index!==post.index) {
+            flags.setColorAt(index,tint.set(post.color))
+            flags.instanceColor!.needsUpdate = true
+            post.index = index
+          }
           mount.position.set(x,y,-mark.at)
           mount.rotation.set(0,j ? 0 : Math.PI,0)
           if (angle) {
@@ -179,6 +191,7 @@ export function skiGates(ctx: SetPiece) {
         const across = (m[k+1]+slope*m[k+2])/(sun.y+slope*sun.z)
         cast[j].set(m[k+4]-sun.x*along,m[k+6]-sun.z*along,m[k]-sun.x*across,m[k+2]-sun.z*across)
       }
+      flags.count = count
     }
   }
   return {plant}

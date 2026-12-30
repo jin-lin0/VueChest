@@ -46,6 +46,13 @@ function roll(run: Run, dt: number, side: number, action: boolean) {
   }
 }
 
+export function landingIssue(run: Run, miss: number, radius: number) {
+  if (run.flareAt<0) return '未拉平'
+  if (run.speed>=3.7) return '下沉过快'
+  if (Math.hypot(run.drift,run.vertical)>=2.6) return '横移过快'
+  if (miss>=radius*.5) return '偏离靶心'
+}
+
 // 下落时的横向平面使用 X 和 -Z。开伞先充气，再由增大的迎风面积产生阻力。
 export function descend(run: Run, dt: number, side: number, up: number, action: boolean): Effect | undefined {
   const stage = run.stage
@@ -125,10 +132,9 @@ export function descend(run: Run, dt: number, side: number, up: number, action: 
     if (miss > landing.radius) {
       return run.fail(dive ? '偏离深水区' : '偏离着陆区')
     }
-    if (run.passed >= run.chapter.quota) {
+    if (run.drill || run.passed >= run.chapter.quota) {
       const late = !dive && run.deployHeight > 0 && run.deployHeight <= landings[stage].late
-      if (!dive && run.flareAt >= 0 && run.speed < 3.7 && miss < landing.radius*.5 &&
-          Math.hypot(run.drift,run.vertical) < 2.6) {
+      if (!dive && !landingIssue(run,miss,landing.radius)) {
         const precision = run.recovered && miss < landing.radius*approach.bull
         const spot = run.spot==='released' && run.stride===1 && Math.hypot(run.drift,run.vertical)<heelTarget.speed &&
           Math.hypot(run.x+heelTarget.x-landing.x,run.y-heelTarget.z-landing.y)<=heelTarget.radius

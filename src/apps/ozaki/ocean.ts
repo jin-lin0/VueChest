@@ -9,11 +9,13 @@ import { buoys } from './buoys'
 import { surfboard } from './surfboard'
 import { air, bedrock, boulders, crags, mesh, patch, type SetPiece, type View } from './outdoors'
 import { clamp, foamLine, riskLines, stages } from './routes'
+import { spindrift } from './spindrift'
 import { boardTrail, trailShader } from './boardTrail'
-import { breakerProfile, curl, shoulderHeight, surface, surfBurst, waveEnergy, waveHeight, windWaves } from './surf'
+import { breakerProfile, curl, shoulderHeight, surface, surfBurst, waveHeight, windWaves } from './surf'
 import { edgeSpray } from './wake'
 import { immersion, swimPath } from './immersion'
 import { castShadow } from './shadow'
+import { poolLevel, shoreMap, shoreSpan } from './shore'
 import { basinSampler, entrySplash, poolColumns } from './splash'
 import { riskMarkers } from './risk'
 
@@ -45,6 +47,7 @@ function breakers(ctx: SetPiece, surf: boolean) {
         #ifdef SURF
           vFlow = flow;
           vec2 slope = .068*vec2(.42,.75)*cos(a) + .044*vec2(.57,-.31)*cos(b);
+          float waveTime = uTime;
           ${windWaves}
           vN = normalize(normal-vec3(slope.x,0.,slope.y)*normal.y);
           // 浪唇向外抛出，薄水帘沿切线破碎。可滑行区域只叠加与板底相同的行波。
@@ -63,10 +66,14 @@ function breakers(ctx: SetPiece, surf: boolean) {
     fragmentShader: /* glsl */`
       uniform sampler2D uWater;
       uniform vec3 uDeck;
+      #if defined(POOL) || defined(SURF)
+        uniform sampler2D uFoam;
+      #endif
       #ifdef POOL
         uniform vec4 uSplash;
         uniform vec2 uFalls[2];
         uniform float uSurfaceDistance;
+        uniform sampler2D uShore;
       #endif
       varying vec3 vP;
       varying vec3 vN;
@@ -122,6 +129,17 @@ function breakers(ctx: SetPiece, surf: boolean) {
         vec3 color = body*light + vec3(.03,.18,.16)*pow(max(dot(ray,uSun),0.),4.)*crest;
         color = mix(color,sky*(.65+.35*light),fresnel*.91) + vec3(4.2,2.6,1.05)*glitter;
         float streak = .46*a.b + .32*b.b + .22*c.b;
+        #if defined(POOL) || defined(SURF)
+          vec2 advection = p*vec2(.17,.24)+.12*(b.rg-.5);
+          #ifdef SURF
+            advection.y -= uTime*.19;
+          #else
+            advection += vec2(.037,.095)*uTime;
+          #endif
+          vec3 cells = texture2D(uFoam,advection).rgb;
+          float nearFoam = 1.-smoothstep(8.,62.,length(vP-cameraPosition));
+          streak += nearFoam*(.23*(cells.g-.5)+.09*(cells.r-.5));
+        #endif
         float roil = smoothstep(.72,.97,streak + .62*vFoam);
         #ifdef POOL
           vec2 samplePoint = vP.xz+2.45*(a.rg-.5);
@@ -130,11 +148,26 @@ function breakers(ctx: SetPiece, surf: boolean) {
           float wave = sin(d*3.2-uTime*5.3+a.b*3.);
           roil = max(roil,smoothstep(.53,.94,streak+(.57+.13*wave)*white));
           color *= .73+.27*smoothstep(5.,16.,d);
+          float fan = (1.-smoothstep(1.4,7.7,d))*(.51+.49*wave);
+          roil = max(roil,fan*smoothstep(.28,.73,cells.g+.28*cells.r));
+          vec2 beach = vP.xz+.29*(a.rg-.5)+.12*(b.rg-.5);
+          float shore = texture2D(uShore,.5+beach/${shoreSpan}.).r;
+          float backwash = .5+.5*sin(shore*13.-uTime*3.6+3.4*a.b);
+          float pool = smoothstep(5.,21.,length(vP.xz-vec2(3.5,-8.)));
+          color *= mix(vec3(.46,.72,.86),vec3(1.),pool);
+          color += vec3(.018,.14,.095)*pool*(.38+.71*a.b);
+          color *= 1.-.62*shore;
+          float wash = shore*(.49+.19*backwash+.19*cells.g);
+          roil = max(roil,smoothstep(.69,1.06,streak+wash));
           float plume = 1.-smoothstep(.07,.24+max(0.,t)*2.1,radius);
           roil = max(roil,clamp(impact*(plume+.43*ring)*smoothstep(.14,.7,streak),0.,1.));
         #endif
         vec3 froth = mix(vec3(.19,.38,.49),vec3(1.82,1.59,1.24),streak*light + .22*crest);
         #ifdef SURF
+          // 薄水帘断成不规则的水舌，逆光从空隙透过，封筒的撞水带保持连续。
+          float fringe = smoothstep(.919,.998,lip)*(1.-.86*cover)*nearFoam;
+          float breakup = .41*rivulet.b+.32*cells.b+.27*c.b;
+          if (breakup < .56*fringe) discard;
           float back = pow(max(0.,dot(ray,uSun)),3.);
           float lace = smoothstep(.22,.95,.72*rivulet.b+.28*a.b);
           float shade = cover*(1.-.74*sheet);
@@ -142,12 +175,15 @@ function breakers(ctx: SetPiece, surf: boolean) {
           vec3 tint = mix(vec3(.003,.064,.105),vec3(.018,.32,.26),crest);
           vec3 transmit = vec3(.018,.56,.43)*(.22+1.25*back)*(.16+.84*lace);
           vec3 curtain = tint*(.46+.7*lace)+transmit+sky*(.035+.19*fresnel);
+          float edgeLight = fringe*(1.-smoothstep(.0,.125,breakup-.56*fringe));
+          curtain += vec3(.96,1.39,1.18)*edgeLight*(.35+back);
           color = mix(color,curtain,.82*sheet);
           color *= mix(vec3(1.),vec3(.18,.46,.63),shade);
           // 白沫集中在破碎边沿和撞水带。帘内只留随水流下坠的细丝。
           froth = mix(vec3(.11,.34,.45),vec3(1.39,1.56,1.53),.51*streak+.24*light+.16*crest);
           froth *= mix(vec3(1.),vec3(.34,.64,.78),shade);
-          float strands = smoothstep(.66,.96,.72*rivulet.b+.28*c.b+.06*vFlow.w);
+          float strands = smoothstep(.66,.96,.72*rivulet.b+.28*c.b+.06*vFlow.w+.23*(cells.b-.5));
+          froth *= 1.+nearFoam*.61*(cells.r-.5);
           roil = max(roil,strands*(.10+.32*sheet));
           vec3 offset = vP - uDeck;
           if (offset.z > .10 && offset.z < 6. && lip < .01) {
@@ -197,11 +233,11 @@ function breakers(ctx: SetPiece, surf: boolean) {
 
 function basin(ctx: SetPiece) {
   const far = ctx.stage === 3
-  const cols = far ? 32 : poolColumns, rows = far ? 48 : 150
+  const cols = far ? 32 : poolColumns(ctx.lowPower), rows = far ? 48 : ctx.lowPower ? 98 : 128
   const grid = patch(cols,rows,(p,c,r) => {
     const x = 2*c/cols - 1, z = 1 - 2*r/rows
     if (far) p.set(600*x,-.38,870*z-300)
-    else p.set(x*(29+450*x*x),-.13,z*(40+450*z*z))
+    else p.set(x*(29+450*x*x),poolLevel,z*(40+450*z*z))
   })
   grid.setAttribute('foam',new THREE.BufferAttribute(new Float32Array(grid.getAttribute('position').count),1))
   const surface = mesh(ctx.scene,grid,breakers(ctx,false),'basin')
@@ -266,11 +302,12 @@ function tube(ctx: SetPiece) {
 
 export function surfing(ctx: SetPiece): View {
   const { camera } = ctx
+  ctx.uniforms.uFoam = { value:ctx.maps.foam }
   const trace = boardTrail(ctx)
   const track = new THREE.Vector4()
   const update = tube(ctx)
   basin(ctx)
-  const spray = airborne(ctx,'spray')
+  const spray = spindrift(ctx)
   boulders(ctx,47,bedrock(ctx,'island',19),(o,i) => {
     const w = 10+hash(i+33)*53
     o.position.set(-110-hash(i+832)*247,0,-hash(i+73)*910)
@@ -281,7 +318,7 @@ export function surfing(ctx: SetPiece): View {
   const airborneAngles = new THREE.Euler()
   const rider = athlete(ctx)
   deck.add(rider.root)
-  const trailSpray = edgeSpray(ctx)
+  const trailSpray = edgeSpray(ctx,deck)
   ctx.uniforms.uDeck = { value: deck.position }
   const updateBuoys = buoys(ctx)
   const wash = vapor(ctx,28,.51,0xe0f2f7,(i,p,size) => {
@@ -320,14 +357,14 @@ export function surfing(ctx: SetPiece): View {
     const exposure = 1-.74*cover
     ctx.uniforms.uExposure.value = exposure
     ctx.sunlight.intensity = 3.25*exposure
-    const contact = run.y<=.01
+    const contact = run.y<=0
     trace(d,track.set(x,lean,contact ? clamp(.61+push+sink+Math.abs(lean)*.29,0,1) : 0,run.tuck))
     rider.pose(run,time,Math.min(1.15,push*2.2+.84*run.effort+.91*sink+.47*air))
     trailSpray(deck,run,contact,.16+push+sink+.7*burst,reduced)
     wash.position.set(x,height-.42,-d+1.42+run.charge*7.4)
     wash.scale.x = 1+4*(1-run.charge)
     wash.visible = run.charge < .78
-    spray.value = reduced ? .12 : .19+.28*waveEnergy(d)+.32*cover+.44*push+.45*sink+.44*burst-.16*air
+    spray(d,reduced)
     const drop = reduced ? 0 : run.crouch*.45+push*.25+.13*sink
     const lift = run.y*(reduced ? .81 : .54)
     const trail = 3.42 + intro*1.46 + .33*run.y - (reduced ? 0 : push*.34+run.crouch*.35+.31*burst)
@@ -345,10 +382,10 @@ export function surfing(ctx: SetPiece): View {
 
 export function plunge(ctx: SetPiece): View {
   const { scene,camera } = ctx
+  ctx.uniforms.uFoam = { value:ctx.maps.foam }
   ctx.uniforms.uFalls = { value:falls }
   ctx.uniforms.uSurfaceDistance = { value:stages[7].length }
   const splash = entrySplash(ctx)
-  const level = basinSampler(basin(ctx).geometry)
   const cliffs = bedrock(ctx,'wet',12)
   // 伸出海面的岩台。起跳时鞋底踩在崖沿，镜头随身体离开岩台，随后俯冲。
   const ledge = patch(48,64,(p,c,r) => {
@@ -365,13 +402,14 @@ export function plunge(ctx: SetPiece): View {
   })
   mesh(scene,ledge,cliffs,'takeoff')
   // 马蹄形海蚀崖留出正前方海面。
-  mesh(scene,patch(160,88,(p,i,j) => {
-    const a = -2.71 + i/160*5.26
-    const v = j/88
+  const cols = ctx.lowPower ? 112 : 160, rows = ctx.lowPower ? 58 : 88
+  const wall = mesh(scene,patch(cols,rows,(p,i,j) => {
+    const a = -2.71 + i/cols*5.26
+    const v = j/rows
     const point = seaCliff(a,v)
     p.set(point.x,point.y,point.z)
   }),cliffs,'sea-cliff')
-  boulders(ctx,170,cliffs,(o,i) => {
+  const rocks = boulders(ctx,170,cliffs,(o,i) => {
     const a = hash(i+97)*Math.PI*2
     const d = 14+17*hash(i+32)
     const radius = 1.25+hash(i+182)*3.47
@@ -381,6 +419,10 @@ export function plunge(ctx: SetPiece): View {
     }
     o.scale.set(radius, radius*(.38+hash(i+388)), radius)
   })
+  const shore = shoreMap(wall,rocks,ctx.lowPower)
+  ctx.generated.push(shore)
+  ctx.uniforms.uShore = { value:shore }
+  const level = basinSampler(basin(ctx).geometry,ctx.lowPower)
   cascades(ctx)
   beacon(ctx,7,.04)
   riskMarkers(scene,7,ctx.uniforms.uTime)

@@ -90,12 +90,17 @@ export function somersault(run: Run, dt: number, side: number, action: boolean):
   if (opening) return 'deploy'
 }
 
+export function ripIssue(run: Run, miss: number) {
+  if (run.seal<1 || diveError(run.rotation)>ripEntry.tolerance) return '未压住水花'
+  if (miss>ripEntry.radius) return '偏离靶心'
+}
+
 // 只有落入深水区才结算整套动作，避免转体完成时提前消耗险线连招。
 export function scoreDive(run: Run, miss: number) {
   const flip = run.rotation > 360
   const turned = run.twistState === 'complete'
   const error = diveError(run.rotation)
-  if (run.seal === 1 && error <= ripEntry.tolerance && miss <= ripEntry.radius) {
+  if (!ripIssue(run,miss)) {
     const bull = miss < .7 && error <= 4
     const prefix = turned ? '转体·' : flip ? '一周半·' : ''
     run.skill(prefix+(bull ? '定点压水花' : '压水花'),

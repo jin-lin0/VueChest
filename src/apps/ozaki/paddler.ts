@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { gearMaterial, loft } from './equipment'
+import { gearMaterial, loft, smoothRings } from './equipment'
 
 const forearm = .301
 const upper = .351
@@ -53,7 +53,7 @@ export function sleeve(rubber: THREE.Texture, climbing = false) {
   geometry.setAttribute('color',color)
   geometry.setAttribute('skinIndex',joints)
   geometry.setAttribute('skinWeight',weights)
-  geometry.computeVertexNormals()
+  smoothRings(geometry,sides)
   const material = gearMaterial({roughness:climbing ? .83 : .53,normalMap:rubber,normalScale:new THREE.Vector2().setScalar(climbing ? .13 : .32)})
   return { geometry, material }
 }
@@ -81,12 +81,15 @@ export function paddlingArm(side: number, cloth: ReturnType<typeof sleeve>) {
 
   // 身体随换桨转肩，腕关节始终锁在握点后方。用腕肩距离解肘位，两侧共用袖管但独立屈肘。
   function pose(paddle: THREE.Mesh, tilt: number, sweep: number, brace: number) {
-    const hand = wrist.position.set(.39*side,-.01,.064).applyQuaternion(paddle.quaternion).add(paddle.position)
-    shoulder.set(.205*side+.116*tilt,.95-.088*side*tilt-.05*brace,-.042-.13*side*sweep)
+    bend.set(0,-.01,.064).applyQuaternion(paddle.quaternion)
+    const hand = wrist.position.set(.39*side,0,0).applyQuaternion(paddle.quaternion).add(bend).add(paddle.position)
+    const raised = THREE.MathUtils.smoothstep(-side*tilt,0,1)
+    shoulder.set(.205*side+.17*tilt,.95-.13*side*tilt-.05*brace,-.042-.095*side*sweep+.05*raised)
     along.subVectors(shoulder,hand)
     const d = along.length()
     along.normalize()
-    bend.set(side*.92,-.78,.28)
+    // 沿掌根方向托住上侧手腕，留出外展量让前臂绕过气囊。
+    bend.normalize().multiplyScalar(2.45).add(axis.set(side*.92,-.78,.28))
     bend.addScaledVector(along,-bend.dot(along)).normalize()
     normal.crossVectors(along,bend)
     const h = (forearm**2-upper**2+d*d)/(2*d)

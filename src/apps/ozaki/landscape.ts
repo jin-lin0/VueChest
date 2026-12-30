@@ -1,9 +1,11 @@
 import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { conifers } from './conifers'
+import { Scenery } from './visibility'
 import { canyonLight, type CanyonLight } from './canyonLight'
 import { clamp, distance, gateRadius, gates, rapids, riverCenter, riverWidth } from './course'
 import { riskMarkers } from './risk'
-import { atmosphere, grid, hash, outputColor, visibleRows, type Textures } from './environment'
+import { atmosphere, grid, hash, outputColor, riverFogRange, visibleRows, type Textures } from './environment'
 import { crown, reefs } from './reefs'
 
 const start = -16
@@ -207,61 +209,38 @@ function stones(material: THREE.Material, obstacles: boolean) {
   return mesh
 }
 
-function forest(texture: THREE.Texture, light: CanyonLight) {
+function forest(maps: Textures, light: CanyonLight, clock: THREE.IUniform<number>, walls: THREE.BufferGeometry[], lowPower: boolean) {
   const count = 1080
-  const geometry = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0)
-  const material = new THREE.ShaderMaterial({
-    uniforms: { uTrees: { value: texture }, uCanyon: { value: light.texture } },
-    vertexShader: /* glsl */`
-      varying vec2 vUv;
-      varying vec3 vPoint;
-      varying vec3 vSpecies;
-      varying float vSun;
-      ${light.shader}
-      void main() {
-        vPoint = (instanceMatrix * vec4(position, 1.0)).xyz;
-        vSun = exposureAt(vPoint);
-        vUv = uv;
-        float species = mod(floor(abs(instanceMatrix[3].z)), 3.0);
-        vSpecies = species < 1.0 ? vec3(1, 0, 0) : (species < 2.0 ? vec3(0, 1, 0) : vec3(0, 0, 1));
-        gl_Position = projectionMatrix * viewMatrix * vec4(vPoint, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */`
-      uniform sampler2D uTrees;
-      varying vec2 vUv;
-      varying vec3 vPoint;
-      varying vec3 vSpecies;
-      varying float vSun;
-      ${atmosphere}
-      void main() {
-        float needles = dot(texture2D(uTrees, vUv).rgb, vSpecies);
-        if (needles < 0.16) discard;
-        vec3 ray = vPoint - cameraPosition;
-        vec3 color = mix(vec3(0.008, 0.028, 0.032), vec3(0.127, 0.183, 0.098),
-                         needles * (0.34 + 0.63 * vUv.y));
-        color *= mix(vec3(0.46, 0.62, 0.75), vec3(1.22, 1.03, 0.81), vSun);
-        gl_FragColor = vec4(aerial(color, ray), 1.0);
-        ${outputColor}
-      }
-    `,
-  })
-  const trees = new THREE.InstancedMesh(geometry, material, count)
+  const { trees,detail,range } = conifers({ maps,light,clock,lowPower },count)
   const tree = new THREE.Object3D()
+  const vertex = new THREE.Vector3()
   for (let i = 0; i < count; i++) {
     const side = i % 2 ? 1 : -1
     const d = (i + hash(i)) / count * length
     const ledge = hash(i + 71) < 0.24
-    const y = escarpment(d, side)
     const h = (ledge ? 3.1 : 5.6) + 8 * hash(i + 5) ** 2
-    const x = ledge ? 2.45 : 9.5 + 11 * hash(i + 34)
-    tree.position.set(riverCenter(d) + side * (riverWidth(d) + x), ledge ? 0.068 * y : 0.82 * y - 1, -d)
-    tree.rotation.set(0, -side * (0.24 + 0.37 * hash(i + 36)), (hash(i + 8) - 0.5) * 0.14)
-    tree.scale.set(h * (0.36 + 0.16 * hash(i + 17)), h, 1)
+    // 根部在实际岩台三角形上取重心坐标。主视图、倒影和岸壁保留同一处接触点。
+    const wall = walls[i%2]
+    const row = Math.floor((d-start)/spacing)
+    const col = ledge ? 3 : 11+Math.floor(hash(i+34)*3)
+    const index = (row*strips+(side>0 ? col : strips-1-col))*6
+    const u = hash(i+521), v = hash(i+311)*(1-u)
+    tree.position.set(0,0,0)
+    for (const [k,weight] of [u,v,1-u-v].entries()) {
+      const point = wall.index!.getX(index+k)
+      tree.position.addScaledVector(vertex.fromBufferAttribute(wall.getAttribute('position'),point),weight)
+    }
+    tree.position.y -= .08
+    tree.rotation.set(0, hash(i+36)*Math.PI, (hash(i + 8) - 0.5) * 0.14)
+    const spread = h * (0.36 + 0.16 * hash(i + 17))
+    tree.scale.set(spread, h, spread)
     tree.updateMatrix()
     trees.setMatrixAt(i, tree.matrix)
+    detail.setMatrixAt(i, tree.matrix)
   }
-  return trees
+  const scenery = new Scenery()
+  scenery.include(detail,.22,{fromRoot:range})
+  return { trees,detail,scenery }
 }
 
 // 石块在远景逐渐隐入水下，树冠则保留到雾层末端。主视图和倒影共用可见区间。
@@ -384,23 +363,26 @@ function markers(scene: THREE.Scene, clock: THREE.IUniform<number>, light: Canyo
   scene.add(posts, flags)
 }
 
-export function createLandscape(scene: THREE.Scene, textures: Textures, clock: THREE.IUniform<number>) {
+export function createLandscape(scene: THREE.Scene, textures: Textures, clock: THREE.IUniform<number>, lowPower: boolean) {
   const sky = createSky(textures.sky)
   const walls = [cliff(-1), cliff(1)]
   const light = canyonLight(walls, strips, start, spacing)
   const cliffFace = stoneMaterial(textures, light, true)
   for (const geometry of walls) {
     const wall = new THREE.Mesh(geometry, cliffFace)
+    wall.name = 'river-bank'
     wall.frustumCulled = false
     scene.add(wall)
   }
-  const trees = forest(textures.trees, light)
+  const { trees,detail,scenery } = forest(textures,light,clock,walls,lowPower)
   const rock = stoneMaterial(textures, light, false)
   const gravel = stones(rock, false)
   const obstacles = stones(rock, true)
   obstacles.name = 'rocks'
   const streams = [
-    streamInstances(gravel, stoneRange), streamInstances(obstacles, stoneRange), streamInstances(trees, 210),
+    streamInstances(gravel, stoneRange), streamInstances(obstacles, stoneRange),
+    // 树根在岩台三角形内有前后偏移，分段边缘多留两排。
+    streamInstances(trees, riverFogRange + 2 * spacing),
   ]
   scene.add(sky, gravel, obstacles, trees)
   markers(scene, clock, light)
@@ -411,6 +393,7 @@ export function createLandscape(scene: THREE.Scene, textures: Textures, clock: T
     const last = clamp(Math.ceil((d + 205 - start) / spacing), first, steps)
     for (const wall of walls) visibleRows(wall, first, last, strips)
     for (const update of streams) update(d)
+    scenery.update(camera)
   }
-  return { light, update }
+  return { light, update, detail }
 }

@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { hash, outputColor } from './environment'
 import { air, type SetPiece } from './outdoors'
-import { landings } from './routes'
+import { wind } from './physics'
+import { landings, stages } from './routes'
 
 // 沙滩内侧的椰林。叶柄沿弧线展开，叶尖下垂；同一批实例包含树干和整圈羽状叶。
 export function palms(ctx: SetPiece) {
@@ -44,13 +45,52 @@ export function palms(ctx: SetPiece) {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(coords,2))
+  // 只用近景的面计算法线。否则共用顶点被远景三角形重复加权，叶脊会出现亮斑。
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
+  const normal = geometry.getAttribute('normal')
+  const n = new THREE.Vector3(), seam = new THREE.Vector3()
+  for (let j=0;j<=9;j++) {
+    const a = j*(sides+1), b = a+sides
+    n.fromBufferAttribute(normal,a).add(seam.fromBufferAttribute(normal,b)).normalize()
+    normal.setXYZ(a,n.x,n.y,n.z)
+    normal.setXYZ(b,n.x,n.y,n.z)
+  }
+  // 滑降时沿同一根叶脉隔行取点，保留叶尖、叶脊和弯曲的树干。
+  const full = indices.length
+  const base = 10*(sides+1)
+  for (let j=0;j<9;j+=3) {
+    for (let i=0;i<sides;i++) {
+      const a = j*(sides+1)+i, b = a+3*(sides+1)
+      indices.push(a,b,b+1,a,b+1,a+1)
+    }
+  }
+  for (let i=0;i<fronds;i++) {
+    for (let j=0;j<8;j+=2) {
+      const a = base+i*27+j*3
+      indices.push(a,a+6,a+7,a,a+7,a+1,a+1,a+7,a+8,a+1,a+8,a+2)
+    }
+  }
+  const high = indices.length
+  for (let i=0;i<fronds;i++) {
+    for (let j=0;j<8;j+=2) {
+      const start = base+i*27+j*3
+      indices.push(start,start+6,start+8,start,start+8,start+2)
+    }
+  }
+  geometry.setIndex(indices)
+  geometry.setDrawRange(0,full)
+  // 下落平面的前方是世界坐标 -Z。地面草叶和高处叶尖分别取对应高度的风。
+  const breeze = (d: number) => new THREE.Vector2(wind(d),-wind(d+180))
+  const length = stages[1].length
+  ctx.uniforms.uGrassWind = { value: breeze(length) }
+  ctx.uniforms.uPalmWind = { value: breeze(length-7) }
   const material = new THREE.ShaderMaterial({
     uniforms:ctx.uniforms,side:THREE.DoubleSide,
     vertexShader: /* glsl */`
       uniform vec3 uSun;
       uniform float uTime;
+      uniform vec2 uPalmWind;
       varying vec2 vLeaf;
       varying vec3 vPoint;
       varying float vSun;
@@ -59,9 +99,11 @@ export function palms(ctx: SetPiece) {
         vLeaf = uv;
         vPoint = (instanceMatrix*vec4(position,1.)).xyz;
         float wind = sin(.58*vPoint.z+uTime*1.85)+.44*sin(vPoint.x*1.73-uTime*2.61);
-        vPoint.x += wind*.12*max(0.,uv.y);
+        vPoint.xz += uPalmWind*(.083+.054*wind)*max(0.,uv.y);
         vPoint.y += wind*.046*max(0.,uv.y);
-        vSun = .21+.86*abs(dot(n,uSun));
+        // 叶背透光，树干背面只受天空与地面散射光照亮。
+        float facing = dot(uv.y<0. ? n : -n,uSun);
+        vSun = .24+.84*max(0.,facing)+step(0.,uv.y)*.49*max(0.,-facing);
         gl_Position = projectionMatrix*viewMatrix*vec4(vPoint,1.);
       }
     `,
@@ -95,12 +137,16 @@ export function palms(ctx: SetPiece) {
   const grove = new THREE.InstancedMesh(geometry,material,32)
   const target = landings[1], sun: THREE.Vector3 = ctx.uniforms.uSun.value
   const tree = new THREE.Object3D(), p = new THREE.Vector3()
-  const size = 320, shade = new Uint8Array(size*size)
+  const size = 320, span = 64, density = size/span
+  const shade = new Uint8Array(size*size)
+  // 阴影重心在树根下游，将原有贴图沿日照方向平移到低垂叶片的投影中心。
+  const cast = 5.6/sun.y
+  const projection = new THREE.Vector3(target.x-cast*sun.x,-target.y-cast*sun.z,1/span)
   // 沿树干、叶脉向草地投影。只在初始化时生成，边缘保留天空散射光。
   function stamp(radius: number) {
-    const x = 160+5*(p.x-target.x-p.y*sun.x/sun.y)
-    const y = 160+5*(p.z+target.y-p.y*sun.z/sun.y)
-    const r = 5*radius
+    const x = (size-1)/2+density*(p.x-projection.x-p.y*sun.x/sun.y)
+    const y = (size-1)/2+density*(p.z-projection.y-p.y*sun.z/sun.y)
+    const r = density*radius
     for (let i=Math.floor(x-r);i<=x+r;i++) for (let j=Math.floor(y-r);j<=y+r;j++) {
       const k = j*size+i
       if (i<0 || i>=size || j<0 || j>=size) continue
@@ -128,6 +174,7 @@ export function palms(ctx: SetPiece) {
   }
   grove.name = 'landing-palms'
   ctx.scene.add(grove)
+  ctx.scenery.include(grove,.32)
   const texture = new THREE.DataTexture(shade,size,size,THREE.RedFormat)
   texture.minFilter = THREE.LinearMipmapLinearFilter
   texture.magFilter = THREE.LinearFilter
@@ -135,4 +182,12 @@ export function palms(ctx: SetPiece) {
   texture.needsUpdate = true
   ctx.generated.push(texture)
   ctx.uniforms.uPalms = { value:texture }
+  ctx.uniforms.uPalmMap = { value:projection }
+  return (altitude: number) => {
+    // 取四米长的叶片在画面中心的投影，避免低分辨率下过早切到近景。
+    const pixels = 2*ctx.uniforms.uPixels.value*ctx.camera.projectionMatrix.elements[5]/Math.max(1,altitude-7)
+    if (pixels<7) geometry.setDrawRange(high,indices.length-high)
+    else if (pixels<24) geometry.setDrawRange(full,high-full)
+    else geometry.setDrawRange(0,full)
+  }
 }

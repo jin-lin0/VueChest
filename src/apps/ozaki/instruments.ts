@@ -2,8 +2,8 @@ import { arches, hitsArch } from './arches'
 import type { ActionKey } from './controls'
 import type { Run } from './course'
 import {
-  approach, archFlight, barrelWidth, clamp, crevasses, feats, foamLine, grabDuration, gripX, heelTarget, holds, landings, lockOff, lowFlight, ripEntry, skiFloor, skiSlope,
-  skiSpin, streamFlight, streamLevel, streamWidth, streamX, wingFloor, wingGrade, type Mark,
+  approach, archFlight, barrelRoll, barrelWidth, clamp, crevasses, diveTwist, feats, foamLine, grabDuration, gripX, heelTarget, holds, landings, lockOff, lowFlight, ripEntry, skiFloor, skiSlope,
+  skiSpin, streamFlight, streamLevel, streamWidth, streamX, waveRamps, wingFloor, wingGrade, type Mark,
 } from './routes'
 import { canBrakeTwist, canSeal, canTwist, diveError, entryAngle } from './dive'
 import { canCatch, canClearGap, carveTiming, kickSpeed, railTiming, skiEntry } from './physics'
@@ -26,7 +26,7 @@ function offset(run: Run, target: Pick<Mark, 'x' | 'y'>, at: number) {
 
 // 指示盘固定上北下南，偏差按目标半径缩放，超出范围时仍显示正确方位。
 export function instrument(run: Run, touch = false) {
-  const { stage, x, y, remaining, chapter, meters, passed, nextGate } = run
+  const { stage, x, y, remaining, chapter, meters, passed, nextGate, drill } = run
   const press = touch ? '点按' : '空格'
   const hold = touch ? '按住' : '按住空格'
   const releaseKey = touch ? '松开' : '松开空格'
@@ -42,7 +42,7 @@ export function instrument(run: Run, touch = false) {
   let distance = Math.floor(meters) + ' / ' + chapter.length + ' m'
   let line = ''
   const risk = run.risk
-  if (stage !== 6 && risk && risk.at-meters < Math.max(42,run.speed*3.1) &&
+  if (!drill && stage !== 6 && risk && risk.at-meters < Math.max(42,run.speed*3.1) &&
       risk.at < (chapter.marks[nextGate]?.at ?? Infinity) && !run.immunity) {
     const aim = offset(run,risk,risk.at)
     const dx = aim.dx
@@ -65,19 +65,30 @@ export function instrument(run: Run, touch = false) {
     else if (run.primed) cue = '迎浪'
     else if (run.canBoof && run.holdingAction) cue = '松桨'
     else if (lip) cue = active ? '冲桨' : '浪脊 ' + Math.ceil(lip-meters) + ' m'
+    if (drill) {
+      distance = run.y > 0 ? '腾空 ' + run.y.toFixed(1) + ' m' : '浪脊 ' + Math.ceil(waveRamps[0]-meters) + ' m'
+      if (run.y > 0 && run.braceAt < 0) {
+        meter = '入水'
+        fill = clamp(1-run.timeToWater,0,1)
+      } else if (run.primed && run.holdingAction) cue = '松桨'
+      else if (!run.y) cue = active ? (touch ? '冲桨' : '↑ 冲桨') : run.holdingAction ? '松桨' : ''
+    }
   }
   if (stage === 1 || stage === 2 || stage === 4 || stage === 7) {
-    const ring = chapter.marks[nextGate]
+    const arch = drill && stage === 4
+    const ring = arch ? (meters < arches[0].at ? arches[0] : undefined) : chapter.marks[nextGate]
     const target = ring ?? (stage !== 4 ? landings[stage] : null)
     if (target) {
       const { dx, dy } = offset(run,target,ring?.at ?? chapter.length)
       const radius = Math.hypot(dx, dy)
       const precision = !ring && run.recovered
       const rip = stage === 7 && run.deployed && diveError(entryAngle(run)) <= ripEntry.tolerance
-      const reach = rip ? ripEntry.radius : target.radius*(precision ? approach.bull : 1)
+      const reach = drill && stage === 1 ? target.radius*barrelRoll.radius :
+        drill && stage === 2 ? target.radius*.5 :
+        rip || (drill && stage === 7) ? ripEntry.radius : target.radius*(precision ? approach.bull : 1)
       const scale = 34 / Math.max(reach * 2.6, radius)
-      dial = { dx: dx * scale, dy: -dy * scale, aligned: precision ? radius < reach : radius <= reach,
-        label: ring ? '穿环' : rip || precision ? '靶心' : stage === 7 ? '深水区' : '着陆区',
+      dial = { dx: dx * scale, dy: -dy * scale, aligned: precision || (drill && stage===2) ? radius < reach : radius <= reach,
+        label: arch ? '岩窗' : ring ? '穿环' : drill || rip || precision ? '靶心' : stage === 7 ? '深水区' : '着陆区',
         distance: (ring ? Math.ceil(ring.at - meters) : radius.toFixed(1)) + ' m' }
     }
     if (stage !== 4) distance = '高度 ' + Math.ceil(remaining) + ' m'
@@ -87,7 +98,10 @@ export function instrument(run: Run, touch = false) {
       alert = active && remaining < jump.minimum
       cue = run.deployed ? (run.pitch < 1 ? '开伞中' : '滑降') : active ?
         (remaining <= jump.late ? feats[stage] : '开伞') : jump.open + ' m 开伞'
-      if (run.canRoll) {
+      if (drill && stage === 1 && run.roll === 'idle' && !run.canRoll) {
+        action = '侧滚'
+        cue = '对准环心'
+      } else if (run.canRoll) {
         active = !run.holdingAction
         action = '侧滚'
         cue = active ? hold + ' · 侧滚' : releaseKey
@@ -96,8 +110,19 @@ export function instrument(run: Run, touch = false) {
         action = '展臂'
         cue = active ? '松开 · 展臂' : run.roll==='turning' ? '侧滚 '+Math.round(run.rollAngle)+'°' :
           run.roll==='caught' ? '对准环心' : '回正'
+        if (drill && run.roll==='turning') {
+          meter = '展臂'
+          fill = Math.min(1,run.rollAngle/barrelRoll.release)
+        }
       }
-      if (run.pitch === 1 && (run.diving || remaining > approach.flare)) {
+      if (drill && stage===2 && run.pitch === 1) {
+        action = '拉平'
+        active = run.canFlare && !run.holdingAction
+        if (run.flareAt >= 0) cue = '下沉 ' + run.speed.toFixed(1) + ' m/s'
+        else if (run.holdingAction) cue = releaseKey
+        else cue = active ? press + ' · 拉平' : '5 m 拉平'
+        line = '横移 '+Math.hypot(run.drift,run.vertical).toFixed(1)+' m/s'
+      } else if (run.pitch === 1 && (run.diving || remaining > approach.flare)) {
         action = '俯冲'
         if (run.diving) {
           meter = '俯冲'
@@ -118,7 +143,7 @@ export function instrument(run: Run, touch = false) {
         else if (run.holdingAction) cue = '松开'
         else cue = active ? press + ' · 拉平' : remaining > 5.1 ? '5 m 拉平' : '着陆'
       }
-      if (run.spot==='holding' || run.spot==='released') {
+      if (!drill && (run.spot==='holding' || run.spot==='released')) {
         const dx = jump.x-x-heelTarget.x, dy = jump.y-y+heelTarget.z
         const miss = Math.hypot(dx,dy)
         const scale = 34/Math.max(heelTarget.radius*2.6,miss)
@@ -127,15 +152,16 @@ export function instrument(run: Run, touch = false) {
         action = '踩靶'
         cue = run.spot==='released' ? '对准靶心' : active ? '松开 · 踩靶' : '保持拉平'
         line = '横移 '+Math.hypot(run.drift,run.vertical).toFixed(1)+' m/s'
-      } else if (run.recovered && dial) {
+      } else if (!drill && run.recovered && dial) {
         line = dial.aligned ? '◆ 俯冲定点' : '对准靶心'
       }
     } else if (stage === 4) {
+      if (drill) distance = '岩窗 ' + Math.max(0,Math.ceil(arches[0].at - meters)) + ' m'
       prompt = 'ArrowUp'
       const clearance = y - wingFloor(meters)
       cue = '净空 ' + Math.round(clearance) + ' m'
       alert = clearance < 10 || clearance > 80
-      if (clearance < lowFlight.height+5 && !run.cooldown) {
+      if (!drill && clearance < lowFlight.height+5 && !run.cooldown) {
         meter = '贴地'
         fill = run.lowMeters / lowFlight.distance
       }
@@ -144,7 +170,7 @@ export function instrument(run: Run, touch = false) {
         meter = '拉升'
         fill = (run.pullUpUntil-run.seconds)/streamFlight.seconds
         cue = '↑ 拉升 · '+(run.pullUpUntil-run.seconds).toFixed(1)+' s'
-      } else {
+      } else if (!drill) {
         const dx = streamX(meters)-x
         const height = y-streamLevel(meters)
         if (height < 17 && Math.abs(dx)<12) {
@@ -168,7 +194,7 @@ export function instrument(run: Run, touch = false) {
           cue = active ? hold + ' · 收翼' : releaseKey
         }
       }
-      if (run.foldAt && !alert) {
+      if (run.foldAt && (!alert || drill)) {
         const past = meters-run.foldAt
         prompt = 'Space'
         active = run.canSpread
@@ -180,7 +206,7 @@ export function instrument(run: Run, touch = false) {
       }
     } else {
       const angle = entryAngle(run)
-      active = !run.deployed && diveError(angle) <= 27
+      active = !run.deployed && diveError(angle) <= (drill ? ripEntry.tolerance : 27)
       alert = run.deployed && diveError(angle) > 27
       const straight = diveError(angle) <= ripEntry.tolerance
       cue = (run.deployed ? '入水角' : straight ? '精准展体' : '展体') + ' · ' + Math.round(angle) + (angle > 207 ? '° / 540°' : '° / 180°')
@@ -192,6 +218,10 @@ export function instrument(run: Run, touch = false) {
         active = canBrakeTwist(run)
         action = '展臂'
         cue = active ? '松开 · 展臂' : '转体 '+Math.round(Math.abs(run.twist))+'°'
+        if (drill && run.twistState==='turning') {
+          meter = '展臂'
+          fill = Math.min(1,Math.abs(run.twist)/diveTwist.release)
+        }
       } else if (run.deployed && straight && !risk) {
         action = '压水花'
         active = canSeal(run) && !run.holdingAction
@@ -214,6 +244,11 @@ export function instrument(run: Run, touch = false) {
       cue = !active ? run.tuck >= .4 ? '起身' : run.cooldown.toFixed(1)+' s' : cutback ?
         (across > 0 ? '← 回切压板' : '回切压板 →') : '压板'
       const tube = tubeAt(meters)
+      if (drill) {
+        distance = meters<tubes[0].start ? '浪筒 '+Math.ceil(tubes[0].start-meters)+' m' :
+          '出口 '+Math.max(0,Math.ceil(tubes[0].open-meters))+' m'
+        if (meters < tubes[0].start && across < 1.35) line = '→ 贴近浪壁'
+      }
       const entry = tubes.find(t=>meters<t.start && t.start-meters<run.speed*.45)
       // 入筒前已在向浪壁横切时，按屈膝后的预计位置提示，避免先叫玩家起身。
       const lead = entry ? Math.max(.24,(entry.start-meters)/run.speed) : .24
@@ -299,14 +334,14 @@ export function instrument(run: Run, touch = false) {
         meter = '恢复'
         alert = false
       }
-      speed = passed + ' / ' + chapter.length
+      speed = passed + ' / ' + (drill ? 5 : chapter.length)
       if (alt) line = gold ? '◆ 险线' : (alt.x > x ? '→ ' : '← ') + '险线'
       if (run.linkOpen && run.lockAt === 0 && meters < passed && run.charge > lockOff.cost) {
         prompt = 'Space'
         action = '锁臂'
         active = run.canLock && !run.holdingKick
         cue = run.holdingKick ? releaseKey : active ? press + ' · 锁臂' : '扣紧'
-        line = '锁臂连攀 +'+lockOff.bonus
+        line = drill ? '' : '锁臂连攀 +'+lockOff.bonus
       } else if (run.lockAt > 0 && hold) {
         active = !run.cooldown && !run.holdingAction && Math.abs(offset) <= hold.radius*.48
         line = '锁臂 '+(lockOff.seconds-run.seconds+run.lockAt).toFixed(1)+' s'
@@ -317,6 +352,15 @@ export function instrument(run: Run, touch = false) {
         action = '飞抓'
         cue = run.holdingAction ? (touch ? '松手' : '松开 ↑') : active ? (touch ? '飞抓' : '↑ 飞抓') : '腾空'
         alert = !active && run.vertical < 0
+        line = ''
+      } else if (drill && alt) {
+        prompt = 'Space'
+        action = '蹬跃'
+        active = !!kickSpeed(run) && !run.holdingAction && !run.holdingKick
+        const direction = Math.sign(alt.x-x)
+        const setup = alt.x-direction*1.03-x
+        cue = run.holdingAction ? (touch ? '松手' : '松开 ↑') : run.holdingKick ? releaseKey :
+          active ? press + ' · 蹬跃' : run.cooldown ? '稳住' : (setup<0 ? '← ' : '→ ') + '调整'
         line = ''
       } else if (!hold) cue = '登顶'
       else if (!run.cooldown && alert) {
@@ -338,6 +382,7 @@ export function instrument(run: Run, touch = false) {
   if (stage === 5) {
     prompt = 'ArrowUp'
     const gap = crevasses.find((d) => d >= meters)
+    if (drill) distance = run.spin ? '腾空 ' + (y-skiFloor(meters)).toFixed(1)+' m' : '冰裂缝 ' + Math.ceil(crevasses[0]-meters) + ' m'
     const air = y-skiFloor(meters)
     const edge = carveTiming(run)
     if (run.spin) {
@@ -362,7 +407,11 @@ export function instrument(run: Run, touch = false) {
       active = canClearGap(run, gap)
       alert = until < 1 && !active && run.cooldown <= 0
       cue = active ? '起跳' : '冰裂缝 ' + Math.ceil(gap - meters) + ' m'
-      if (active) line = press + ' · 转体跳'
+      if (drill) {
+        prompt = 'Space'
+        active = active && !run.holdingKick
+        cue = run.holdingKick ? releaseKey : active ? press + ' · 转体跳' : '准备起跳'
+      } else if (active) line = press + ' · 转体跳'
     } else if (edge) {
       prompt = 'ArrowDown'
       action = edge==='release' ? '松刃' : '压刃'
@@ -374,7 +423,7 @@ export function instrument(run: Run, touch = false) {
       cue = '过门'
     }
   }
-  if (run.linkOpen && !line && !run.foldAt && run.roll==='idle') {
+  if (!drill && run.linkOpen && !line && !run.foldAt && run.roll==='idle') {
     if (run.sprint) line = (Math.abs(x)<=1.45 ? '◆ ' : x>0 ? '← ' : '→ ') + '居中冲线'
     else if (stage === 7 && !run.deployed) line = '接一周半'
     else if (stage === 6) line = '接精准抓握'

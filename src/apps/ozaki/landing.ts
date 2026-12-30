@@ -2,13 +2,15 @@ import * as THREE from 'three'
 import { vapor } from './atmosphere'
 import { waterfall } from './cascade'
 import { hash, outputColor } from './environment'
-import { air, bedrock, boulders, mesh, patch, type SetPiece } from './outdoors'
+import { air, bedrock, boulders, mesh, palmShadow, patch, type SetPiece } from './outdoors'
 import { heelTarget, landings, shaftRadius, shaftX, shaftY, stages } from './routes'
+import { castShadow } from './shadow'
 
 // 落点周围的草簇一次提交。根部固定，风和下洗气流只弯曲叶尖。
 export function meadow(ctx: SetPiece) {
   const target = landings[1]
   const count = ctx.lowPower ? 2000 : 4600
+  const reach = ctx.lowPower ? 13 : 18
   const clump = new THREE.BufferGeometry()
   const positions: number[] = []
   for (let i=0; i<8; i++) {
@@ -19,11 +21,15 @@ export function meadow(ctx: SetPiece) {
   }
   clump.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
   const grass = new THREE.InstancedMesh(clump,new THREE.ShaderMaterial({
-    uniforms: ctx.uniforms, side: THREE.DoubleSide,
+    uniforms: { ...ctx.uniforms, uReach: { value: reach } }, side: THREE.DoubleSide,
     vertexShader: /* glsl */`
       uniform float uTime;
       uniform vec3 uFeet;
+      uniform vec2 uGrassWind;
+      uniform float uReach;
+      ${palmShadow}
       varying vec3 vColor;
+      varying vec3 vPoint;
       void main(){
         vec3 root = instanceMatrix[3].xyz;
         vec3 p = (instanceMatrix*vec4(position,1.)).xyz;
@@ -32,18 +38,25 @@ export function meadow(ctx: SetPiece) {
         float gust = sin(dot(root.xz,vec2(2.8,-3.1))+uTime*3.5);
         vec2 delta = root.xz-uFeet.xz;
         float wind = (1.-smoothstep(.6,3.,length(delta)))*(1.-smoothstep(.6,4.4,uFeet.y));
-        p.xz += leaf*(vec2(.33+.25*band,.15*gust)+delta*wind*.59);
-        p.y *= 1.-.88*wind;
-        p.y *= 1.-smoothstep(15.,28.,cameraPosition.y);
-        vColor = mix(vec3(.031,.054,.009),vec3(.36,.47,.115),leaf*5.9);
-        vColor *= .92+.22*gust+.27*band;
+        float growth = 1.-smoothstep(.58*uReach,uReach,distance(root,cameraPosition));
+        p.xz += growth*leaf*(uGrassWind*(.33+.25*band)+vec2(.13*gust,.0)+delta*wind*.59);
+        // 根部留在地表下，远处先收短叶尖，再由视锥裁剪剔除整簇。
+        p.y = mix(-.006,p.y*(1.-.88*wind),growth);
+        vPoint = p;
+        float shade = palmShade(root.xz);
+        vec3 tip = mix(vec3(.21,.39,.089),vec3(.52,.44,.148),.53+.33*band+.14*gust);
+        vColor = mix(vec3(.031,.054,.009),tip,leaf*5.9)*(.96+.16*gust);
+        vColor *= mix(vec3(1.),vec3(.27,.39,.48),shade);
         gl_Position = projectionMatrix*viewMatrix*vec4(p,1.);
       }
     `,
     fragmentShader: /* glsl */`
       varying vec3 vColor;
+      varying vec3 vPoint;
+      ${castShadow}
       void main() {
-        gl_FragColor = vec4(vColor,1.);
+        vec3 light = mix(vec3(1.),vec3(.29,.42,.56),athleteShade(vPoint));
+        gl_FragColor = vec4(vColor*light,1.);
         ${outputColor}
       }
     `,
@@ -54,12 +67,13 @@ export function meadow(ctx: SetPiece) {
     tuft.position.set(target.x+r*Math.cos(a),0,-target.y+r*Math.sin(a))
     const paint = Math.abs(r/target.radius-.96)<.044 || Math.abs(r/target.radius-.228)<.018
     tuft.scale.setScalar((.45+hash(i+67))*(r<heelTarget.radius+.11 ? .035 : paint || r<1 ? .29 : 1))
-    tuft.rotation.y = a
+    tuft.rotation.y = hash(i+728)*Math.PI*2
     tuft.updateMatrix()
     grass.setMatrixAt(i,tuft.matrix)
   }
   grass.name = 'meadow'
   ctx.scene.add(grass)
+  ctx.scenery.include(grass,.33,reach)
   return grass
 }
 

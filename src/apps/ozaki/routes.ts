@@ -145,7 +145,12 @@ export const shaftX = (d: number) => 11 * Math.sin(0.023 * d) * clamp((390 - d) 
 export const shaftY = (d: number) => 10 * Math.sin(0.016 * d) * clamp((390 - d) / 90, 0, 1)
 export const shaftWidth = (d: number) => 27 + 3 * Math.cos(d * 0.068) + 3 * Math.sin(d * 0.044)
 export function shaftRadius(d: number, angle: number) {
-  return shaftWidth(d) + 1.18 * Math.sin(5 * angle + .09 * d) +
+  // 裂隙上的溶沟沿竖向延伸，岩层断面随深度变化。镜头、伞翼和洞壁共用此轮廓。
+  // 靠近水潭的冲刷段较平滑，开伞区保持原有的净空。
+  const erosion = clamp((300-d)/64,0,1)
+  const groove = Math.sin(14*angle+.026*d+.37*Math.sin(6*angle-.074*d))
+  const fault = Math.sin(.51*d+2.34*Math.sin(angle*3)+.71*Math.sin(angle*8-.032*d))
+  return shaftWidth(d) + erosion*(.64*groove**4+.42*fault**3) + 1.18 * Math.sin(5 * angle + .09 * d) +
     .91 * Math.cos(9 * angle - .11 * d) + .53 * Math.sin(21 * angle + .044 * d)
 }
 // 把路线设计时的横向偏移和净空换算成统一的世界坐标，供穿环判定和网格共用。

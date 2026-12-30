@@ -138,6 +138,7 @@ export function createRiver(
     uniforms: {
       uTime: clock, uBoat: { value: boat }, uHeading: { value: heading },
       uUp: { value: up }, uWake: wake, uBlade: { value: blade },
+      uFoam: { value: textures.foam },
       uSurface: { value: textures.waves }, uSky: { value: textures.sky },
       uReflection: { value: reflection.target.texture }, uMirror: { value: reflection.projection },
       uCanyon: { value: light.texture },
@@ -183,6 +184,7 @@ export function createRiver(
       uniform vec4 uBlade;
       uniform vec3 uUp;
       uniform sampler2D uSurface;
+      uniform sampler2D uFoam;
       uniform sampler2D uSky;
       uniform sampler2D uReflection;
       uniform mat4 uMirror;
@@ -251,11 +253,17 @@ export function createRiver(
         float breaking = crest * (0.16 + 0.71 * chaos);
         float froth = max(turbulence, breaking) + vFlow.y * 0.16;
         float lace = broad.b * 0.56 + fine.b * 0.44;
-        float density = lace + 0.54 * froth;
+        // 在驻波背面拉长泡带，岩石和艇首附近被搅碎的气泡随水流离开。
+        vec2 drift = uv * vec2(.31,.19) - uTime * vec2(.031,.52) + .14*eddy;
+        vec3 cells = texture2D(uFoam, drift).rgb;
+        float nearFoam = 1. - smoothstep(7.,42.,range);
+        float holes = (.24*(cells.g-.5)+.11*(cells.r-.5))*nearFoam;
+        float density = lace + 0.54 * froth + holes;
         float foam = smoothstep(0.87, 1.035, density);
         float aerated = smoothstep(0.63, 0.99, density) * min(froth, 1.0);
         color += vec3(0.064, 0.143, 0.116) * aerated * (0.52 + 0.48 * vSun);
         vec3 bubbles = mix(vec3(0.24, 0.43, 0.45), vec3(1.28, 1.34, 1.31), fine.b);
+        bubbles *= 1.+nearFoam*(cells.r-.5)*.54;
         bubbles *= mix(vec3(0.44, 0.57, 0.68), vec3(1.14, 1.06, 0.94), vSun);
         color = mix(color, bubbles, foam * (0.96 - 0.40 * smoothstep(22.0, 90.0, range)));
         gl_FragColor = vec4(aerial(color, ray), 1.0);

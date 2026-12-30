@@ -1,5 +1,6 @@
 import { descend, ride, glide, ski, climb } from './physics'
 import { center, command, type Command, type Stick } from './controls'
+import { Drill } from './drills'
 import { arches } from './arches'
 import { canLaunch, nextShoulder, surfBurst, tubeAt, tubeLength } from './surf'
 import { approach, archFlight, barrelRoll, barrelWidth, carve, clamp, dyno, feats, foamLine, gates, heelTarget, landings, lockOff, riskLines, skiCenter, skiFloor, skiHalfWidth, stages, waveRamps, type Direction, type Effect, type Phase, type Stage } from './routes'
@@ -69,6 +70,7 @@ export function standingWave(x: number, d: number, rough = rapids(d)) {
 
 export class Run {
   readonly stage: Stage
+  readonly drill?: Drill
   phase: Phase = 'ready'
   meters = 0
   seconds = 0
@@ -148,10 +150,15 @@ export class Run {
   private lastAction = false
   private lastKick = false
 
-  constructor(stage: Stage = 0) {
+  constructor(stage: Stage = 0, mode: 'course' | 'drill' = 'course') {
     this.stage = stage
     this.y = stage === 4 ? 555 : stage === 5 ? 394 : 0
     if (stage === 4) this.vertical = -11.5
+    if (mode==='drill') {
+      this.drill = new Drill(this)
+      while (this.chapter.marks[this.nextGate]?.at < this.meters) this.nextGate++
+      while (riskLines[stage][this.nextRisk]?.at < this.meters) this.nextRisk++
+    }
   }
 
   get chapter() { return stages[this.stage] }
@@ -164,7 +171,7 @@ export class Run {
 
   start() {
     if (this.phase === 'ready') {
-      this.speed = [12, 0, 0, 13, 39, 11, 0, 0][this.stage]
+      if (!this.drill?.start) this.speed = [12, 0, 0, 13, 39, 11, 0, 0][this.stage]
       if (this.stage === 7) this.vertical = 3.6
     }
     if (this.phase === 'ready' || this.phase === 'paused') this.phase = 'running'
@@ -172,6 +179,8 @@ export class Run {
 
   pause() {
     if (this.phase === 'running') this.phase = 'paused'
+    // 技巧挑战在继续前留出重新按键的时间。冻结动作窗口，避免暂停本身导致失手。
+    if (this.drill) return
     this.tubeMeters = 0
     this.exitAt = -Infinity
     this.diving = false
@@ -200,7 +209,7 @@ export class Run {
   }
 
   finish(): Effect {
-    if (this.passed < this.chapter.quota) return this.fail('通过数量不足')
+    if (!this.drill && this.passed < this.chapter.quota) return this.fail('通过数量不足')
     this.phase = 'won'
     this.meters = this.chapter.length
     return 'finish'
@@ -323,6 +332,11 @@ export class Run {
 
   step(dt: number, keys: ReadonlySet<Direction>, stick: Stick = center): Effect | undefined {
     if (this.phase !== 'running') return
+    const effect = this.race(dt,keys,stick)
+    return this.drill ? this.drill.update(this,effect) : effect
+  }
+
+  private race(dt: number, keys: ReadonlySet<Direction>, stick: Stick): Effect | undefined {
     const risk = this.risk
     const { meters, x, y } = this
     const flying = this.stage === 6 && this.jumping

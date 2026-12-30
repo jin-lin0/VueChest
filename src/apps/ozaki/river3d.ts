@@ -32,9 +32,11 @@ export class RiverScene {
     const fill = new THREE.DirectionalLight(0xe1f2ff, 1.18)
     fill.position.set(-0.46, 0.84, 0.44)
     this.scene.add(this.sun, fill, new THREE.HemisphereLight(0xdcecff, 0x5d9392, 1.78))
-    this.landscape = createLandscape(this.scene, textures, this.clock)
+    this.landscape = createLandscape(this.scene, textures, this.clock, lowPower)
     this.reflection = new RiverReflection(this.scene, lowPower)
-    this.raft = new Raft(textures.rubber)
+    // 水面倒影只需要整株剪影。近岸枝条只按主镜头裁剪和绘制。
+    this.scene.add(this.landscape.detail)
+    this.raft = new Raft(textures.rubber, lowPower)
     this.river = createRiver(this.scene, textures, this.clock, this.landscape.light, this.reflection, this.raft.blade)
     this.scene.add(this.raft.root)
     this.spray = createSpray(this.scene, this.raft.root, this.clock, this.landscape.light, this.raft.blade)
@@ -133,7 +135,7 @@ export class RiverScene {
       motion * (-steer * 0.0245 + boat.rotation.z * 0.22 + shake * 0.019), 'YXZ',
     )
     const fov = 67 + portrait * 28 + motion * (Math.max(0, run.speed - 11) * 0.31 + current * 1.3)
-    if (Math.abs(fov - camera.fov) > 0.075) {
+    if (camera.fov !== fov) {
       camera.fov = fov
       camera.updateProjectionMatrix()
     }
@@ -199,7 +201,7 @@ export class River3DRenderer {
   }
 
   // 关卡间装载并预编译。比赛时不解析模型、不切换场景，也不为贴图加载补帧。
-  async prepareStage(stage: Stage, reducedMotion = false) {
+  async prepareStage(stage: Stage, reducedMotion = false, opening: RunPose = new Run(stage)) {
     if (this.disposed || this.stage === stage) return
     if (stage !== 0 && stage !== 6 && !this.model) {
       const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
@@ -243,7 +245,7 @@ export class River3DRenderer {
     if (!current() || gl.isContextLost()) return
     // compile 不会执行阴影、反射和后期通道，也不会上传首次绘制用到的顶点缓冲。
     // 先提交完整的准备画面，再异步查询 GPU 进度，等待期间主线程可以响应返回操作。
-    this.render(new Run(stage),0,1,reducedMotion,0)
+    this.render(opening,0,1,reducedMotion,0)
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
     if (!fence) return
     try {

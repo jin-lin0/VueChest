@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { hash, outputColor } from './environment'
-import { air, mesh, type SetPiece } from './outdoors'
+import { air, type SetPiece } from './outdoors'
 import { stages } from './routes'
 
 // 用带深度测试的薄雾片构成体积不规则的云层。相机穿过时渐隐，远处仍保留山的轮廓。
@@ -59,8 +59,8 @@ export function vapor(ctx: SetPiece, count: number, opacity: number, color: numb
   return layers
 }
 
-export function airborne(ctx: SetPiece, type: 'snow' | 'spray' | 'rain' | 'dust') {
-  const count = (type === 'snow' || type === 'spray' ? 1300 : 520) * (ctx.lowPower ? 0.5 : 1)
+export function airborne(ctx: SetPiece, type: 'snow' | 'rain' | 'dust') {
+  const count = (type === 'snow' ? 1300 : 520) * (ctx.lowPower ? 0.5 : 1)
   const geometry = new THREE.BufferGeometry()
   const position = new THREE.BufferAttribute(new Float32Array(count * 3), 3)
   for (let i = 0; i < count; i++) position.setXYZ(i, hash(i), hash(i + 551), hash(i + 4559))
@@ -79,33 +79,23 @@ export function airborne(ctx: SetPiece, type: 'snow' | 'spray' | 'rain' | 'dust'
         float s = position.x;
         float t = position.y;
         float r = position.z;
-        vec3 local;
-        float alpha;
-        float size;
-        #ifdef SPRAY
-          float age = fract(uTime*(.8+.95*s)+r);
-          local = vec3(4.7 - age * (3.6+s*5.6), -1.52+age*(9.+t*4.8)-7.3*age*age, -1.-13.*r);
-          size = .012+.054*s*s;
-          alpha = .7 * sin(age*3.14159);
-        #else
-          // 在世界坐标中循环分布，镜头转动或侧滑时颗粒仍保持视差。
-          vec3 fall = vec3(.75, -1.9, .25);
-          size = .009 + .033*s;
-          alpha = .84;
-          #ifdef RAIN
-            fall = vec3(.48,-13.,.24);
-            size *= 1.6;
-            alpha = .55;
-          #endif
-          #ifdef DUST
-            fall = vec3(-.5, .17, -.08);
-            size *= .6;
-            alpha = .45;
-          #endif
-          vec3 relative = mod(position*30.+fall*uTime-cameraPosition+15.,30.)-15.;
-          local = mat3(viewMatrix) * relative;
-          alpha *= 1.-smoothstep(8.,15.,length(relative));
+        // 在世界坐标中循环分布，镜头转动或侧滑时颗粒仍保持视差。
+        vec3 fall = vec3(.75, -1.9, .25);
+        float size = .009 + .033*s;
+        float alpha = .84;
+        #ifdef RAIN
+          fall = vec3(.48,-13.,.24);
+          size *= 1.6;
+          alpha = .55;
         #endif
+        #ifdef DUST
+          fall = vec3(-.5, .17, -.08);
+          size *= .6;
+          alpha = .45;
+        #endif
+        vec3 relative = mod(position*30.+fall*uTime-cameraPosition+15.,30.)-15.;
+        vec3 local = mat3(viewMatrix) * relative;
+        alpha *= 1.-smoothstep(8.,15.,length(relative));
         vAlpha = alpha * uIntensity * smoothstep(.04,.8,-local.z);
         gl_PointSize = clamp(size*uPixels*projectionMatrix[1][1]/max(.35,-2.*local.z),1.,24.);
         gl_Position = projectionMatrix * vec4(local,1.);
@@ -143,8 +133,8 @@ export function hoops(ctx: SetPiece, falling: boolean) {
       varying vec3 vNormal;
       void main() {
         vUv = uv;
-        vPoint = (modelMatrix * vec4(position,1.)).xyz;
-        vNormal = mat3(modelMatrix) * normal;
+        vPoint = (instanceMatrix * vec4(position,1.)).xyz;
+        vNormal = mat3(instanceMatrix) * normal;
         gl_Position = projectionMatrix * viewMatrix * vec4(vPoint,1.);
       }
     `,
@@ -152,40 +142,55 @@ export function hoops(ctx: SetPiece, falling: boolean) {
       varying vec2 vUv;
       varying vec3 vPoint;
       varying vec3 vNormal;
+      uniform sampler2D uFine;
       ${air}
       void main(){
         float segment = fract(vUv.x * 16.);
-        vec3 paint = mix(vec3(1.9,.12,.009),vec3(1.14,1.06,.86),step(.76,segment));
+        float aa = min(.08,fwidth(vUv.x)*9.);
+        float tape = smoothstep(.76-aa,.76+aa,segment)*(1.-smoothstep(.99-aa,1.,segment));
+        vec3 paint = mix(vec3(1.9,.12,.009),vec3(1.14,1.06,.86),tape);
+        float groove = min(abs(segment-.76),min(segment,1.-segment));
+        paint *= .66+.34*smoothstep(.0,.012+aa,groove);
+        vec3 weave = texture2D(uFine,vUv*vec2(96.,3.)).rgb;
+        vec3 n = normalize(normalize(vNormal)+.12*(weave-.5));
+        vec3 view = normalize(cameraPosition-vPoint);
+        float flash = pow(max(0.,dot(reflect(-uSun,n),view)),32.);
         float glow = pow(max(0.,cos(vUv.x*12.566-uTime*3.)),9.);
-        vec3 color = paint * (.65+.8*max(0.,dot(uSun,normalize(vNormal)))) + vec3(1.,.42,.058)*glow;
+        vec3 color = paint * (.54+.24*weave.b+.8*max(0.,dot(uSun,n))) + vec3(1.,.42,.058)*glow;
+        color += flash*vec3(1.,.9,.76)*(.18+.68*tape);
         gl_FragColor = vec4(mist(color,vPoint),1.);
         ${outputColor}
       }
     `,
   })
-  const ring = new THREE.TorusGeometry(1.033, .033, 7, 96)
+  const rings = new THREE.InstancedMesh(new THREE.TorusGeometry(1.033,.033,8,96),material,marks.length)
+  rings.name = 'course-rings'
+  rings.frustumCulled = false
+  rings.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  ctx.scene.add(rings)
   const objects = marks.map(({ at, x, y, radius }, i) => {
-    const object = mesh(ctx.scene, ring, material, 'ring-' + i)
+    const object = new THREE.Object3D()
+    object.name = 'ring-' + i
     if (falling) {
       object.rotation.x = -Math.PI / 2
       object.position.set(x, length - at, -y)
     } else object.position.set(x, y, -at)
     object.scale.setScalar(radius)
+    object.updateMatrix()
+    object.matrixAutoUpdate = false
+    rings.add(object)
     return object
   })
+  let start = -1
   return (d: number) => {
-    for (let i = 0; i < objects.length; i++) {
-      const remaining = marks[i].at - d
-      objects[i].visible = remaining > -2 && remaining < (falling ? 580 : 510)
-    }
+    let first = 0
+    while (first<marks.length && marks[first].at<=d-2) first++
+    let end = first
+    while (end<marks.length && marks[end].at<d+(falling ? 580 : 510)) end++
+    if (start===first && rings.count===end-first) return
+    start = first
+    rings.count = end-first
+    for (let i=first;i<end;i++) rings.setMatrixAt(i-first,objects[i].matrix)
+    rings.instanceMatrix.needsUpdate = true
   }
-}
-
-// 只在视线前方保留若干段纵向网格，越过坡顶时不重新创建地形。
-export function section(d: number, geometry: THREE.BufferGeometry, columns: number, spacing: number, start: number,
-  length: number) {
-  const first = Math.max(0, Math.floor((d - start - 22) / spacing))
-  const last = Math.ceil((d - start + length) / spacing)
-  const stride = columns * 6
-  geometry.setDrawRange(first * stride, Math.min(geometry.index!.count, last * stride) - first * stride)
 }

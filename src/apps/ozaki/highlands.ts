@@ -1,12 +1,14 @@
 import * as THREE from 'three'
+import { conifers } from './conifers'
 import { glacialIce, snowLight } from './snowLight'
 import { skiContact, snowColumns, snowSurface } from './skiContact'
 import { skiTracks } from './skiTracks'
 import { skiGates } from './skiGates'
 import { arches, archProfile, archX, archY } from './arches'
-import { airborne, hoops, section, vapor } from './atmosphere'
+import { terrainBands } from './visibility'
+import { airborne, hoops, vapor } from './atmosphere'
 import { athlete } from './athlete'
-import { hash, outputColor } from './environment'
+import { gridIndex, hash, outputColor } from './environment'
 import { batch, gearMaterial } from './equipment'
 import { air, bedrock, boulders, crags, mesh, noise, patch, type SetPiece, type View } from './outdoors'
 import { crevasses, gapLength, skiCenter, skiFloor, skiHalfWidth, skiRocks, skiSlope, stages, streamLevel, streamWidth, streamX, valleyFir, wingCenter, wingFloor, wingWall, wingWidth } from './routes'
@@ -14,53 +16,31 @@ import { edgeSpray } from './wake'
 import { riskMarkers } from './risk'
 import { castShadow } from './shadow'
 
-function conifers(ctx: SetPiece, count: number, heightAt: (i: number, p: THREE.Vector3) => number) {
-  const geometry = new THREE.PlaneGeometry(1,1).translate(0,.5,0)
-  const material = new THREE.ShaderMaterial({
-    uniforms: { ...ctx.uniforms, uFir: { value: ctx.maps.trees } },
-    side: THREE.DoubleSide,
-    vertexShader: /* glsl */`
-      varying vec2 vUv;
-      varying vec3 vPoint;
-      varying vec3 vTint;
-      void main(){
-        vPoint = (instanceMatrix * vec4(position,1.)).xyz;
-        vUv = uv;
-        float variant = mod(floor(abs(instanceMatrix[3].z)),3.);
-        vTint = vec3(float(variant==0.),float(variant==1.),float(variant==2.));
-        gl_Position = projectionMatrix*viewMatrix*vec4(vPoint,1.);
-      }
-    `,
-    fragmentShader: /* glsl */`
-      varying vec2 vUv;
-      varying vec3 vPoint;
-      varying vec3 vTint;
-      uniform sampler2D uFir;
-      ${air}
-      void main(){
-        float needle = dot(texture2D(uFir,vUv).rgb,vTint);
-        if (needle < .15) discard;
-        vec3 pine = vec3(.014,.048,.053)*(.45 + 2.4*needle*vUv.y);
-        float frost = smoothstep(.38,.74,needle + vUv.y*.12);
-        vec3 color = mix(pine,vec3(.53,.68,.77),frost);
-        gl_FragColor = vec4(mist(color,vPoint),1.);
-        ${outputColor}
-      }
-    `,
-  })
-  const trees = new THREE.InstancedMesh(geometry,material,count*2)
-  const tree = new THREE.Object3D()
+function woodland(ctx: SetPiece, count: number, sun: ReturnType<typeof ridgeLight>['sample'],
+  plant: (i: number, p: THREE.Vector3) => number) {
+  const { trees,detail,range } = conifers(ctx,count)
+  const tree = new THREE.Object3D(), light = new THREE.Color()
+  let placed = 0
   for (let i=0;i<count;i++) {
-    const h = heightAt(i,tree.position)
-    tree.scale.set(.52*h,h,1)
-    tree.rotation.set(0,hash(i+671)*Math.PI,.14*(hash(i+611)-.5))
-    for (let j=0;j<2;j++) {
-      tree.rotation.y += Math.PI/2
-      tree.updateMatrix()
-      trees.setMatrixAt(i*2+j,tree.matrix)
+    const h = plant(i,tree.position)
+    if (!h) continue
+    const { x,y,z } = tree.position
+    // 翼装碰撞以树根的正上方为锥顶。雪道树冠可以随树干稍微倾斜。
+    tree.scale.set(.52*h,h,.52*h)
+    tree.rotation.set(0,hash(i+671)*Math.PI,ctx.stage===4 ? 0 : .115*(hash(i+611)-.5))
+    tree.updateMatrix()
+    // 记录树根、半高、树尖三个高度的受光，山脊投影穿过树冠时不会整棵忽明忽暗。
+    light.setRGB(sun(x,y,z),sun(x,y+.5*h,z),sun(x,y+h,z))
+    for (const mesh of [trees,detail]) {
+      mesh.setMatrixAt(placed,tree.matrix)
+      mesh.setColorAt(placed,light)
     }
+    placed++
   }
-  ctx.scene.add(trees)
+  trees.count = detail.count = placed
+  ctx.scene.add(trees,detail)
+  ctx.scenery.include(trees,.22,{fromRoot:ctx.uniforms.uRange.value})
+  ctx.scenery.include(detail,.22,{fromRoot:range})
 }
 
 // 将迎光山脊投影到垂直于横轴的平面。每隔一米保存一次遮挡轮廓，
@@ -110,7 +90,7 @@ function ridgeLight(ctx: SetPiece, ridge: THREE.BufferGeometry, length: number) 
     for (let i = 0; i < points.count; i++) light.setX(i,sample(points.getX(i),points.getY(i),points.getZ(i)))
     geometry.setAttribute('sunExposure',light)
   }
-  return { bake, update(x: number,y: number,d: number) {
+  return { bake, sample, update(x: number,y: number,d: number) {
     const exposure = .12+.88*sample(x,y,-d)
     ctx.sunlight.intensity = strength*exposure
     ctx.uniforms.uExposure.value = exposure
@@ -143,8 +123,8 @@ function pass(ctx: SetPiece, ski: boolean) {
         u*u*(ski ? 135 : 230) + ridges*ridges*16*Math.min(1,6*u)
       p.set(center(d) + s*radius, floor(d) + (ski ? -1.6 : 100) + raise, -d)
     })
-    mesh(ctx.scene,wall,surface,'ridge')
-    return wall
+    const ridge = mesh(ctx.scene,wall,surface,'ridge')
+    return { wall, show: terrainBands(ridge,cols,ctx.lowPower ? 5 : 3) }
   })
   const ledges = bedrock(ctx,'alpine',ski ? 5 : 13)
   boulders(ctx,ctx.lowPower ? 175 : 270,ledges,(stone,i) => {
@@ -154,17 +134,19 @@ function pass(ctx: SetPiece, ski: boolean) {
     const edge = ski ? half(d) : wingWall(d, 100, s)
     stone.position.set(center(d)+s*(edge+r*1.2),floor(d)+(ski ? 0 : 100)+r*(.05+hash(i+296)*.63),-d)
     stone.scale.set(r, r*(.7+hash(i+776)*1.15), r*1.42)
-  })
+  },ctx.uniforms.uRange.value)
   vapor(ctx,50,.36,0xdbeafa,(i,p,size) => {
     const d = hash(i+27)*(length + 440)
     const s = i%2 === 0 ? -1 : 1
     p.set(center(d)+s*half(d)*1.42,floor(d)+8+hash(i+701)*(ski ? 45 : 160),-d)
     size.set(125+hash(i+657)*113,20+hash(i+912)*51)
   })
-  const light = ridgeLight(ctx,sides[1],length)
-  return { bake: light.bake, update(x: number,y: number,d: number) {
+  const light = ridgeLight(ctx,sides[1].wall,length)
+  return { bake: light.bake, sample: light.sample, sides, start, spacing, cols, update(x: number,y: number,d: number) {
     light.update(x,y,d)
-    sides.forEach((geometry) => section(d,geometry,cols,spacing,start,reach))
+    const row = (d-start)/spacing
+    const near = (ski ? 104 : 175)*(ctx.lowPower ? .68 : 1)
+    for (const side of sides) side.show(row-22/spacing,row+near/spacing,row+reach/spacing)
   } }
 }
 
@@ -190,7 +172,8 @@ function glacier(ctx: SetPiece, bake: (geometry: THREE.BufferGeometry) => void) 
     p.set(x,streamLevel(d)+(.23+.87*h)*rise,-d)
   })
   bake(floor)
-  mesh(ctx.scene,floor,bedrock(ctx,'alpine',11,true),'valley')
+  const valley = mesh(ctx.scene,floor,bedrock(ctx,'alpine',11,true),'valley')
+  const banks = terrainBands(valley,floorCols,ctx.lowPower ? 6 : 4)
   const channel = new THREE.BufferAttribute(new Float32Array(2*(waterCols+1)*(rows+1)),2)
   const creek = patch(waterCols,rows,(p,i,j) => {
     const d = j*spacing+start
@@ -202,7 +185,7 @@ function glacier(ctx: SetPiece, bake: (geometry: THREE.BufferGeometry) => void) 
   })
   bake(creek)
   creek.setAttribute('channel',channel)
-  mesh(ctx.scene,creek,new THREE.ShaderMaterial({
+  const river = mesh(ctx.scene,creek,new THREE.ShaderMaterial({
     uniforms:ctx.uniforms,
     vertexShader: /* glsl */`
       attribute vec2 channel;
@@ -222,6 +205,7 @@ function glacier(ctx: SetPiece, bake: (geometry: THREE.BufferGeometry) => void) 
       varying vec3 vNormal;
       varying vec3 vStream;
       uniform sampler2D uWater;
+      uniform vec3 uDeck;
       ${air}
       ${castShadow}
       void main() {
@@ -238,6 +222,12 @@ function glacier(ctx: SetPiece, bake: (geometry: THREE.BufferGeometry) => void) 
         float glow = pow(max(0.,dot(reflected,uSun)),86.)*vStream.z;
         vec3 base = mix(vec3(.008,.096,.104),vec3(.08,.33,.31),current.b+.3*shore);
         vec3 sky = mix(vec3(.11,.17,.22),panorama(reflected),smoothstep(.15,.58,reflected.y));
+        // 翼尖掠溪时，双侧气流随离水高度衰减，横向尾迹沿溪水下游展开。
+        vec3 wake = vPoint-uDeck;
+        float ground = 1.-smoothstep(4.,13.,-wake.y);
+        float wing = abs(abs(wake.x)-1.04-.13*wake.z-.31*(spray.b-.5));
+        float wash = ground*smoothstep(-.6,1.6,wake.z)*(1.-smoothstep(2.,9.,wake.z));
+        aerated = max(aerated,wash*(1.-smoothstep(.06,.56,wing))*(.24+.67*spray.b));
         vec3 water = mix(base,sky,fresnel);
         water = mix(water,vec3(.91,1.13,1.27)*(.58+.73*spray.b),aerated);
         float shadow = athleteShade(vPoint);
@@ -248,9 +238,12 @@ function glacier(ctx: SetPiece, bake: (geometry: THREE.BufferGeometry) => void) 
       }
     `,
   }),'glacial-stream')
+  const channelRows = terrainBands(river,waterCols,ctx.lowPower ? 6 : 4)
   return (d: number) => {
-    section(d,floor,floorCols,spacing,start,900)
-    section(d,creek,waterCols,spacing,start,900)
+    const row = (d-start)/spacing
+    const seam = row+(ctx.lowPower ? 92 : 162)/spacing
+    banks(row-22/spacing,seam,row+900/spacing)
+    channelRows(row-22/spacing,seam,row+900/spacing)
   }
 }
 
@@ -273,13 +266,35 @@ export function wingsuit(ctx: SetPiece): View {
       const outward = Math.cos(Math.floor(i/(cols+1))*2*Math.PI/rows)
       sun.setX(i,sun.getX(i)*(.11+.89*THREE.MathUtils.smoothstep(outward,-1,.2)))
     }
-    return mesh(scene,geometry,stone,'rock-window')
+    // 环向和纵剖面的首尾点重合，跨接缝平均法线，消除岩面上的整圈高光折线。
+    const normals = geometry.getAttribute('normal')
+    const n = new THREE.Vector3(), other = new THREE.Vector3()
+    function weld(i: number,j: number) {
+      n.fromBufferAttribute(normals,i).add(other.fromBufferAttribute(normals,j)).normalize()
+      normals.setXYZ(i,n.x,n.y,n.z)
+      normals.setXYZ(j,n.x,n.y,n.z)
+    }
+    for (let r=0;r<=rows;r++) weld(r*(cols+1),r*(cols+1)+cols)
+    for (let c=0;c<=cols;c++) weld(c,rows*(cols+1)+c)
+    const near = geometry.index!
+    const far = gridIndex(cols,rows,ctx.lowPower ? 2 : 4,ctx.lowPower ? 2 : 3)
+    const index = new Uint16Array(near.count+far.count)
+    index.set(near.array)
+    index.set(far.array,near.count)
+    geometry.setIndex(new THREE.BufferAttribute(index,1))
+    const arch = mesh(scene,geometry,stone,'rock-window')
+    return (along: number) => {
+      arch.visible = along > -48 && along < 920
+      if (along>260) geometry.setDrawRange(near.count,far.count)
+      else geometry.setDrawRange(0,near.count)
+    }
   })
-  riskMarkers(scene,4,ctx.uniforms.uTime)
+  const risks = riskMarkers(scene,4,ctx.uniforms.uTime)
   const rings = hoops(ctx,false)
   const pilot = athlete(ctx)
+  ctx.uniforms.uDeck.value = pilot.root.position
   const valley = glacier(ctx,walls.bake)
-  conifers(ctx,1000,(i,p) => {
+  woodland(ctx,1000,walls.sample,(i,p) => {
     const tree = valleyFir(i)
     p.set(tree.x,wingFloor(tree.d)-1,-tree.d)
     return tree.height
@@ -288,12 +303,13 @@ export function wingsuit(ctx: SetPiece): View {
   return (run,time,intro,reduced) => {
     const { meters:d, x, y, lean } = run
     rings(d)
+    risks(d)
     walls.update(x,y,d)
     let framing = 0
     for (let i=0; i<arches.length; i++) {
       const mark = arches[i]
       const along = mark.at-d
-      windows[i].visible = along > -48 && along < 920
+      windows[i](along)
       if (Math.abs(along)>55) continue
       const across = Math.hypot(x-archX(mark,d),y-archY(mark,d))
       if (!reduced) framing = (1-THREE.MathUtils.smoothstep(Math.abs(along),7,55))*
@@ -339,7 +355,19 @@ function gapMarkers(ctx: SetPiece) {
         .translate(x,skiFloor(start)+.16+j*.46,-start), j%2 ? black : 0xffb824)
     }
   }
-  ctx.scene.add(flags.mesh(fabric))
+  const markers = flags.mesh(fabric)
+  markers.name = 'gap-markers'
+  ctx.scene.add(markers)
+  const stride = markers.geometry.index!.count/crevasses.length
+  return (d: number) => {
+    let first = 0, end = 0
+    for (const at of crevasses) {
+      if (at<d-12) first++
+      if (at<d+470) end++
+    }
+    markers.visible = end>first
+    markers.geometry.setDrawRange(first*stride,(end-first)*stride)
+  }
 }
 
 // 沿坡埋入雪层，保留棱面和岩顶积雪。只绕坡面法线旋转，避免倾斜实例把石角伸进滑行路线。
@@ -363,6 +391,29 @@ function snowRocks(ctx: SetPiece) {
     stones.setMatrixAt(i,pose.matrix)
   }
   ctx.scene.add(stones)
+  ctx.scenery.include(stones,0,ctx.uniforms.uRange.value)
+}
+
+// 雪道两侧山壁与雪面相交。沿树根所在的那一排向下求交，保留最上层的着地点。
+function bankHeight(walls: ReturnType<typeof pass>) {
+  const { sides, start, spacing, cols } = walls
+  const ray = new THREE.Ray()
+  ray.direction.set(0,-1,0)
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3()
+  return (x: number,d: number,side: number) => {
+    const wall = sides[side].wall
+    const position = wall.getAttribute('position'), index = wall.index!
+    const begin = Math.floor((d-start)/spacing)*cols*6
+    ray.origin.set(x,600,-d)
+    let y = -Infinity
+    for (let i=begin;i<begin+cols*6;i+=3) {
+      a.fromBufferAttribute(position,index.getX(i))
+      b.fromBufferAttribute(position,index.getX(i+1))
+      c.fromBufferAttribute(position,index.getX(i+2))
+      if (ray.intersectTriangle(a,b,c,false,hit)) y = Math.max(y,hit.y)
+    }
+    return y
+  }
 }
 
 export function slalom(ctx: SetPiece): View {
@@ -375,6 +426,7 @@ export function slalom(ctx: SetPiece): View {
   const ice = glacialIce(ctx)
   const cols = snowColumns
   const slabs: THREE.BufferGeometry[] = []
+  const slopes: ((d: number) => void)[] = []
   const snowHeight = (u: number,d: number) =>
     skiFloor(d)+.055*(noise(u*23,d*.7)-.5)+Math.abs(u)**9*1.9
   // 裂缝两缘独立建面，谷口没有连接三角形。
@@ -388,10 +440,12 @@ export function slalom(ctx: SetPiece): View {
       p.set(skiCenter(d)+u*15,snowHeight(u,d),-d)
     })
     walls.bake(slab)
-    mesh(scene,slab,snow,'snowfield')
+    const slope = terrainBands(mesh(scene,slab,snow,'snowfield'),cols,ctx.lowPower ? 6 : 4)
+    const density = rows/(to-start)
+    slopes.push(d=>slope((d-start-22)*density,(d-start+(ctx.lowPower ? 62 : 97))*density,(d-start+470)*density))
     slabs.push(slab)
     if (to < 1500) {
-      for (const edge of [to,to+gapLength]) {
+      const faces = [to,to+gapLength].map(edge => {
         const depth = new THREE.BufferAttribute(new Float32Array((cols+1)*17),1)
         const wall = patch(cols,16,(p,i,j) => {
           const u = i/(cols*.5)-1, dx = u*15
@@ -402,23 +456,33 @@ export function slalom(ctx: SetPiece): View {
           depth.setX(j*(cols+1)+i,h)
         })
         wall.setAttribute('belowLip',depth)
-        mesh(scene,wall,ice,'rift')
-      }
-      mesh(scene,new THREE.BoxGeometry(38,1,12),new THREE.MeshBasicMaterial({color:0x061723})).position.set(
-        skiCenter(to),skiFloor(to)-15,-to-3.5)
+        return mesh(scene,wall,ice,'rift')
+      })
+      const floor = mesh(scene,new THREE.BoxGeometry(38,1,12),new THREE.MeshBasicMaterial({color:0x061723}),'rift-floor')
+      floor.position.set(skiCenter(to),skiFloor(to)-15,-to-gapLength/2)
+      slopes.push(d => {
+        const ahead = to-d
+        // 两岸在雪道可见范围内同时出现。远处的缝底完全藏在近岸雪面后。
+        faces[0].visible = faces[1].visible = ahead>=-gapLength-12 && ahead<=470
+        floor.visible = faces[0].visible && ahead<42
+      })
     }
     from = to+gapLength
   }
-  gapMarkers(ctx)
+  slopes.push(gapMarkers(ctx))
   snowRocks(ctx)
-  conifers(ctx,460,(i,p) => {
+  const surface = snowSurface(slabs)
+  const bank = bankHeight(walls)
+  woodland(ctx,460,walls.sample,(i,p) => {
     const d = hash(i+54)*1470
-    p.set(skiCenter(d)+(i%2 ? 1 : -1)*(12.92+hash(i+21)*2.3),skiFloor(d)-.35,-d)
+    if (crevasses.some(edge=>d>=edge-.55 && d<=edge+gapLength+.55)) return 0
+    const x = skiCenter(d)+(i%2 ? 1 : -1)*(12.92+hash(i+21)*1.88)
+    const y = Math.max(surface(x,d),bank(x,d,i%2))-.08
+    p.set(x,y,-d)
     const height = 4+hash(i+2)*10
-    shade.pine(i,p.x,d,height)
+    shade.pine(i,x,d,height,y-skiFloor(d))
     return height
   })
-  const surface = snowSurface(slabs)
   const updateGates = flags.plant(surface)
   const contact = skiContact(surface)
   const gear = contact.gear
@@ -433,12 +497,7 @@ export function slalom(ctx: SetPiece): View {
     walls.update(x,y,d)
     shade.expose(x,d,air)
     updateGates(run,reduced)
-    for (let i=0;i<slabs.length;i++) {
-      const start = i===0 ? -26 : crevasses[i-1]+gapLength
-      const end = crevasses[i] ?? 1560
-      if (end < d-22 || start > d+470) slabs[i].setDrawRange(0,0)
-      else section(d,slabs[i],cols,(end-start)/Math.ceil((end-start)*1.4),start,470)
-    }
+    for (const show of slopes) show(d)
     const airborne = THREE.MathUtils.smoothstep(air, .02, .77)
     const edge = contact.fit(run,air)
     const impact = THREE.MathUtils.smoothstep(run.immunity, 1.13, 1.6)

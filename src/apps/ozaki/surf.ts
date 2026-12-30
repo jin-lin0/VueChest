@@ -84,7 +84,7 @@ export function surface(x: number, d: number, time: number) {
 export const windWaves = trains.map(({ amplitude, x, z, frequency }) => /* glsl */`
   {
     vec2 k = vec2(${x}, ${z});
-    float phase = dot(p.xz,k) + uTime * ${frequency.toFixed(2)};
+    float phase = dot(p.xz,k) + waveTime * ${frequency.toFixed(2)};
     p.y += ${amplitude} * sin(phase);
     slope += ${amplitude} * k * cos(phase);
   }
@@ -113,7 +113,7 @@ export function breakerProfile(d: number) {
   const contact = Math.sqrt(height/drop)
   const clearance = height-drop*fall*fall
   return {
-    center, w, cover, energy,
+    center, w, cover, energy, crest: split,
     impactX: crown+(impact-crown)*contact,
     wash: clamp(1-clearance/1.5,0,1),
     lip(t: number) {

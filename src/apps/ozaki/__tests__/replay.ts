@@ -1,4 +1,4 @@
-import type { Direction } from '../course'
+import type { Direction, Run } from '../course'
 
 // 每个字符是一段 0.2 秒的按键记录。用真实输入通关，不跳关或修改模拟状态。
 const codes = ['', 'L', 'R', 'U', 'D', 'S', 'LU', 'RU', 'LD', 'RD', 'LS', 'RS', 'US', 'DS', 'LUS', 'RUS', 'LDS', 'RDS']
@@ -102,4 +102,16 @@ export const twistReplays = (['ArrowLeft','ArrowRight'] as const).map(side =>
 export const spotReplays = {
   1: rollReplays[1].map((keys,i) => i<186 ? keys : new Set([...keys].filter(k=>k!=='Space'))),
   2: rollReplays[2].map((keys,i) => i<85 ? keys : new Set([...keys].filter(k=>k!=='Space'))),
+}
+
+// 从实际按键回放中截出助跑段，覆盖键盘和触控共用的 60 Hz 步进。
+const recordings = [replays[0],rollReplays[1],spotReplays[2].slice(49),tubeReplay.slice(15),archReplay.slice(85),
+  spinReplay.slice(68),lockReplay,twistReplays[0]]
+
+export function drillInput(run: Run, frame: number) {
+  const tick = run.stage===7 ? frame : Math.floor(frame/12)
+  const keys = new Set<Direction>(recordings[run.stage][tick])
+  if (!run.stage && (frame>=72 && frame<84 || run.y>0 && run.braceWindow && run.braceAt<0)) keys.add('ArrowUp')
+  if (run.stage===3 && run.canBurst) keys.add('Space')
+  return keys
 }

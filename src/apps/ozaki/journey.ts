@@ -7,7 +7,7 @@ export function advance(progress: OzakiProgress, run: Run): OzakiProgress {
 
 // 单项只进对应的成绩榜。试练不改征程，连闯只在完成第八项时结算一局。
 export function finishChapter(profile: GameCenterProfile, run: Run, practice = false) {
-  if (run.phase !== 'won' || (!practice && run.stage !== profile.ozaki.completed)) return profile
+  if (run.drill || run.phase !== 'won' || (!practice && run.stage !== profile.ozaki.completed)) return profile
   const ranked = addHighScore(profile, {
     id: crypto.randomUUID(), gameId: 'ozaki', playedAt: Date.now(),
     won: true, score: run.score, duration: run.seconds,

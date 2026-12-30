@@ -62,7 +62,6 @@ export class OutdoorScene {
   update(run: RunPose, time: number, intro: number, reduced: boolean, pixels: number) {
     this.ctx.uniforms.uTime.value = time
     this.ctx.uniforms.uPixels.value = pixels
-    if (this.camera.view?.enabled) this.camera.clearViewOffset()
     const portrait = clamp(1.12-this.camera.aspect,0,.84)
     const base = [0,77,79,73,74,71,75,76][run.stage]
     let change = reduced ? 0 : Math.min(4,run.speed*.11)
@@ -77,13 +76,18 @@ export class OutdoorScene {
       change += 6.3*THREE.MathUtils.smoothstep(run.speed, 12, 21)
     }
     const fov = base + portrait*31 + change
-    if (Math.abs(this.camera.fov - fov) > .05) {
+    // 插值帧的小幅变焦也要生效，避免缓慢加速时视野分级跳动。
+    if (this.camera.view?.enabled) {
+      this.camera.fov = fov
+      this.camera.clearViewOffset()
+    } else if (this.camera.fov !== fov) {
       this.camera.fov = fov
       this.camera.updateProjectionMatrix()
     }
     this.view(run,time,intro,reduced)
     if (run.stage === 1 || run.stage === 2 || run.stage === 4 || run.stage === 7) this.frameRings(run)
     if (intro > 0 && run.stage !== 0) this.frameOpening(run.stage, intro)
+    this.ctx.scenery.update(this.camera)
   }
 
   // 在跟拍构图上平移取景框，横屏给左侧标题留白，竖屏把人物放在标题和操作之间。

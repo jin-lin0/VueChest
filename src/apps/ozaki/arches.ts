@@ -19,7 +19,11 @@ export function archProfile(mark: Mark, angle: number) {
   const inner = mark.radius + 3.45 + ledge + 1.2*Math.sin(angle)**2
   // 靠谷心一侧的上缘收窄，给不进岩窗的航线留出净空。
   const notch = Math.max(0,.7*Math.sin(angle)-.71*side*Math.cos(angle))**8
-  const outer = Math.max(inner+2.5,17.1 + 13.8*bank**2 + 8.9*foot**2 + 1.18*ledge + .76*Math.cos(4*angle)-2.35*notch)
+  // 在拱肩和落地处加上沿断层延伸的岩肋，保持孔口和谷心绕行侧的净空。
+  const strut = Math.max(0,Math.cos(7*angle+.11*mark.at))**4
+  const joint = Math.abs(Math.sin(13*angle+.081*mark.at))
+  const spur = (bank+.76*foot)*(.93+3.2*strut-1.16*joint)
+  const outer = Math.max(inner+2.5,17.1 + 13.8*bank**2 + 8.9*foot**2 + 1.18*ledge + .76*Math.cos(4*angle)-2.35*notch+spur)
   const depth = 5.3 + 2.2*foot + 1.26*bank + .67*Math.sin(7*angle)
   return { radius: (inner+outer)/2, width: (outer-inner)/2, depth }
 }

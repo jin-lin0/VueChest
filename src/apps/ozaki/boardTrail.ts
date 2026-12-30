@@ -23,6 +23,8 @@ export function boardTrail(ctx: SetPiece) {
     } else if (Math.floor(d)>Math.floor(head.value)) {
       for (let i=Math.floor(head.value)+1; i<=d; i++) {
         sample.lerpVectors(previous,current,clamp((i-head.value)/(d-head.value),0,1))
+        // 起跳与落浪之间的路程没有触水，不能把落浪后的白沫插回空中那一段。
+        if (ctx.stage===3 && (!previous.z || !current.z)) sample.z = 0
         sample.toArray(data,(i%count)*4)
       }
       texture.needsUpdate = true
