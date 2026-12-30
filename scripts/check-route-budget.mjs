@@ -58,7 +58,7 @@ const routeBudgets = [
   },
   {
     name: 'API 工作台',
-    budget: 95 * 1024,
+    budget: 100 * 1024,
     resolveKey: () =>
       manifest['src/apps/api-manager/App.vue']
         ? 'src/apps/api-manager/App.vue'

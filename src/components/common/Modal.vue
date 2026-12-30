@@ -168,6 +168,7 @@ const { close } = useOverlay({
   color: var(--text-primary);
 }
 .vc-modal__body {
+  color: var(--text-body);
   padding: var(--vc-modal-body-pad, 18px var(--vc-modal-inset) 20px);
   overscroll-behavior: contain;
   overflow: auto;
