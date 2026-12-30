@@ -50,6 +50,13 @@ const routeBudgets = [
     eagerDynamic: stockResearchEntries,
   },
   {
+    name: '开发工具箱（文本转换）',
+    // 默认打开文本转换。高亮、操作源码和转换实现按需加载。
+    budget: 80 * 1024,
+    resolveKey: () => 'src/apps/dev-toolbox/App.vue',
+    eagerDynamic: [{ name: 'TextTransformTool' }],
+  },
+  {
     name: 'API 工作台',
     budget: 95 * 1024,
     resolveKey: () =>

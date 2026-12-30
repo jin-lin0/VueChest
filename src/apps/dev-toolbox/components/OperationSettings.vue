@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { jsonCodec } from '../json'
+import { computed, defineAsyncComponent, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeftRight, Terminal } from '@lucide/vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
@@ -14,6 +15,11 @@ const emit = defineEmits<{ reuse: [input: string] }>()
 const router = useRouter()
 const JsonExplorer = defineAsyncComponent(() => import('@/components/business/JsonExplorer.vue'))
 const choosingPath = ref(false)
+const codec = shallowRef<Awaited<ReturnType<typeof jsonCodec>>>()
+async function showPaths() {
+  codec.value = await jsonCodec()
+  choosingPath.value = true
+}
 const operation = computed(() => step.value.operation)
 const format = computed(() => resolveFormat(props.input, step.value))
 const sources = computed(() => [
@@ -102,6 +108,18 @@ function swap() {
         ><input type="checkbox" v-model="step.forceText" />保留文本</label
       >
     </template>
+    <CustomSelect
+      v-if="operation === 'json-format'"
+      :model-value="step.indent ?? 2"
+      :options="[
+        { value: 2, label: '缩进 2 格' },
+        { value: 4, label: '缩进 4 格' },
+      ]"
+      aria-label="JSON 缩进"
+      size="sm"
+      width="122px"
+      @change="step.indent = Number($event)"
+    />
     <template v-if="operation === 'radix'">
       <CustomSelect
         :model-value="step.fromBase ?? 10"
@@ -210,9 +228,9 @@ function swap() {
       placeholder="JSON 路径"
     />
     <template v-if="operation === 'json-path'">
-      <button :disabled="!input.trim()" @click="choosingPath = true">选择字段</button>
+      <button :disabled="!input.trim()" @click="showPaths">选择字段</button>
       <Modal v-model:open="choosingPath" title="选择字段" :width="620">
-        <JsonExplorer :text="input" selectable @select="selectPath" />
+        <JsonExplorer :text="input" :codec="codec" selectable @select="selectPath" />
       </Modal>
     </template>
     <input
@@ -233,6 +251,13 @@ function swap() {
       :value="step.flags ?? 'g'"
       @input="step.flags = ($event.target as HTMLInputElement).value"
       aria-label="正则标志"
+    />
+    <input
+      v-if="operation === 'matches'"
+      type="text"
+      v-model="step.capture"
+      aria-label="捕获组编号或名称"
+      placeholder="捕获组编号或名称"
     />
     <input
       v-if="['replace', 'regex-replace'].includes(operation)"

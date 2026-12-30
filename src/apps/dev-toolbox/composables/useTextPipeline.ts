@@ -69,10 +69,12 @@ export function useTextPipeline(
     return previous ? (outputFor(previous.id) ?? '') : input.value
   }
   let revision = 0
+  let running: AbortController | undefined
   let timer: ReturnType<typeof setTimeout>
 
   function invalidate() {
     clearTimeout(timer)
+    running?.abort()
     revision++
     busy.value = false
     error.value = ''
@@ -97,6 +99,7 @@ export function useTextPipeline(
     // 回看时直接前进到已完成的结果，避免重复执行 JS 或覆盖后续手动编辑。
     if (next && completed.value.has(next.id)) return next
     const ticket = ++revision
+    running = new AbortController()
     const text = input.value
     const plan = steps.value.map((s) => ({ ...s }))
     const source = next ? (current.value?.output ?? text) : text
@@ -104,7 +107,12 @@ export function useTextPipeline(
     error.value = ''
     previewStage.value = ''
     try {
-      const result = await runPipeline(source, next ? [{ ...next }] : plan, runCustom)
+      const result = await runPipeline(
+        source,
+        next ? [{ ...next }] : plan,
+        runCustom,
+        running.signal,
+      )
       if (ticket !== revision) return
       if (next) stages.value.push(...result.stages)
       else stages.value = result.stages

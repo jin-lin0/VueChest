@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onUnmounted } from 'vue'
+import { ref, computed, onActivated, onDeactivated, onUnmounted } from 'vue'
+import { dateText } from '../time'
+import SettingChoices from '@/components/common/SettingChoices.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { useToast } from '@/composables/useToast'
 
@@ -46,7 +48,7 @@ const diffState = computed<{ result: DiffResult | null; error: string }>(() => {
       hours: Math.floor((totalSec % 86400) / 3600),
       minutes: Math.floor((totalSec % 3600) / 60),
       seconds: totalSec % 60,
-      totalSec,
+      totalSec: b < a ? -totalSec : totalSec,
       isNeg: b < a,
     },
     error: '',
@@ -57,12 +59,14 @@ const diffError = computed(() => diffState.value.error)
 
 // (b) 倒计时：每秒刷新
 const now = ref(Date.now())
-const timer = window.setInterval(() => {
+let timer: number | undefined
+onActivated(() => {
   now.value = Date.now()
-}, 1000)
-onUnmounted(() => {
-  clearInterval(timer)
+  timer = window.setInterval(() => (now.value = Date.now()), 1000)
 })
+const stop = () => window.clearInterval(timer)
+onDeactivated(stop)
+onUnmounted(stop)
 
 const countdownState = computed<{ result: CountdownResult | null; error: string }>(() => {
   const v = targetInput.value
@@ -73,7 +77,7 @@ const countdownState = computed<{ result: CountdownResult | null; error: string 
   }
   const diffMs = t - now.value
   const expired = diffMs <= 0
-  const totalSec = Math.floor(Math.abs(diffMs) / 1000)
+  const totalSec = expired ? Math.floor(-diffMs / 1000) : Math.ceil(diffMs / 1000)
   return {
     result: {
       days: Math.floor(totalSec / 86400),
@@ -89,18 +93,18 @@ const countdown = computed(() => countdownState.value.result)
 const cdError = computed(() => countdownState.value.error)
 
 function segText(d: DurationParts): string {
-  return `${d.days}天 ${d.hours}时 ${d.minutes}分 ${d.seconds}秒`
+  return (
+    ('isNeg' in d && d.isNeg ? '-' : '') + `${d.days}天 ${d.hours}时 ${d.minutes}分 ${d.seconds}秒`
+  )
 }
 
-function setNowEnd() {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  endInput.value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+function localTime(ms = Date.now()) {
+  return dateText(new Date(ms), 'local').replace(' ', 'T')
 }
-function setTargetNow() {
-  const d = new Date(Date.now() + 3600 * 1000)
-  const p = (n: number) => String(n).padStart(2, '0')
-  targetInput.value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+function swap() {
+  const old = startInput.value
+  startInput.value = endInput.value
+  endInput.value = old
 }
 </script>
 
@@ -110,12 +114,14 @@ function setTargetNow() {
     <section class="card">
       <div class="card-head">
         <span class="card-title">时长计算</span>
-        <div class="row">
-          <label class="radio"><input type="radio" value="diff" v-model="mode" /> 两时间差</label>
-          <label class="radio"
-            ><input type="radio" value="countdown" v-model="mode" /> 倒计时</label
-          >
-        </div>
+        <SettingChoices
+          v-model="mode"
+          label="计算类型"
+          :options="[
+            { value: 'diff', label: '时间差' },
+            { value: 'countdown', label: '倒计时' },
+          ]"
+        />
       </div>
 
       <!-- (a) 时间差 -->
@@ -125,17 +131,17 @@ function setTargetNow() {
           type="datetime-local"
           step="1"
           class="inp mono"
-          placeholder="开始时间"
+          aria-label="开始时间"
         />
-        <span class="tilde">→</span>
+        <button class="mini" aria-label="交换起止时间" title="交换起止时间" @click="swap">⇄</button>
         <input
           v-model="endInput"
           type="datetime-local"
           step="1"
           class="inp mono"
-          placeholder="结束时间"
+          aria-label="结束时间"
         />
-        <button class="mini" @click="setNowEnd">结束=现在</button>
+        <button class="mini" @click="endInput = localTime()">结束于现在</button>
       </div>
 
       <!-- (b) 倒计时 -->
@@ -145,18 +151,20 @@ function setTargetNow() {
           type="datetime-local"
           step="1"
           class="inp mono"
-          placeholder="目标时间"
+          aria-label="目标时间"
         />
-        <button class="mini" @click="setTargetNow">+1 小时</button>
+        <button class="mini" @click="targetInput = localTime(Date.now() + 3600000)">+1 小时</button>
       </div>
 
-      <p v-if="diffError || cdError" class="err">{{ diffError || cdError }}</p>
+      <p v-if="mode === 'diff' ? diffError : cdError" role="alert" class="err">
+        {{ mode === 'diff' ? diffError : cdError }}
+      </p>
     </section>
 
     <!-- (a) 结果 -->
-    <section v-if="mode === 'diff'" class="card">
+    <section v-if="mode === 'diff' && diff" class="card">
       <div class="card-title">差值</div>
-      <div v-if="diff" class="result">
+      <div class="result">
         <div class="seg-grid">
           <div class="seg">
             <span class="k">天</span><span class="v mono">{{ diff.days }}</span>
@@ -172,7 +180,7 @@ function setTargetNow() {
           </div>
         </div>
         <div class="out-row">
-          <span class="k">{{ diff.isNeg ? '结束早于开始' : '可读' }}</span>
+          <span class="k">{{ diff.isNeg ? '结束早于开始' : '时长' }}</span>
           <span class="v mono">{{ segText(diff) }}</span>
           <CopyButton :text="segText(diff)" variant="mini" :toast="addToast" />
         </div>
@@ -181,14 +189,13 @@ function setTargetNow() {
           <CopyButton :text="String(diff.totalSec)" variant="mini" :toast="addToast" />
         </div>
       </div>
-      <p v-else class="hint">选择开始与结束时间后自动计算。</p>
     </section>
 
     <!-- (b) 结果 -->
-    <section v-else class="card">
+    <section v-else-if="mode === 'countdown' && countdown" class="card">
       <div class="card-title">剩余时间</div>
-      <div v-if="countdown" class="result">
-        <div v-if="countdown.expired" class="expired">⏰ 目标时间已到达 / 已过期</div>
+      <div class="result">
+        <div v-if="countdown.expired" class="expired">已到达目标时间</div>
         <div v-else class="seg-grid">
           <div class="seg">
             <span class="k">天</span><span class="v mono">{{ countdown.days }}</span>
@@ -204,14 +211,11 @@ function setTargetNow() {
           </div>
         </div>
         <div class="out-row">
-          <span class="k">{{ countdown.expired ? '已过期' : '可读' }}</span>
-          <span class="v mono">{{
-            countdown.expired ? segText(countdown) + '（前）' : segText(countdown)
-          }}</span>
+          <span class="k">{{ countdown.expired ? '已过' : '剩余' }}</span>
+          <span class="v mono">{{ segText(countdown) }}</span>
           <CopyButton :text="segText(countdown)" variant="mini" :toast="addToast" />
         </div>
       </div>
-      <p v-else class="hint">选择目标时间后，每秒刷新剩余时长。</p>
     </section>
   </div>
 </template>
@@ -259,14 +263,6 @@ function setTargetNow() {
   align-items: center;
   flex-wrap: wrap;
 }
-.radio {
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  cursor: pointer;
-}
 .inp {
   flex: 1;
   min-width: 0;
@@ -281,10 +277,6 @@ function setTargetNow() {
 .inp:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.15);
-}
-.tilde {
-  color: var(--text-muted);
-  flex-shrink: 0;
 }
 .mini {
   background: var(--bg-card);
@@ -352,11 +344,6 @@ function setTargetNow() {
 }
 .err {
   color: var(--danger-text);
-  font-size: var(--font-size-control);
-  margin: 0.3rem 0 0;
-}
-.hint {
-  color: var(--text-muted);
   font-size: var(--font-size-control);
   margin: 0.3rem 0 0;
 }

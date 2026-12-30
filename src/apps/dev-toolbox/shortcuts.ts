@@ -1,29 +1,18 @@
-import { searchEntries } from './catalog'
-import { searchOperations } from './operations'
-import { encodePipeline } from './pipelineLink'
+import { resolveEntry } from './catalog'
+import { createNavigation, operationKey } from './navigation'
+
+// 工作台和工具箱共用排序及直达标识，工作台的工具目录只包含内置项。
+const catalog = createNavigation([], [])
 
 export function searchToolShortcuts(query: string) {
-  const text = query.trim()
-  if (!text) return []
-  const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, '')
-  const term = normalize(text)
-  const tools = searchEntries(text, false).map(({ id, name, tool }) => ({
-    id: 'tool-' + id,
-    label: tool.views.find((view) => view.id === id && normalize(view.label) === term)?.label ?? name,
-    icon: tool.icon,
-    description: tool.group,
-    route: '/dev-toolbox?tool=' + id,
-  }))
-  const operations = searchOperations(text, []).map(({ value, label, group }) => ({
-    id: 'operation-' + value,
-    label,
-    icon: undefined,
-    description: '文本转换 · ' + group,
-    route: '/dev-toolbox?tool=text-transform&p=' + encodePipeline([{ id: value, operation: value }]),
-  }))
-  const score = (label: string) => {
-    const name = normalize(label)
-    return name === term ? 3 : name.startsWith(term) ? 2 : name.includes(term) ? 1 : 0
-  }
-  return [...tools, ...operations].sort((a, b) => score(b.label) - score(a.label))
+  return catalog.search(query).map(({ id, name, icon, operation, direction, detail }) => {
+    const key = operation && operationKey(operation, direction)
+    return {
+      id: key ? 'operation-' + key : 'tool-' + id,
+      label: name,
+      icon,
+      description: key ? '文本转换 · ' + detail : resolveEntry(id)!.tool.group,
+      route: key ? '/dev-toolbox?tool=text-transform&operation=' + key : '/dev-toolbox?tool=' + id,
+    }
+  })
 }

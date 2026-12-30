@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from 'vue'
-import { AlignLeft, CodeXml, Play } from '@lucide/vue'
+import { AlignLeft, CodeXml, Download, Play } from '@lucide/vue'
 import type { Plugin } from 'prettier'
 import { useToast } from '@/composables/useToast'
+import { downloadFile } from '@/utils/common'
+import ActionMenu from '@/components/common/ActionMenu.vue'
+import CopyButton from '@/components/common/CopyButton.vue'
 import Modal from '@/components/common/Modal.vue'
 import CodeEditor from './CodeEditor.vue'
+import ModulePicker from './ModulePicker.vue'
+import { moduleImport, type ModuleName } from '../operationModules'
 import { builtinCode } from '../operationSource'
 import { parseScript, executeScript } from '../customOperations'
 import { customOperations, saveOperations } from '../textLibrary'
@@ -24,12 +29,32 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; saved: [item: CustomOperation] }>()
 const { addToast } = useToast()
 const codeId = useId()
+const editor = ref<InstanceType<typeof CodeEditor>>()
 const nameInput = ref<HTMLInputElement>()
 const viewing = ref(!!props.builtin)
 const original = props.builtin ? stepLabel(props.builtin, []) : ''
 const name = ref(props.operation?.name ?? (original ? original + ' · 副本' : ''))
 const code = ref(
   props.builtin ? builtinCode(props.builtin) : (props.operation?.code ?? 'return input'),
+)
+const prepared = ref<Awaited<ReturnType<typeof parseScript>>>()
+watch(
+  code,
+  async (value, _, onCleanup) => {
+    prepared.value = undefined
+    if (!value.trim()) return
+    let cancelled = false
+    onCleanup(() => {
+      cancelled = true
+    })
+    try {
+      const script = await parseScript(value)
+      if (!cancelled) prepared.value = script
+    } catch {
+      // 编辑中暂不显示语法错误，保存或试运行时再提示。
+    }
+  },
+  { immediate: true },
 )
 const error = ref('')
 const busy = ref(false)
@@ -51,6 +76,33 @@ function customize() {
   })
 }
 
+async function insertModule(module: ModuleName) {
+  if (viewing.value || busy.value) return
+  const source = code.value
+  // 输入尚未完成时也允许插入，不改动原有代码。
+  const script = prepared.value ?? (await parseScript(source).catch(() => undefined))
+  if (source !== code.value) return
+  const location = script?.locations.get(module)
+  if (location) {
+    editor.value?.selectRange(location.start, location.end)
+    return
+  }
+  const statement = moduleImport(module, script?.bindings)
+  code.value = statement + '\n' + source
+  await nextTick()
+  editor.value?.selectRange(statement.length + 1, statement.length + 1)
+}
+
+function download() {
+  if (!prepared.value) return
+  const base = (viewing.value ? original : name.value.trim()) || 'transform'
+  downloadFile(
+    base.replace(/[\\/:*?"<>|]/g, '-') + '.mjs',
+    prepared.value.moduleCode,
+    'text/javascript',
+  )
+}
+
 async function save() {
   const title = name.value.trim()
   if (!title || !code.value.trim() || busy.value) return
@@ -68,8 +120,12 @@ async function save() {
   }
   busy.value = true
   try {
-    await parseScript(item.code)
+    const script = await parseScript(item.code)
     if (name.value.trim() !== title || code.value !== item.code) return
+    if (script.unsupported) {
+      error.value = script.unsupported
+      return
+    }
     const next = props.operation
       ? customOperations.value.map((r) => (r.id === item.id ? item : r))
       : [item, ...customOperations.value]
@@ -102,28 +158,21 @@ async function format() {
   if (!source.trim() || busy.value || viewing.value) return
   busy.value = true
   try {
-    const { imports, body } = await parseScript(source)
+    await parseScript(source)
     const [prettier, babel, estree] = await Promise.all([
       import('prettier/standalone'),
       import('prettier/plugins/babel'),
       import('prettier/plugins/estree'),
     ])
-    const text = await prettier.format(
-      'async function transform(input, tools) {\n' + body + '\n}',
-      {
-        parser: 'babel',
-        semi: false,
-        singleQuote: true,
-        printWidth: 100,
-        plugins: [babel, estree] as unknown as Plugin[],
-      },
-    )
+    const text = await prettier.format(source, {
+      parser: 'babel',
+      semi: false,
+      singleQuote: true,
+      printWidth: 100,
+      plugins: [babel, estree] as unknown as Plugin[],
+    })
     if (code.value !== source) return
-    const formatted = text
-      .slice(text.indexOf('{') + 1, text.lastIndexOf('}'))
-      .replace(/^  /gm, '')
-      .trim()
-    code.value = (imports ? imports + '\n\n' : '') + formatted
+    code.value = text.trim()
     addToast('success', '已格式化代码')
   } catch {
     error.value = '格式化失败，请检查语法'
@@ -152,8 +201,37 @@ async function format() {
         <button v-if="!viewing" class="format" :disabled="busy || !code.trim()" @click="format">
           <AlignLeft :size="15" aria-hidden="true" />格式化
         </button>
+        <ModulePicker
+          v-if="!viewing"
+          :locations="prepared?.locations"
+          :disabled="busy"
+          @select="insertModule"
+        />
+        <ActionMenu label="导出">
+          <template #icon><Download :size="15" aria-hidden="true" />导出</template>
+          <CopyButton
+            :text="prepared?.functionCode"
+            :icon="false"
+            :toast="addToast"
+            label="复制函数"
+          />
+          <button :disabled="!prepared" @click="download">下载 JS</button>
+          <template v-if="prepared?.packages.length && !prepared.unsupported">
+            <hr />
+            <CopyButton
+              :text="'pnpm add ' + prepared.packages.join(' ')"
+              :icon="false"
+              :toast="addToast"
+              label="复制安装命令"
+            />
+          </template>
+        </ActionMenu>
       </div>
+      <code v-if="prepared?.packages.length" class="dependencies" aria-label="内置 npm 依赖">{{
+        prepared.packages.join(' · ')
+      }}</code>
       <CodeEditor
+        ref="editor"
         :input-id="codeId"
         v-model="code"
         :readonly="viewing"
@@ -165,12 +243,7 @@ async function format() {
       <pre v-if="output !== undefined" aria-label="试运行结果">{{ output || '空结果' }}</pre>
     </div>
     <template #footer>
-      <button
-        v-if="!viewing"
-        class="vc-modal-action test"
-        :disabled="busy || !code.trim()"
-        @click="test"
-      >
+      <button class="vc-modal-action test" :disabled="busy || !code.trim()" @click="test">
         <Play :size="14" />试运行
       </button>
       <button class="vc-modal-action" @click="emit('close')">
@@ -198,6 +271,7 @@ async function format() {
   gap: 8px;
 }
 .operation-form {
+  --operation-height: clamp(168px, min(46dvh, 92dvh - 284px), 440px);
   color: var(--text-primary);
   font-size: var(--font-size-control);
 }
@@ -209,14 +283,25 @@ async function format() {
   display: flex;
   align-items: center;
 }
+.dependencies {
+  color: var(--text-secondary);
+  font-size: var(--font-size-meta);
+  overflow-wrap: anywhere;
+}
 .code-heading {
-  justify-content: space-between;
+  position: relative;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
   margin-top: 6px;
+}
+.code-heading label {
+  margin-right: auto;
 }
 .format {
   gap: 5px;
+  min-height: 34px;
   padding: 5px 8px;
-  margin-right: -8px;
   background: transparent;
   color: var(--accent-text);
   border: 0;
@@ -247,7 +332,7 @@ async function format() {
   outline: none;
 }
 .operation-code {
-  height: clamp(168px, min(46dvh, 92dvh - 284px), 440px);
+  height: var(--operation-height);
 }
 .name-field input:focus,
 .operation-code:focus-within {
@@ -276,5 +361,18 @@ pre {
   padding: 10px;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
+}
+@media (max-width: 400px) {
+  .format svg {
+    display: none;
+  }
+  .code-heading {
+    gap: 0;
+  }
+}
+@media (max-width: 355px) {
+  .code-heading:has(.format) label {
+    flex-basis: 100%;
+  }
 }
 </style>

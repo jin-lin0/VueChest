@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { ref, computed, reactive, nextTick, watch, onMounted, onBeforeUnmount, provide } from 'vue'
+import { mainEntries, GROUPS, resolveEntry } from './catalog'
 import {
-  mainEntries,
-  GROUPS,
-  resolveEntry,
-  restorePins,
-  searchEntries,
-  type Entry,
-} from './catalog'
+  createNavigation,
+  operationId,
+  operationKey,
+  toolItem,
+  type SidebarItem,
+} from './navigation'
+import { formatChoiceFor } from './operations'
+import { PINS } from './composables/usePins'
+import { provideTextDrafts } from './composables/useTextDraft'
 import { useRouter, useRoute } from 'vue-router'
 import Drawer from '@/components/common/Drawer.vue'
 // 外壳自身的侧栏列表保持同步：它和 dev-toolbox 一起进场，拆出去只会多一次请求
@@ -17,8 +20,7 @@ import { OPEN_TOOL, defaultTool, destinations, type ToolSeed } from './composabl
 import { takeTransfer } from '@/lib/app-transfer'
 import { useToast } from '@/composables/useToast'
 import ToolList from './components/ToolList.vue'
-import { searchOperations } from './operations'
-import { loadLibrary, customOperations } from './textLibrary'
+import { loadLibrary, customOperations, presets } from './textLibrary'
 import { REALTIME_KEY } from './composables/useRealtime'
 
 defineOptions({ name: 'DevToolboxView' })
@@ -26,6 +28,7 @@ defineOptions({ name: 'DevToolboxView' })
 const router = useRouter()
 const route = useRoute()
 loadLibrary()
+const { discard } = provideTextDrafts()
 
 /* ---------- 全局「实时转换」开关 ---------- */
 const REALTIME_STORE_KEY = 'dev-toolbox:realtime'
@@ -41,15 +44,20 @@ const COLLAPSE_KEY = 'dev-toolbox:collapsed'
 const collapsed = ref(false)
 const layout = ref<'split' | 'stack' | 'focus'>('split')
 
+const navigation = computed(() => createNavigation(presets.value, customOperations.value))
 const current = ref(0)
 let seq = 0
-const tabs = ref<{ key: number; id: string; title: string; seed: ToolSeed }[]>([])
+const tabs = ref<{ key: number; id: string; title: string; seed: ToolSeed; file?: boolean }[]>([])
 const activeTab = computed(() => tabs.value.find((t) => t.key === current.value))
 const activeId = computed(() => activeTab.value?.id || defaultTool)
 const fileInput = ref<HTMLInputElement>()
 const { addToast } = useToast()
 const canImport = computed(() => destinations.some((d) => d.value === byId(activeId.value).tool.id))
-const byId = (id: string) => resolveEntry(id)!
+const byId = (id: string) => resolveEntry(id) ?? resolveEntry(defaultTool)!
+const highlightedId = computed(() => {
+  const id = activeId.value
+  return q.value || isPinned(id) ? id : byId(id).tool.id
+})
 async function importFiles(files: FileList | null) {
   if (!files?.length) return
   const id = activeId.value
@@ -60,8 +68,14 @@ async function importFiles(files: FileList | null) {
     return
   }
   try {
+    if (id === 'diff' && files.length === 2) {
+      const [left, right] = Array.from(files)
+      const [text, compare] = await Promise.all([left.text(), right.text()])
+      selectTool(id, { seed: { text, compare }, name: left.name + ' ↔ ' + right.name })
+      return
+    }
     for (const file of Array.from(files))
-      selectTool(id, { seed: { text: await file.text(), plan }, name: file.name })
+      selectTool(byId(id).id, { seed: { text: await file.text(), plan }, name: file.name })
   } catch {
     addToast('error', '文件读取失败')
   } finally {
@@ -88,28 +102,32 @@ function storedList(key: string): string[] {
     return []
   }
 }
-const pinnedIds = ref(restorePins(storedList(PIN_KEY)))
+const pinnedIds = ref(navigation.value.restorePins(storedList(PIN_KEY)))
+provide(PINS, { has: isPinned, toggle: togglePin })
 const collapsedGroups = reactive(new Set(storedList(COLLAPSE_KEY)))
 const search = ref('')
 const drawerOpen = ref(false)
 const sidebar = ref<InstanceType<typeof ToolList>>()
 const mobileList = ref<InstanceType<typeof ToolList>>()
+const panes = ref<InstanceType<typeof ToolPane>[]>([])
 const q = computed(() => search.value.trim())
-const hasOperation = computed(
-  () => !!q.value && searchOperations(q.value, customOperations.value).length > 0,
-)
-const filteredTools = computed(() => searchEntries(q.value, hasOperation.value))
+const filteredTools = computed(() => navigation.value.search(q.value))
 const sidebarSections = computed(() => {
   const sections: {
     key: string
     title: string
-    items: Entry[]
+    items: SidebarItem[]
     collapsible?: boolean
     collapsed?: boolean
   }[] = []
   if (q.value) return [{ key: 'search', title: '搜索结果', items: filteredTools.value }]
   const pins = pinnedIds.value
-  if (pins.length) sections.push({ key: 'pins', title: '置顶', items: pins.map(byId) })
+  if (pins.length)
+    sections.push({
+      key: 'pins',
+      title: '置顶',
+      items: pins.map((id) => navigation.value.items.get(id)!),
+    })
   for (const group of GROUPS) {
     const items = mainEntries.filter((e) => e.tool.group === group && !pins.includes(e.id))
     if (!items.length) continue
@@ -117,7 +135,7 @@ const sidebarSections = computed(() => {
     sections.push({
       key: group,
       title: group,
-      items: closed ? [] : items,
+      items: closed ? [] : items.map(toolItem),
       collapsible: true,
       collapsed: closed,
     })
@@ -125,6 +143,7 @@ const sidebarSections = computed(() => {
   return sections
 })
 function togglePin(id: string) {
+  if (!navigation.value.items.has(id)) return
   if (isPinned(id)) pinnedIds.value = pinnedIds.value.filter((pin) => pin !== id)
   else pinnedIds.value.unshift(id)
   closeMenu()
@@ -136,33 +155,72 @@ function movePin(id: string, target: string) {
   pinnedIds.value.splice(from, 1)
   pinnedIds.value.splice(to, 0, id)
 }
-watch(pinnedIds, (ids) => localStorage.setItem(PIN_KEY, JSON.stringify(ids)), {
-  deep: true,
-  immediate: true,
+watch(
+  pinnedIds,
+  (ids) => {
+    try {
+      localStorage.setItem(PIN_KEY, JSON.stringify(ids))
+    } catch {
+      addToast('warning', '置顶未能保存')
+    }
+  },
+  { deep: true, immediate: true },
+)
+
+// 置顶和标签只引用操作、预设的 ID。删除来源时，保留正在编辑的副本。
+watch(navigation, (nav, previous) => {
+  pinnedIds.value = nav.restorePins(pinnedIds.value)
+  // 已关闭的标签也可能还有待保存的输入。
+  for (const id of previous.items.keys()) {
+    if (!nav.items.has(id)) discard(id)
+  }
+  for (const tab of tabs.value) {
+    if (!tab.seed.preset && !tab.seed.operation) continue
+    const item = nav.items.get(tab.id)
+    if (item) tab.title = tabTitle(item.name, tab.key)
+    else {
+      tab.id = defaultTool
+      tab.seed.operation = undefined
+      tab.seed.direction = undefined
+      tab.seed.preset = undefined
+      tab.title += ' · 草稿'
+      tab.seed.detached = true
+      if (tab.key === current.value) selectTool(tab.id, { key: tab.key })
+    }
+  }
 })
+
 function routeTool() {
-  const id =
-    resolveEntry(route.query.tool)?.id ||
-    resolveEntry(localStorage.getItem(ACTIVE_KEY))?.id ||
-    defaultTool
-  const pipeline =
-    id === 'text-transform' && typeof route.query.p === 'string' ? route.query.p : undefined
-  const stepwise = pipeline && route.query.mode === 'step' ? true : undefined
-  const preset =
-    id === 'text-transform' && typeof route.query.preset === 'string'
-      ? route.query.preset
-      : undefined
+  const { tool, p, mode, preset, operation } = route.query
+  const pipeline = tool === defaultTool && typeof p === 'string' ? p : undefined
+  const stepwise = pipeline && mode === 'step' ? true : undefined
+  let id = pipeline ? defaultTool : navigation.value.fromRoute(tool, operation, preset)
+  if (!id && tool === defaultTool) {
+    addToast('warning', preset ? '找不到预设' : '找不到操作')
+    selectTool(defaultTool)
+    return
+  }
+  const last = localStorage.getItem(ACTIVE_KEY)
+  id ??= last && navigation.value.items.has(last) ? last : defaultTool
   if (
     activeTab.value?.id === id &&
     activeTab.value.seed.pipeline === pipeline &&
-    activeTab.value.seed.stepwise === stepwise &&
-    activeTab.value.seed.preset === preset
+    activeTab.value.seed.stepwise === stepwise
   )
     return
   const transfer = id === 'json' || id === 'diff' ? takeTransfer(id) : undefined
-  selectTool(id, { syncRoute: false, seed: transfer, pipeline, stepwise, preset })
+  selectTool(id, { syncRoute: false, seed: transfer, pipeline, stepwise })
 }
-watch(() => [route.query.tool, route.query.p, route.query.mode, route.query.preset], routeTool)
+watch(
+  () => [
+    route.query.tool,
+    route.query.p,
+    route.query.mode,
+    route.query.preset,
+    route.query.operation,
+  ],
+  routeTool,
+)
 onMounted(() => {
   routeTool()
   document.addEventListener('click', closeMenu)
@@ -172,6 +230,12 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', closeMenu)
   document.removeEventListener('keydown', onKey, true)
 })
+function tabTitle(base: string, currentKey?: number) {
+  const titles = new Set(tabs.value.filter((t) => t.key !== currentKey).map((t) => t.title))
+  let title = base
+  for (let i = 2; titles.has(title); i++) title = base + ' · ' + i
+  return title
+}
 function selectTool(
   id: string,
   opts: {
@@ -181,38 +245,35 @@ function selectTool(
     name?: string
     pipeline?: string
     stepwise?: boolean
-    preset?: string
   } = {},
 ) {
-  const entry = resolveEntry(id)
-  if (!entry) return
-  id = entry.id
+  const item = navigation.value.items.get(id)
+  if (!item) return
+  const entry = byId(id)
   let tab = opts.seed
     ? undefined
     : tabs.value.find((t) =>
         opts.key
           ? t.key === opts.key
           : !t.seed.transient &&
-            t.id === id &&
+            !t.seed.detached &&
+            (t.id === id ||
+              (entry.tool.views.length > 1 && byId(t.id).tool.id === entry.tool.id)) &&
             t.seed.pipeline === opts.pipeline &&
-            t.seed.stepwise === opts.stepwise &&
-            t.seed.preset === opts.preset,
+            t.seed.stepwise === opts.stepwise,
       )
   if (!tab) {
-    const base = opts.name || entry.name
-    const titles = new Set(tabs.value.map((t) => t.title))
-    let title = base
-    for (let i = 2; titles.has(title); i++) title = base + ' · ' + i
     tab = {
       key: ++seq,
       id,
-      title,
+      title: tabTitle(opts.name || item.name),
+      file: !!opts.name,
       seed: {
         text: '',
         ...opts.seed,
-        action: id,
+        action: entry.id,
         plan:
-          id === 'text-transform'
+          entry.id === 'text-transform'
             ? {
                 steps:
                   opts.seed?.plan?.steps.map((step) => ({ ...step, id: crypto.randomUUID() })) ??
@@ -222,11 +283,18 @@ function selectTool(
             : undefined,
         pipeline: opts.pipeline,
         stepwise: opts.stepwise,
-        preset: opts.preset,
+        preset: item.preset,
+        operation: item.operation,
+        direction: item.direction,
         transient: !!opts.seed,
       },
     }
     tabs.value.push(tab)
+  } else if (tab.id !== id) {
+    tab.id = id
+    tab.seed.action = entry.id
+    tab.seed.direction = item.direction
+    if (!tab.file) tab.title = tabTitle(item.name, tab.key)
   }
   current.value = tab.key
   nextTick(() =>
@@ -239,13 +307,27 @@ function selectTool(
     router.replace({
       query: {
         ...route.query,
-        tool: id,
+        tool: entry.id,
         p: tab.seed.pipeline,
         mode: tab.seed.stepwise ? 'step' : undefined,
         preset: tab.seed.preset,
+        operation: item.operation && operationKey(item.operation, item.direction),
       },
     })
 }
+
+// 单独打开的格式转换可以原位换向，保留草稿，原方向的置顶项仍能打开正确的工具。
+watch(
+  () => {
+    const seed = activeTab.value?.seed
+    if (seed?.operation !== 'format' || seed.plan?.steps.length !== 1) return
+    const step = seed.plan.steps[0]
+    if (step.operation === 'format') return operationId('format', formatChoiceFor(step)?.direction)
+  },
+  (id) => {
+    if (id && id !== activeId.value) selectTool(id, { key: current.value })
+  },
+)
 function toggleCollapse(key: string) {
   if (collapsedGroups.has(key)) collapsedGroups.delete(key)
   else collapsedGroups.add(key)
@@ -277,26 +359,31 @@ function closeDrawer() {
   drawerOpen.value = false
 }
 
-function onToolClick(id: string) {
-  const picking = id === 'text-transform' && hasOperation.value
-  if (!picking || activeTab.value?.id !== id) selectTool(id)
-  if (picking && activeTab.value) {
-    activeTab.value.seed.operationSearch = { query: q.value }
-  }
+async function onToolClick(id: string, keyboard: boolean) {
+  selectTool(id)
   search.value = ''
+  const drawer = drawerOpen.value
   closeDrawer()
+  if (!keyboard) return
+  await nextTick()
+  // 等抽屉将焦点还给触发按钮，再移交给当前工具。
+  if (drawer) await nextTick()
+  panes.value.forEach((pane) => pane.focusIfActive())
 }
 
 function onKey(e: KeyboardEvent) {
   if (e.isComposing || e.defaultPrevented || e.repeat) return
-  if (e.key === 'Escape') {
-    closeMenu()
-    closeDrawer()
+  if (e.key === 'Escape' && menu.visible) {
+    e.preventDefault()
+    e.stopPropagation()
+    return closeMenu()
   }
   if (
     (e.metaKey || e.ctrlKey) &&
+    !e.altKey &&
+    !e.shiftKey &&
     e.key.toLowerCase() === 'k' &&
-    !document.querySelector('[aria-modal=true]')
+    (drawerOpen.value || !document.querySelector('[aria-modal=true]'))
   ) {
     e.preventDefault()
     e.stopPropagation()
@@ -388,12 +475,16 @@ function resetPins() {
     </header>
 
     <div class="tb-body">
-      <nav class="tb-sidebar vc-scrollbar vc-scrollbar--thin" @scroll="closeMenu">
+      <nav
+        class="tb-sidebar vc-scrollbar vc-scrollbar--thin"
+        aria-label="工具列表"
+        @scroll="closeMenu"
+      >
         <ToolList
           ref="sidebar"
           v-model:search="search"
           :sections="sidebarSections"
-          :active-id="activeId"
+          :active-id="highlightedId"
           :pinned-ids="pinnedIds"
           :empty="!!(q && !filteredTools.length)"
           @pin="togglePin"
@@ -418,11 +509,12 @@ function resetPins() {
         <ToolPane
           v-for="t in tabs"
           :key="t.key"
+          ref="panes"
           v-show="t.key === current"
+          :active="t.key === current"
           :entry="byId(t.id)"
           :seed="t.seed"
-          @pin="togglePin"
-          :pinned-ids="pinnedIds"
+          @select="selectTool($event, { key: t.key })"
           @dragover="canImport && $event.preventDefault()"
           @drop="
             (event: DragEvent) => {
@@ -437,12 +529,12 @@ function resetPins() {
     </div>
 
     <!-- 移动端抽屉：与桌面侧栏共用 ToolList -->
-    <Drawer :open="drawerOpen" @close="closeDrawer">
+    <Drawer :open="drawerOpen" aria-label="工具列表" @close="closeDrawer">
       <ToolList
         ref="mobileList"
         v-model:search="search"
         :sections="sidebarSections"
-        :active-id="activeId"
+        :active-id="highlightedId"
         :pinned-ids="pinnedIds"
         :empty="!!(q && !filteredTools.length)"
         @pin="togglePin"

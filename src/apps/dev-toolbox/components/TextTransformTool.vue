@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, computed, defineAsyncComponent, ref, toRef, watch, onUnmounted } from 'vue'
+import { nextTick, computed, defineAsyncComponent, ref, toRef, watch } from 'vue'
 import {
   ChevronRight,
   GripVertical,
@@ -21,12 +21,15 @@ import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import SettingChoices from '@/components/common/SettingChoices.vue'
 import SettingRow from '@/components/common/SettingRow.vue'
+import { operationId } from '../navigation'
+import PinButton from './PinButton.vue'
 import OperationPicker from './OperationPicker.vue'
 import OperationSettings from './OperationSettings.vue'
 import { resolveFormat } from '../formats'
 import ActionMenu from '@/components/common/ActionMenu.vue'
 import EditorPair from './EditorPair.vue'
 import { useToolInput } from '../composables/useToolTab'
+import { useTextDraft } from '../composables/useTextDraft'
 import { useTextPipeline } from '../composables/useTextPipeline'
 import { decodePipeline } from '../pipeline'
 import {
@@ -34,12 +37,13 @@ import {
   opById,
   stepLabel,
   isCustom,
+  formatChoiceFor,
   type CustomOperation,
+  type FormatDirection,
   type PipelineOperation,
   type PipelineStep,
 } from '../operations'
 import {
-  STORAGE,
   privacy,
   customOperations,
   saveOperations,
@@ -72,9 +76,7 @@ const protectedInput = computed(
     seed.transient || steps.value.some((s) => ['jwt', 'curl', 'fetch-curl'].includes(s.operation)),
 )
 const privateMode = computed(() => protectedInput.value || privacy.value)
-const input = ref(
-  seed.transient ? seed.text : privacy.value ? '' : (localStorage.getItem(STORAGE.input) ?? ''),
-)
+const input = ref(seed.text)
 const selectedId = ref('')
 const dragging = ref('')
 const stepList = ref<HTMLElement>()
@@ -133,14 +135,16 @@ const missing = computed(
     selected.value && isCustom(selected.value.operation) && !customById(selected.value.operation),
 )
 
-function inspect(operation?: PipelineOperation, targetId?: string) {
+const selectedFormat = computed(() => formatChoiceFor(selected.value))
+
+function inspect(operation?: PipelineOperation, targetId?: string, direction?: FormatDirection) {
   const step = steps.value.find((item) => item.id === targetId)
   editor.value = {
     builtin:
       operation && !isCustom(operation)
-        ? step?.operation === operation
+        ? !direction && step?.operation === operation
           ? step
-          : newStep(operation)
+          : { ...newStep(operation), ...direction }
         : undefined,
     operation: operation ? customById(operation) : undefined,
     sample: step ? inputFor(step.id) : (current.value?.output ?? input.value),
@@ -164,13 +168,13 @@ async function deleteOperation(operation: CustomOperation) {
     addToast('error', '操作删除失败')
   }
 }
-function add(op: PipelineOperation, targetId?: string) {
+function add(op: PipelineOperation, targetId?: string, direction?: FormatDirection) {
   const target = steps.value.findIndex((s) => s.id === targetId)
   if (target < 0 && steps.value.length >= 20) {
     addToast('warning', '最多添加 20 个步骤')
     return
   }
-  const step = newStep(op)
+  const step = { ...newStep(op), ...direction }
   if (target < 0) steps.value.push(step)
   else {
     step.disabled = steps.value[target].disabled
@@ -239,6 +243,8 @@ if (seed.pipeline) {
   } catch {
     addToast('warning', '无效的转换链接')
   }
+} else if (seed.operation) {
+  add(seed.operation, undefined, seed.direction)
 } else if (seed.preset) {
   const preset = presets.value.find((p) => p.id === seed.preset)
   if (preset) apply(preset)
@@ -247,35 +253,11 @@ if (seed.pipeline) {
   select(enabled.value[0] ?? steps.value[0])
 }
 
-let saveTimer: ReturnType<typeof setTimeout> | undefined
-function save() {
-  clearTimeout(saveTimer)
-  saveTimer = undefined
-  if (privateMode.value) return
-  try {
-    localStorage.setItem(STORAGE.input, input.value)
-  } catch {
-    addToast('warning', '输入过长，未保存')
-  }
-}
-watch(input, () => {
-  clearTimeout(saveTimer)
-  saveTimer = setTimeout(save, 320)
-})
-watch(privacy, (enabled) => {
-  if (seed.transient) return
-  localStorage.setItem(STORAGE.privacy, enabled ? '1' : '0')
-  if (enabled) localStorage.removeItem(STORAGE.input)
-  else save()
-})
+// 先装载入口的全部步骤，确认是否需要隐私模式后再恢复草稿。
+const { reuseOutput } = useTextDraft(input, seed, privateMode)
+
 watch(privateMode, (enabled) => {
-  if (!enabled) return
-  if (panel.value === '运行记录') panel.value = ''
-  if (!seed.transient && localStorage.getItem(STORAGE.input) === input.value)
-    localStorage.removeItem(STORAGE.input)
-})
-onUnmounted(() => {
-  if (saveTimer) save()
+  if (enabled && panel.value === '运行记录') panel.value = ''
 })
 function reuse(text: string) {
   input.value = text
@@ -290,7 +272,6 @@ function reuse(text: string) {
         ref="picker"
         :current="selected?.operation"
         :custom="customOperations"
-        :search-request="seed.operationSearch"
         @add="add"
         @inspect="inspect"
         @remove="deleteOperation"
@@ -387,6 +368,16 @@ function reuse(text: string) {
         <button v-if="reviewing" class="final" @click="previewStage = ''">
           {{ stepwise ? '返回最新结果' : error ? '查看错误' : '查看最终结果' }}
         </button>
+        <PinButton
+          v-if="!missing"
+          class="code"
+          :item-id="operationId(selected.operation, selectedFormat?.direction)"
+          :name="
+            selectedFormat?.label ??
+            customById(selected.operation)?.name ??
+            opById.get(selected.operation)!.label
+          "
+        />
         <button v-if="missing" class="final" @click="picker?.replace(selected.id)">
           替换此步骤
         </button>
@@ -401,6 +392,9 @@ function reuse(text: string) {
         </button>
         <ActionMenu label="步骤设置">
           <template #icon><SlidersHorizontal :size="16" /></template>
+          <button v-if="!missing" @click="picker?.replace(selected.id)">
+            <RotateCcw :size="15" />替换此步骤
+          </button>
           <SettingRow
             label="启用步骤"
             :model-value="!selected.disabled"
@@ -425,7 +419,7 @@ function reuse(text: string) {
         :input="inputFor(selected.id)"
         :output="outputFor(selected.id)"
         :standalone="enabled.length === 1"
-        @reuse="input = $event"
+        @reuse="reuseOutput"
       />
     </section>
     <p v-if="stepwise && error && !reviewing" class="step-error" role="alert">

@@ -93,7 +93,6 @@ vi.mock('@/lib/storage', () => ({
 
 import CommandPalette from '../CommandPalette.vue'
 import { openCommandPalette } from '@/lib/command-palette'
-import { decodePipeline } from '@/apps/dev-toolbox/pipelineLink'
 
 let app: App
 let root: HTMLElement
@@ -199,23 +198,23 @@ describe('CommandPalette 拆分后的协作契约', () => {
     expect(searchInput()?.value).toBe('股票')
   })
 
-  it.each([
-    ['二维码', 'qrcode'],
-    ['时间戳', 'timestamp'],
-    ['去重', 'text-transform'],
-  ])('搜索 %s 回车打开对应工具或转换步骤', async (query, tool) => {
+  const shortcuts = [
+    ['二维码', { tool: 'qrcode' }],
+    ['时间戳', { tool: 'timestamp' }],
+    ['去重', { tool: 'text-transform', operation: 'unique-lines' }],
+    ['行去重', { tool: 'text-transform', operation: 'unique-lines' }],
+    ['JSON 转 CSV', { tool: 'text-transform', operation: 'format-json-csv' }],
+    ['csv to json', { tool: 'text-transform', operation: 'format-csv-json' }],
+  ] as const
+
+  it.each(shortcuts)('搜索 %s 回车打开对应工具或转换步骤', async (query, expected) => {
     await mountPalette()
     openCommandPalette(query)
     await waitForPanel()
     await vi.dynamicImportSettled()
     searchInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/dev-toolbox'))
-    expect(router.currentRoute.value.query.tool).toBe(tool)
-    if (query === '去重') {
-      expect(decodePipeline(String(router.currentRoute.value.query.p))).toMatchObject([
-        { operation: 'unique-lines' },
-      ])
-    }
+    expect(router.currentRoute.value.query).toEqual(expected)
   })
 
   it('搜索数据管理并回车打开首页面板', async () => {
@@ -226,11 +225,7 @@ describe('CommandPalette 拆分后的协作契约', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe('/?panel=data'))
   })
 
-  it.each([
-    ['二维码', 'qrcode'],
-    ['时间戳', 'timestamp'],
-    ['行去重', 'text-transform'],
-  ])('工具目录首次加载时输入 %s 立即回车也能直达', async (term, tool) => {
+  it.each(shortcuts)('工具目录首次加载时输入 %s 立即回车也能直达', async (term, expected) => {
     await mountPalette()
     openCommandPalette()
     await waitForPanel()
@@ -239,7 +234,8 @@ describe('CommandPalette 拆分后的协作契约', () => {
     input.dispatchEvent(new Event('input'))
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     await vi.dynamicImportSettled()
-    await vi.waitFor(() => expect(router.currentRoute.value.query.tool).toBe(tool))
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/dev-toolbox'))
+    expect(router.currentRoute.value.query).toEqual(expected)
   })
 
   it.each(['改词', '关闭面板'])('目录加载期间%s会取消之前的回车', async (action) => {

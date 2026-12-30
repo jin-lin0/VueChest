@@ -1,14 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
-// 仅引入核心 + 按需语言，避免全量 highlight.js 打包
-import hljs from 'highlight.js/lib/core'
-import json from 'highlight.js/lib/languages/json'
-import javascript from 'highlight.js/lib/languages/javascript'
-import plaintext from 'highlight.js/lib/languages/plaintext'
-
-hljs.registerLanguage('json', json)
-hljs.registerLanguage('javascript', javascript)
-hljs.registerLanguage('plaintext', plaintext)
+import { ref, computed, watch, shallowRef } from 'vue'
 
 const props = withDefaults(
   defineProps<{
@@ -30,25 +21,35 @@ const emit = defineEmits<{
 const taRef = ref<HTMLTextAreaElement | null>(null)
 const preRef = ref<HTMLPreElement | null>(null)
 
+// 纯文本、大文件和高亮库加载期间直接使用 textarea，避免重复渲染整份内容。
+const highlight = shallowRef<typeof import('../highlight').highlight>()
+const needsHighlight = computed(
+  () =>
+    props.language !== 'plaintext' &&
+    props.modelValue.length > 0 &&
+    props.modelValue.length <= 200000,
+)
+watch(
+  needsHighlight,
+  async (needed) => {
+    if (!needed || highlight.value) return
+    try {
+      highlight.value = (await import('../highlight')).highlight
+    } catch {
+      // 高亮加载失败时仍可编辑。
+    }
+  },
+  { immediate: true },
+)
 const highlighted = computed(() => {
+  if (!needsHighlight.value || !highlight.value || props.language === 'plaintext') return ''
   const src = props.modelValue
-  if (!src) return ''
-  if (props.language === 'plaintext' || src.length > 200000)
-    return escapeHtml(src) + (src.endsWith('\n') ? '\n' : '')
-  const lang = props.language === 'javascript' ? 'javascript' : 'json'
   try {
-    return hljs.highlight(src, { language: lang }).value + (src.endsWith('\n') ? '\n' : '')
+    return highlight.value(src, props.language) + (src.endsWith('\n') ? '\n' : '')
   } catch {
-    return escapeHtml(src)
+    return ''
   }
 })
-
-function escapeHtml(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
-  )
-}
 
 function onInput(e: Event) {
   emit('update:modelValue', (e.target as HTMLTextAreaElement).value)
@@ -64,20 +65,33 @@ function syncScroll() {
   }
 }
 
-watch(
-  () => props.modelValue,
-  () => nextTick(syncScroll),
-)
+watch(highlighted, syncScroll, { flush: 'post' })
+
+defineExpose({
+  selectRange(start: number, end: number) {
+    const ta = taRef.value
+    if (!ta) return
+    ta.focus()
+    ta.setSelectionRange(start, end)
+  },
+})
 
 function onKeydown(e: KeyboardEvent) {
-  if (props.readonly) return
+  if (props.readonly || e.isComposing) return
   // Cmd/Ctrl + S：触发格式化（由父组件决定提示与否），拦截浏览器保存
   if ((e.metaKey || e.ctrlKey) && (e.key === 's' || e.key === 'S')) {
     e.preventDefault()
     emit('save')
     return
   }
-  if (e.key === 'Tab') {
+  if (
+    e.key === 'Tab' &&
+    props.language !== 'plaintext' &&
+    !e.shiftKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey
+  ) {
     e.preventDefault()
     const ta = taRef.value
     if (!ta) return
@@ -95,6 +109,7 @@ function onKeydown(e: KeyboardEvent) {
 <template>
   <div class="code-editor" :class="{ readonly }">
     <pre
+      v-if="highlighted"
       ref="preRef"
       class="ce-pre"
       aria-hidden="true"
@@ -201,8 +216,11 @@ function onKeydown(e: KeyboardEvent) {
   resize: none;
   outline: none;
   background: transparent;
-  color: transparent;
+  color: var(--jt-fg);
   caret-color: var(--jt-caret);
+}
+.code-editor .ce-pre + .ce-ta {
+  color: transparent;
 }
 .code-editor .ce-ta::placeholder {
   color: var(--jt-muted);

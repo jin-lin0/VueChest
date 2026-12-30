@@ -1,13 +1,14 @@
+import { matchList, extractGroup, replaceMatches } from './regex'
+import { jsonCodec } from './json'
 import type { BuiltinOperation, PipelineStep } from './operations'
-import type { operationTools } from './operationTools'
+import { convertFormat, resolveFormat } from './formats'
+import { dateText, parseTimestamp } from './time'
+import { parameters, digest, parseColor, multipart } from './transformHelpers'
+import { curlToFetch, fetchToCurl } from './requests'
 
-type Transform = (
-  input: string,
-  options: Partial<PipelineStep>,
-  tools: typeof operationTools,
-) => string | Promise<string>
+type Transform = (input: string, options: Partial<PipelineStep>) => string | Promise<string>
 
-// 方法体同时是用户可查看和另存的 JS 源码。依赖从 tools 注入，保持编译后与副本行为一致。
+// 方法体同时是用户可查看和另存的 JS 源码。第三方依赖按需加载。
 export const builtinTransforms: Record<BuiltinOperation, Transform> = {
   'base64-encode'(input, options) {
     const bytes = new TextEncoder().encode(input)
@@ -24,7 +25,7 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
     const raw = input.trim()
     const encoded = options.urlSafe ? raw.replace(/-/g, '+').replace(/_/g, '/') : raw
     const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
-    return new TextDecoder().decode(bytes)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   },
   'url-encode'(input, options) {
     return options.fullUrl ? encodeURI(input) : encodeURIComponent(input)
@@ -32,23 +33,13 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
   'url-decode'(input, options) {
     return options.fullUrl ? decodeURI(input) : decodeURIComponent(input)
   },
-  'html-encode'(input) {
-    return input
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;')
+  async 'html-encode'(input) {
+    const { escapeUTF8 } = await import('entities')
+    return escapeUTF8(input)
   },
-  'html-decode'(input) {
-    return input
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'")
-      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-      .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
-      .replace(/&amp;/g, '&')
+  async 'html-decode'(input) {
+    const { decodeHTML } = await import('entities')
+    return decodeHTML(input)
   },
   'hex-dump'(input) {
     const bytes = new TextEncoder().encode(input)
@@ -69,10 +60,12 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
     return lines.join('\n')
   },
   'hex-restore'(input) {
-    const cleaned = input.replace(/  \|.*\|$/gm, '').replace(/^[0-9a-fA-F]{8}\s{2,}/gm, '')
-    const tokens = cleaned.match(/0x[0-9a-fA-F]{1,2}|[0-9a-fA-F]{2}/g) ?? []
-    const bytes = Uint8Array.from(tokens, (t) => parseInt(t.replace(/^0x/, ''), 16))
-    return new TextDecoder().decode(bytes)
+    // 只在整行符合转储格式时丢弃地址和 ASCII 栏，保留普通的连续字节。
+    const cleaned = input.replace(/^[\da-f]{8} {2}([\da-f ]+) {2}\|.*\|\r?$/gim, '$1')
+    if (!/^(?:0x[0-9a-f]{2}|[0-9a-f]{2}|[\s,])*$/i.test(cleaned)) throw Error('十六进制字节无效')
+    const tokens = cleaned.match(/0x[0-9a-f]{2}|[0-9a-f]{2}/gi) ?? []
+    const bytes = Uint8Array.from(tokens, (t) => parseInt(t.replace(/^0x/i, ''), 16))
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   },
   unicode(input) {
     const encoder = new TextEncoder()
@@ -92,24 +85,29 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
     }).join('\n')
   },
   'unicode-decode'(input) {
-    return input
-      .trim()
-      .split(/\s+/)
+    if (!input.trim()) return ''
+    const rows = input.trimEnd().split(/\r?\n/)
+    const codes = rows.every((row) => /\tU\+[\da-f]+\t/i.test(row))
+      ? rows.map((row) => row.split('\t')[1])
+      : input.trim().split(/\s+/)
+    return codes
       .map((raw) => {
         const hex = raw.replace(/^(?:U\+|0x)/i, '')
         if (!/^[\da-f]{1,6}$/i.test(hex)) throw Error('码点格式无效')
-        return String.fromCodePoint(parseInt(hex, 16))
+        const point = parseInt(hex, 16)
+        if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) throw Error('码点超出范围')
+        return String.fromCodePoint(point)
       })
       .join('')
   },
-  async 'gzip-compress'(input, _options, tools) {
-    const { gzipSync, strToU8 } = await tools.gzip()
+  async 'gzip-compress'(input) {
+    const { gzipSync, strToU8 } = await import('fflate')
     let binary = ''
-    for (const byte of gzipSync(strToU8(input))) binary += String.fromCharCode(byte)
+    for (const byte of gzipSync(strToU8(input), { mtime: 0 })) binary += String.fromCharCode(byte)
     return btoa(binary)
   },
-  async 'gzip-decompress'(input, _options, tools) {
-    const { gunzipSync, strFromU8 } = await tools.gzip()
+  async 'gzip-decompress'(input) {
+    const { gunzipSync, strFromU8 } = await import('fflate')
     const bytes = Uint8Array.from(atob(input.trim()), (char) => char.charCodeAt(0))
     return strFromU8(gunzipSync(bytes))
   },
@@ -137,39 +135,39 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
       c === ' ' ? '　' : String.fromCharCode(c.charCodeAt(0) + 0xfee0),
     )
   },
-  camel(input, _options, tools) {
+  async camel(input) {
+    const { camelCase } = await import('change-case')
     return input
-      .split(/\r?\n/)
-      .map((line) =>
-        tools
-          .words(line)
-          .map((word, index) => (index ? tools.capitalize(word) : word))
-          .join(''),
-      )
+      .split(/\r\n?|\n/)
+      .map((line) => camelCase(line))
       .join('\n')
   },
-  pascal(input, _options, tools) {
+  async pascal(input) {
+    const { pascalCase } = await import('change-case')
     return input
-      .split(/\r?\n/)
-      .map((line) => tools.words(line).map(tools.capitalize).join(''))
+      .split(/\r\n?|\n/)
+      .map((line) => pascalCase(line))
       .join('\n')
   },
-  snake(input, _options, tools) {
+  async snake(input) {
+    const { snakeCase } = await import('change-case')
     return input
-      .split(/\r?\n/)
-      .map((line) => tools.words(line).join('_'))
+      .split(/\r\n?|\n/)
+      .map((line) => snakeCase(line))
       .join('\n')
   },
-  constant(input, _options, tools) {
+  async constant(input) {
+    const { constantCase } = await import('change-case')
     return input
-      .split(/\r?\n/)
-      .map((line) => tools.words(line).join('_').toUpperCase())
+      .split(/\r\n?|\n/)
+      .map((line) => constantCase(line))
       .join('\n')
   },
-  kebab(input, _options, tools) {
+  async kebab(input) {
+    const { kebabCase } = await import('change-case')
     return input
-      .split(/\r?\n/)
-      .map((line) => tools.words(line).join('-'))
+      .split(/\r\n?|\n/)
+      .map((line) => kebabCase(line))
       .join('\n')
   },
   'trim-lines'(input) {
@@ -235,14 +233,10 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
     return input.split(options.pattern).join(options.replacement ?? '')
   },
   'regex-replace'(input, options) {
-    if (!options.pattern) throw Error('请输入正则表达式')
-    const regex = new RegExp(options.pattern, options.flags ?? 'g')
-    return input.replace(regex, options.replacement ?? '')
+    return replaceMatches(input, options)
   },
   matches(input, options) {
-    if (!options.pattern) throw Error('请输入正则表达式')
-    const regex = new RegExp(options.pattern, options.flags ?? 'g')
-    return (input.match(regex) || []).slice(0, regex.global ? undefined : 1).join('\n')
+    return extractGroup(matchList(input, options), options.capture)
   },
   emails(input) {
     return (input.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi) || []).join('\n')
@@ -258,11 +252,13 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
       .filter((ip) => ip.split('.').every((v) => Number(v) < 256))
       .join('\n')
   },
-  'json-format'(input) {
-    return JSON.stringify(JSON.parse(input), null, 2)
+  async 'json-format'(input, options) {
+    const { parse, stringify } = await jsonCodec()
+    return stringify(parse(input), null, options.indent === 4 ? 4 : 2) ?? ''
   },
-  'json-minify'(input) {
-    return JSON.stringify(JSON.parse(input))
+  async 'json-minify'(input) {
+    const { parse, stringify } = await jsonCodec()
+    return stringify(parse(input)) ?? ''
   },
   'json-escape'(input) {
     return JSON.stringify(input)
@@ -272,35 +268,57 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
     if (typeof value !== 'string') throw Error('请输入 JSON 字符串')
     return value
   },
-  'json-path'(input, options, tools) {
-    const value = tools.jsonValue(input, options.pattern ?? '$')
-    return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  async 'json-path'(input, options) {
+    const { parse, stringify, isRawJSON } = await jsonCodec()
+    let value = parse(input)
+    const raw = (options.pattern ?? '$').trim()
+    if (!raw) throw Error('请输入 JSON 路径')
+    const route = raw.startsWith('$') ? raw.slice(1) : /^[.[]/.test(raw) ? raw : '.' + raw
+    const segment = /\.([^.[\]]+)|\[(\d+|"(?:[^"\\]|\\.)*")\]/y
+    let offset = 0
+    while (offset < route.length) {
+      const match = segment.exec(route)
+      if (!match) throw Error('JSON 路径无效')
+      const key = match[1] ?? (match[2].startsWith('"') ? JSON.parse(match[2]) : match[2])
+      if (
+        !value ||
+        isRawJSON(value) ||
+        typeof value !== 'object' ||
+        !Object.prototype.hasOwnProperty.call(value, key)
+      )
+        throw Error('未找到字段 ' + key)
+      value = Reflect.get(value, key)
+      offset = segment.lastIndex
+    }
+    return typeof value === 'string' ? value : (stringify(value, null, 2) ?? '')
   },
-  format(input, options, tools) {
-    const config = tools.resolveFormat(input, options)
-    return tools.convertFormat(input, config.from, config.to, config)
+  format(input, options) {
+    const config = resolveFormat(input, options)
+    return convertFormat(input, config.from, config.to, config)
   },
-  'query-json'(input, options, tools) {
-    return JSON.stringify(tools.parameters(input, options.inferTypes), null, 2)
+  'query-json'(input, options) {
+    return JSON.stringify(parameters(input, options.inferTypes), null, 2)
   },
-  'json-query'(input) {
-    const data = JSON.parse(input)
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('请输入 JSON 对象')
+  async 'json-query'(input) {
+    const { parse, stringify, isRawJSON } = await jsonCodec()
+    const data = parse(input)
+    if (!data || typeof data !== 'object' || Array.isArray(data) || isRawJSON(data))
+      throw Error('请输入 JSON 对象')
     const parts = []
     for (const [name, field] of Object.entries(data)) {
       for (const value of Array.isArray(field) ? field : [field]) {
         const text =
-          value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)
+          value == null ? '' : typeof value === 'object' ? stringify(value) : String(value)
         parts.push(encodeURIComponent(name) + '=' + encodeURIComponent(text))
       }
     }
     return parts.join('&')
   },
-  'form-data'(input, options, tools) {
+  'form-data'(input, options) {
     const form = input.trim()
     const data = /^--|^Content-Type:\s*multipart\/form-data/i.test(form)
-      ? tools.multipart(form)
-      : tools.parameters(
+      ? multipart(form)
+      : parameters(
           form
             .split(/\r?\n/)
             .map((line) => line.trim())
@@ -310,7 +328,7 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
         )
     return JSON.stringify(data, null, 2)
   },
-  query(input, options, tools) {
+  query(input, options) {
     const raw = input.trim()
     const url = /^[a-z][\w+.-]*:\/\//i.test(raw) ? new URL(raw) : undefined
     const query = new URLSearchParams(url ? url.search : raw).toString()
@@ -322,33 +340,34 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
         pathname: url?.pathname,
         hash: url?.hash,
         query,
-        params: tools.parameters(query, options.inferTypes),
+        params: parameters(query, options.inferTypes),
       },
       null,
       2,
     )
   },
-  async punycode(input, options, tools) {
-    const idn = await tools.punycode()
+  async punycode(input, options) {
+    const { default: idn } = await import('punycode/punycode.js')
     return options.labelOnly ? idn.encode(input.trim()) : idn.toASCII(input.trim())
   },
-  async 'punycode-decode'(input, options, tools) {
-    const idn = await tools.punycode()
+  async 'punycode-decode'(input, options) {
+    const { default: idn } = await import('punycode/punycode.js')
     return options.labelOnly ? idn.decode(input.trim()) : idn.toUnicode(input.trim())
   },
-  async curl(input, _options, tools) {
-    const { curlToFetch } = await tools.requests()
+  async curl(input) {
     return curlToFetch(input)
   },
-  async 'fetch-curl'(input, _options, tools) {
-    const { fetchToCurl } = await tools.requests()
+  async 'fetch-curl'(input) {
     return fetchToCurl(input)
   },
-  jwt(input, options, tools) {
+  jwt(input, options) {
     const parts = input.trim().split('.')
     if (parts.length !== 3 || !parts[0] || !parts[1]) throw Error('JWT 格式无效')
-    const header = JSON.parse(tools.base64ToUtf8(parts[0], true))
-    const payload = JSON.parse(tools.base64ToUtf8(parts[1], true))
+    const [header, payload] = parts.slice(0, 2).map((part) => {
+      const raw = atob(part.replace(/-/g, '+').replace(/_/g, '/'))
+      const bytes = Uint8Array.from(raw, (ch) => ch.charCodeAt(0))
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    })
     if (options.jwtPart === 'signature') return parts[2]
     if (options.jwtPart === 'header') return JSON.stringify(header, null, 2)
     if (options.jwtPart === 'payload') return JSON.stringify(payload, null, 2)
@@ -371,57 +390,66 @@ export const builtinTransforms: Record<BuiltinOperation, Transform> = {
       2,
     )
   },
-  async ua(input, _options, tools) {
-    const { UAParser } = await tools.userAgent()
+  async ua(input) {
+    const { UAParser } = await import('ua-parser-js')
     const { browser, engine, os, device, cpu } = new UAParser(input.trim()).getResult()
     return JSON.stringify({ browser, engine, os, device, cpu }, null, 2)
   },
-  radix(input, options, tools) {
-    const value = tools.parseRadix(
-      input.trim().replace(/_/g, '').replace(/^\+/, ''),
-      options.fromBase ?? 10,
+  radix(input, options) {
+    const from = options.fromBase ?? 10
+    const to = options.toBase ?? 16
+    if (![from, to].every((base) => Number.isInteger(base) && base >= 2 && base <= 36))
+      throw Error('进制必须在 2–36 之间')
+    const raw = input.trim().toLowerCase()
+    let digits = raw.replace(/^[+-]/, '')
+    if (
+      (from === 16 && digits.startsWith('0x')) ||
+      (from === 2 && digits.startsWith('0b')) ||
+      (from === 8 && digits.startsWith('0o'))
     )
-    return tools.formatRadix(value, options.toBase ?? 16).toUpperCase()
+      digits = digits.slice(2)
+    if (!/^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(digits)) throw Error('数字格式无效')
+    let value = 0n
+    for (const digit of digits.replace(/_/g, '')) {
+      const n = parseInt(digit, from)
+      if (!Number.isInteger(n)) throw Error('无效的 ' + from + ' 进制数字')
+      value = value * BigInt(from) + BigInt(n)
+    }
+    return (raw.startsWith('-') ? -value : value).toString(to).toUpperCase()
   },
-  'timestamp-date'(input, options, tools) {
-    const text = input.trim()
-    if (!/^-?\d+$/.test(text)) throw Error('请输入数字时间戳')
-    const seconds =
-      options.unit === 's' || (options.unit !== 'ms' && text.replace(/^-/, '').length <= 10)
-    return tools.dateText(new Date(Number(text) * (seconds ? 1000 : 1)), options.dateFormat)
+  'timestamp-date'(input, options) {
+    return dateText(parseTimestamp(input, options.unit), options.dateFormat)
   },
   'date-timestamp'(input, options) {
     const ms = Date.parse(input.trim())
     if (!Number.isFinite(ms)) throw Error('无效的日期时间')
-    return String(options.unit === 'ms' ? ms : Math.floor(ms / 1000))
+    return String(options.unit === 'ms' ? ms : ms / 1000)
   },
-  async cron(input, options, tools) {
-    const { CronExpressionParser } = await tools.cron()
+  async cron(input, options) {
+    const { CronExpressionParser } = await import('cron-parser')
     const cron = CronExpressionParser.parse(input.trim())
     const count = Math.min(100, Math.max(1, options.count ?? 5))
     return Array.from({ length: count }, () =>
-      tools.dateText(cron.next().toDate(), options.dateFormat ?? 'local'),
+      dateText(cron.next().toDate(), options.dateFormat ?? 'local'),
     ).join('\n')
   },
-  'color-convert'(input, options, tools) {
-    const { r, g, b } = tools.parseColor(input)
-    if (options.colorFormat === 'RGB') return `rgb(${r}, ${g}, ${b})`
-    if (options.colorFormat === 'HSL') {
-      const { h, s, l } = tools.rgbToHsl(r, g, b)
-      return `hsl(${h}, ${s}%, ${l}%)`
-    }
-    return tools.rgbToHex(r, g, b)
+  async 'color-convert'(input, options) {
+    const color = await parseColor(input)
+    if (options.colorFormat === 'RGB') return color.toRgbString()
+    if (options.colorFormat === 'HSL') return color.toHslString()
+    return color.toHex()
   },
-  md5(input, _options, tools) {
-    return tools.md5(input)
+  async md5(input) {
+    const { default: SparkMD5 } = await import('spark-md5')
+    return SparkMD5.hash(input)
   },
-  sha1(input, _options, tools) {
-    return tools.digest(input, 'SHA-1')
+  sha1(input) {
+    return digest(input, 'SHA-1')
   },
-  sha256(input, _options, tools) {
-    return tools.digest(input, 'SHA-256')
+  sha256(input) {
+    return digest(input, 'SHA-256')
   },
-  sha512(input, _options, tools) {
-    return tools.digest(input, 'SHA-512')
+  sha512(input) {
+    return digest(input, 'SHA-512')
   },
 }

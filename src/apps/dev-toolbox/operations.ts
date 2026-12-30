@@ -1,4 +1,4 @@
-import type { Format } from './formats'
+import { formats, targets, type Format } from './formats'
 
 export const PIPELINE_OPERATIONS = [
   { value: 'unique-lines', label: '行去重', group: '行处理' },
@@ -88,6 +88,7 @@ export interface PipelineStep {
   pattern?: string
   replacement?: string
   flags?: string
+  capture?: string
   urlSafe?: boolean
   fullUrl?: boolean
   from?: Format | 'auto'
@@ -148,6 +149,39 @@ export interface OperationChoice {
   label: string
   group: OperationGroup
   custom?: CustomOperation
+  direction?: FormatDirection
+}
+
+export interface FormatDirection {
+  from: Format
+  to: Format
+}
+
+// 直达入口只记录支持的格式组合，不携带用户输入或步骤中的其他参数。
+export const formatChoices = formats.flatMap((from) =>
+  targets(from).map(
+    (to) =>
+      ({
+        value: 'format',
+        group: '数据格式',
+        label: from + ' → ' + to,
+        direction: { from, to },
+      }) as const,
+  ),
+)
+
+const formatNames = new Map<string, Format>(formats.map((name) => [name.toUpperCase(), name]))
+formatNames.set('MD', 'Markdown').set('YML', 'YAML')
+const formatName = '(' + [...formatNames.keys()].join('|') + ')'
+const formatQuery = new RegExp(
+  '^' + formatName + '(?:转换?[为成]?|到|→|->|TO|2)?' + formatName + '$',
+)
+
+export function formatChoiceFor(step?: PipelineStep) {
+  if (step?.operation !== 'format') return
+  return formatChoices.find(
+    ({ direction }) => direction.from === step.from && direction.to === step.to,
+  )
 }
 
 export function searchOperations(query: string, custom: CustomOperation[], group?: OperationGroup) {
@@ -164,8 +198,17 @@ export function searchOperations(query: string, custom: CustomOperation[], group
   ]
   const term = query.trim().toLowerCase()
   if (!term) return group ? choices.filter((op) => op.group === group) : choices
+  const pair = formatQuery.exec(term.toUpperCase().replace(/\s+/g, ''))
+  if (pair) {
+    const choice = formatChoices.find(
+      ({ direction: { from, to } }) =>
+        from === formatNames.get(pair[1]) && to === formatNames.get(pair[2]),
+    )
+    if (choice) choices.unshift(choice)
+  }
   const terms = term.split(/\s+/)
   return choices.filter((op) => {
+    if (pair && op.value === 'format') return !!op.direction
     const keywords = op.custom
       ? '自定义 JS JavaScript'
       : op.value + ' ' + (operationKeywords[op.value] ?? '')

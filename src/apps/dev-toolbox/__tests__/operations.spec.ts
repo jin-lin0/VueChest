@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { parseCurlCommand } from '@/apps/api-manager/curl-importer'
 import { utf8ToBase64 } from '@/utils/devtoolbox'
 import { builtinCode } from '../operationSource'
-import { parseScript } from '../customOperations'
-import { operationTools } from '../operationTools'
+import { executeScript, parseScript } from '../customOperations'
+import { availableModules, loadModule, moduleImport } from '../operationModules'
 import {
   newStep,
   PIPELINE_OPERATIONS,
@@ -57,12 +57,14 @@ describe('内置操作源码', () => {
       }
       const code = builtinCode(step)
       expect(code).not.toContain(step.id)
+      expect(code).not.toMatch(/\btools\./)
+      expect(code).not.toMatch(/import\(['"](?:@\/|\.\.?\/)/)
       const { source } = await parseScript(code)
       // 仅运行仓库中随产品发布的内置实现，不依赖浏览器 Blob URL。
       const url = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source)
       const copy = await import(/* @vite-ignore */ url)
       const expected = await runPipelineStep(input, value, step)
-      expect(await copy.transform(input, operationTools)).toBe(expected)
+      expect(await copy.transform(input, loadModule)).toBe(expected)
     },
   )
   it('只拆分模块声明，保留动态导入、异步返回和注释', async () => {
@@ -71,6 +73,90 @@ describe('内置操作源码', () => {
     expect(imports).toBe("import { a,\n b } from 'module'")
     expect(body).toBe("// import c\nreturn await import('more')")
     await expect(parseScript('return (')).rejects.toThrow()
+  })
+})
+
+describe('JS 操作的可用依赖', () => {
+  it.each(availableModules)(
+    '$name 的导入可以运行，复制时保留标准 import',
+    async ({ name, binding }) => {
+      const statement = moduleImport(name)
+      const script = await parseScript(statement + '\nreturn ' + binding)
+      expect(script.unsupported).toBe('')
+      expect(script.locations.get(name)).toEqual({ start: 0, end: statement.length })
+      expect(script.moduleCode).toContain(statement)
+      expect(script.moduleCode).not.toContain('__load')
+      const copy = await import(
+        /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(script.source)
+      )
+      expect(await copy.transform('', loadModule)).toBeDefined()
+    },
+  )
+
+  it('域名转换的包名和 npm 路径共用一个入口，插入时避开 Node 内置模块', async () => {
+    const key = 'punycode/punycode.js'
+    expect(availableModules.filter(({ name }) => name.startsWith('punycode'))).toHaveLength(1)
+    expect(moduleImport(key)).toBe("import punycode from 'punycode/punycode.js'")
+    expect(await loadModule('punycode')).toBe(await loadModule(key))
+    const script = await parseScript("import idn from 'punycode'\nreturn idn.toASCII(input)")
+    expect(script.locations.has(key)).toBe(true)
+    expect(script.packages).toEqual(['punycode'])
+  })
+
+  it('插入时避开声明、解构和导入别名，保留代码中尚未绑定的变量名', async () => {
+    const { bindings } = await parseScript(`import { marked as Papa } from 'marked'
+      const { a: marked, b: Papa2 } = {}
+      function changeCase() {}
+      return yaml.load(input)`)
+    expect(moduleImport('marked', bindings)).toBe("import { marked as marked2 } from 'marked'")
+    expect(moduleImport('papaparse', bindings)).toBe("import Papa3 from 'papaparse'")
+    expect(moduleImport('change-case', bindings)).toBe("import * as changeCase2 from 'change-case'")
+    expect(moduleImport('js-yaml', bindings)).toBe("import * as yaml from 'js-yaml'")
+  })
+
+  it.each(["import dayjs from 'dayjs'", "await import('dayjs')", 'await import(`dayjs`)'])(
+    '执行 %s 时明确指出站内不支持的模块，仍能导出源码',
+    async (snippet) => {
+      const source = snippet + '\nreturn input'
+      const script = await parseScript(source)
+      expect(script.moduleCode).toContain(snippet)
+      await expect(executeScript('', source)).rejects.toThrow('站内不支持导入“dayjs”')
+    },
+  )
+
+  it('动态导入的变量在运行时解析，原样保留模块 URL、注释和字符串', async () => {
+    const snippet = `// import x from 'missing'
+const sample = "import('dayjs')"
+const { snakeCase } = await import(input)
+return [snakeCase('getHTTPValue'), sample, await import(\`entities\`)]`
+    const script = await parseScript(snippet)
+    expect(script.unsupported).toBe('')
+    expect(script.packages).toEqual(['entities'])
+    expect(script.moduleCode).toContain(snippet)
+    const { start, end } = script.locations.get('entities')!
+    expect(snippet.slice(start, end)).toBe('import(`entities`)')
+    const copy = await import(
+      /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(script.source)
+    )
+    expect(await copy.transform('change-case', loadModule)).toEqual([
+      'get_http_value',
+      "import('dayjs')",
+      expect.objectContaining({ decodeHTML: expect.any(Function) }),
+    ])
+    await expect(copy.transform('dayjs', loadModule)).rejects.toThrow('站内不支持导入“dayjs”')
+    const url = 'data:text/javascript,' + encodeURIComponent('export const snakeCase = () => "ok"')
+    expect((await copy.transform(url, loadModule))[0]).toBe('ok')
+  })
+
+  it('变量形式的 URL 保留浏览器导入属性', async () => {
+    const script = await parseScript(
+      "return (await import(input, { with: { type: 'json' } })).default",
+    )
+    const copy = await import(
+      /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(script.source)
+    )
+    const url = 'data:application/json,' + encodeURIComponent('{"id":42}')
+    expect(await copy.transform(url, loadModule)).toEqual({ id: 42 })
   })
 })
 
@@ -156,5 +242,206 @@ describe('可组合的转换操作', () => {
       await runPipelineStep('1970-01-01T00:00:01.234Z', 'date-timestamp', { unit: 'ms' }),
     ).toBe('1234')
     expect((await runPipelineStep('0 8 * * *', 'cron', { count: 3 })).split('\n')).toHaveLength(3)
+  })
+})
+
+describe('转换精度与副本依赖', () => {
+  it('保留超大整数、指数和小数的原文，支持四格缩进与路径提取', async () => {
+    const raw = '{"id":9223372036854775807,"value":1.234567890123456789,"e":1e+30}'
+    const formatted = await runPipelineStep(raw, 'json-format', { indent: 4 })
+    expect(formatted).toContain('\n    "id": 9223372036854775807')
+    expect(await runPipelineStep(formatted, 'json-minify')).toBe(raw)
+    expect(await runPipelineStep(raw, 'json-path', { pattern: '$.id' })).toBe('9223372036854775807')
+    await expect(runPipelineStep(raw, 'json-path', { pattern: '$.id.value' })).rejects.toThrow(
+      '未找到',
+    )
+  })
+
+  it('完整 HTML 实体、混合分隔命名、透明度与大整数进制', async () => {
+    expect(await runPipelineStep('&copy;&nbsp;&euro;&#x1f600;', 'html-decode')).toBe('©\u00a0€😀')
+    expect(await runPipelineStep('getHTTPValue\rmy/path-item', 'snake')).toBe(
+      'get_http_value\nmy_path_item',
+    )
+    expect(await runPipelineStep('rgb(50% 100% 0% / 75%)', 'color-convert')).toBe('#80ff00bf')
+    expect(await runPipelineStep('#abc0', 'color-convert', { colorFormat: 'RGB' })).toBe(
+      'rgba(170, 187, 204, 0)',
+    )
+    expect(await runPipelineStep('rebeccapurple', 'color-convert')).toBe('#663399')
+    expect(await runPipelineStep('-0xFF_FF', 'radix', { fromBase: 16, toBase: 10 })).toBe('-65535')
+    await expect(runPipelineStep('1__2', 'radix')).rejects.toThrow()
+  })
+
+  it('Unicode 查看和 Hex、Base64 可原样还原 BOM、换行与扩展字符，拒绝残缺字节', async () => {
+    const text = '\ufeff中\t文\r\n🌳\u0000'
+    for (const [encode, decode] of [
+      ['unicode', 'unicode-decode'],
+      ['hex-dump', 'hex-restore'],
+      ['base64-encode', 'base64-decode'],
+    ] as const) {
+      expect(await runPipelineStep(await runPipelineStep(text, encode), decode)).toBe(text)
+    }
+    await expect(runPipelineStep('e4 b8 a', 'hex-restore')).rejects.toThrow()
+    await expect(runPipelineStep('zz 41', 'hex-restore')).rejects.toThrow()
+    await expect(runPipelineStep('U+D800', 'unicode-decode')).rejects.toThrow()
+  })
+
+  it('展示真实包导入和可编辑的全部本地函数，保留字符串里的示例', async () => {
+    const code = builtinCode({ ...newStep('format'), from: 'JSON', to: 'CSV' })
+    expect(code).toContain("import('papaparse')")
+    expect(code).not.toMatch(/function (convertFormat|csvToJson|detectFormat)/)
+    expect(code).toContain('function jsonToCsv')
+    expect(code).not.toContain('function parseColor')
+    const example = `import { snakeCase as snake } from 'change-case'
+const sample = "import('entities')"
+return [snake(input), sample, (await import('entities')).decodeHTML('&copy;')]`
+    const { source } = await parseScript(example)
+    const copy = await import(
+      /* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source)
+    )
+    expect(await copy.transform('helloWorld', loadModule)).toEqual([
+      'hello_world',
+      "import('entities')",
+      '©',
+    ])
+  })
+})
+
+describe('复制函数与运行时一致性', () => {
+  it('cURL 副本包含需要的解析函数，可直接导入导出的 ES 模块', async () => {
+    const { moduleCode } = await parseScript(builtinCode(newStep('curl')))
+    expect(moduleCode).toContain('function parseCurlCommand')
+    expect(moduleCode).not.toMatch(/__load|@\/apps|buildCurlCommand|function literal/)
+    const exported = await import(
+      /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(moduleCode)
+    )
+    const input = "curl 'https://example.com/echo' --form-string 'item=一;二'"
+    expect(await exported.transform(input)).toBe(await runPipelineStep(input, 'curl'))
+    const inverse = builtinCode(newStep('fetch-curl'))
+    expect(inverse).toContain('function buildCurlCommand')
+    expect(inverse).not.toContain('parseCurlCommand')
+  })
+
+  it('静态导入与括号开头的语句分离，支持用户同名变量和独立模块导入', async () => {
+    const external = 'data:text/javascript,' + encodeURIComponent('export const twice = s => s + s')
+    const snippet =
+      "import { twice } from '" +
+      external +
+      "'\n" +
+      "import { snakeCase } from 'change-case'\n" +
+      "(input = twice(input))\nconst __load = '!'\nreturn snakeCase(input) + __load"
+    const { source, moduleCode } = await parseScript(snippet)
+    const runtime = await import(
+      /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(source)
+    )
+    expect(await runtime.transform('HelloWorld', loadModule)).toBe('hello_world_hello_world!')
+    expect(moduleCode).toContain("import { snakeCase } from 'change-case'")
+    const portable = await parseScript(
+      "import { twice } from '" + external + "'\nreturn twice(input)",
+    )
+    const exported = await import(
+      /* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(portable.moduleCode)
+    )
+    expect(await exported.transform('a')).toBe('aa')
+  })
+  it('静态导入在函数外，模板字符串保留原本的空格', async () => {
+    const snippet =
+      "import { snakeCase } from 'change-case'\nreturn \`项目\n  \${snakeCase(input)}\n结束\`"
+    const { functionCode } = await parseScript(snippet)
+    expect(functionCode).toMatch(/^import .*\nasync function transform\(input\)/)
+    expect(functionCode).not.toContain('__load')
+    const module = await parseScript(
+      functionCode.replace('function transform(', 'function copy(') + '\nreturn copy(input)',
+    )
+    const copy = await import(
+      /* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(module.source)
+    )
+    expect(await copy.transform('getHTTPValue', loadModule)).toBe('项目\n  get_http_value\n结束')
+  })
+  it('原样保留特殊字段名、负零和数值精度，查询串与 CSV 也保留数字原文', async () => {
+    const raw =
+      '{"__proto__":1,"isLosslessNumber":true,"id":9223372036854775807,"d":-0,"nested":{"x":1.00}}'
+    const formatted = await runPipelineStep(raw, 'json-format')
+    expect(await runPipelineStep(formatted, 'json-minify')).toBe(raw)
+    expect(await runPipelineStep(raw, 'json-path', { pattern: '$.__proto__' })).toBe('1')
+    expect(await runPipelineStep(raw, 'json-query')).toBe(
+      '__proto__=1&isLosslessNumber=true&id=9223372036854775807&d=-0&nested=%7B%22x%22%3A1.00%7D',
+    )
+    expect(await runPipelineStep('[' + raw + ']', 'format', { from: 'JSON', to: 'CSV' })).toBe(
+      '__proto__,isLosslessNumber,id,d,nested\n1,true,9223372036854775807,-0,"{""x"":1.00}"',
+    )
+  })
+  it.each([
+    ['Markdown', 'HTML', '# 标题\n\n**正文**', ['dompurify', 'marked']],
+    ['HTML', 'Markdown', '<h1>标题</h1>', ['turndown']],
+    ['JSON', 'CSV', '[{"id":9223372036854775807}]', ['core-js-pure', 'papaparse']],
+    ['CSV', 'JSON', 'id;name\n42;示例', ['papaparse']],
+    ['JSON', 'YAML', '{"id":42}', ['js-yaml']],
+    ['YAML', 'JSON', 'id: 42', ['js-yaml']],
+    ['JSON', 'TOML', '{"id":42}', ['smol-toml']],
+    ['TOML', 'JSON', 'id = 42', ['smol-toml']],
+    ['JSON', 'XML', '{"item":{"id":42}}', ['fast-xml-parser']],
+    ['XML', 'JSON', '<item>42</item>', ['fast-xml-parser']],
+    ['JSON', 'INI', '{"name":"demo"}', ['ini']],
+    ['INI', 'JSON', 'name=demo', ['ini']],
+  ] as const)(
+    '固定 %s → %s 只导出对应依赖，副本和原生转换结果相同',
+    async (from, to, input, packages) => {
+      const step = { ...newStep('format'), from, to, indent: 4, forceText: true }
+      const code = builtinCode(step)
+      expect(code).not.toMatch(/@\/lib\/|formatConverters|resolveFormat|detectFormat/)
+      const { source, packages: dependencies } = await parseScript(code)
+      expect(dependencies).toEqual(packages)
+      const copy = await import(
+        /* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source)
+      )
+      const result = await copy.transform(input, loadModule)
+      expect(result).toBe(await runPipelineStep(input, 'format', step))
+      expect(await copy.transform('  ', loadModule)).toBe('')
+      if (from === 'Markdown') expect(result).toContain('标题')
+      if (from === 'CSV') expect(JSON.parse(result)).toEqual([{ id: '42', name: '示例' }])
+    },
+  )
+  it('自动识别副本仍能切换输入格式，并保留每次输入的分隔符', async () => {
+    const step = { ...newStep('format'), from: 'auto' as const }
+    const { source } = await parseScript(builtinCode(step))
+    const copy = await import(
+      /* @vite-ignore */ 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source)
+    )
+    for (const input of [
+      'id;name\n42;示例',
+      'id\tname\n42\t示例',
+      'id: 42',
+      '{"id":42}',
+      '<item>42</item>',
+    ]) {
+      expect(await copy.transform(input, loadModule)).toBe(
+        await runPipelineStep(input, 'format', step),
+      )
+    }
+  })
+})
+
+describe('转换边界与源码依赖', () => {
+  it('整行地址和 ASCII 栏只在转储格式中生效，残缺字节不能静默补零', async () => {
+    expect(await runPipelineStep('41424344  45\r\n46', 'hex-restore')).toBe('ABCDEF')
+    expect(await runPipelineStep('0x41,0x42', 'hex-restore')).toBe('AB')
+    await expect(runPipelineStep('0x4', 'hex-restore')).rejects.toThrow('字节')
+    const text = '12345678|abcdefg| 二三 四'
+    const dump = await runPipelineStep(text, 'hex-dump')
+    expect(await runPipelineStep(dump.replace(/\n/g, '\r\n'), 'hex-restore')).toBe(text)
+    const rows = await runPipelineStep(text, 'unicode')
+    expect(await runPipelineStep(rows + '\r\n', 'unicode-decode')).toBe(text)
+    expect(await runPipelineStep('', 'unicode-decode')).toBe('')
+  })
+  it('只列实际导入的已打包依赖，合并插件子路径、忽略字符串和注释', async () => {
+    const script = await parseScript(`import { colord } from 'colord'
+      import names from 'colord/plugins/names'
+      // import('entities')
+      const example = "import('change-case')"
+      return (await import('core-js-pure/actual/json/index.js')).default.parse(input)`)
+    expect(script.packages).toEqual(['colord', 'core-js-pure'])
+    expect((await parseScript(builtinCode(newStep('uppercase')))).packages).toEqual([])
+    expect((await parseScript(builtinCode(newStep('fetch-curl')))).packages).toEqual(['acorn'])
+    expect((await parseScript(builtinCode(newStep('snake')))).packages).toEqual(['change-case'])
   })
 })

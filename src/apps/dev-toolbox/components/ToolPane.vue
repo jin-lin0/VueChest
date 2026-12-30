@@ -1,34 +1,61 @@
 <script setup lang="ts">
-import { computed, provide, ref, shallowRef, inject } from 'vue'
+import { computed, provide, ref, shallowRef, inject, watch, toRef } from 'vue'
 import { Pin, Play } from '@lucide/vue'
 import { REGISTER_KEY, REALTIME_KEY } from '../composables/useRealtime'
-import { TOOL_INPUT, CHANGE_VIEW, SHARED_INPUT, type ToolSeed } from '../composables/useToolTab'
+import {
+  TOOL_ACTIVE,
+  TOOL_INPUT,
+  CHANGE_VIEW,
+  SHARED_INPUT,
+  type ToolSeed,
+} from '../composables/useToolTab'
+import { usePins } from '../composables/usePins'
 import type { Entry } from '../catalog'
-const props = defineProps<{ entry: Entry; seed: ToolSeed; pinnedIds: string[] }>()
-const emit = defineEmits<{ pin: [id: string] }>()
+const props = defineProps<{ entry: Entry; seed: ToolSeed; active: boolean }>()
+const emit = defineEmits<{ select: [id: string] }>()
 const views = props.entry.tool.views
-const selected = ref(views.find((v) => v.id === props.entry.id)?.id || views[0].id)
+const selected = computed(() => props.entry.id)
 const view = computed(() => views.find((v) => v.id === selected.value)!)
 const realtime = inject(REALTIME_KEY, ref(true))
 const run = shallowRef<(() => void) | null>(null)
+watch(selected, () => {
+  run.value = null
+})
 provide(REGISTER_KEY, (fn) => {
   run.value = fn
 })
 provide(TOOL_INPUT, props.seed)
+provide(TOOL_ACTIVE, toRef(props, 'active'))
 provide(CHANGE_VIEW, select)
 provide(SHARED_INPUT, ref(props.seed.text))
-const pins = {
-  has: (id: string) => props.pinnedIds.includes(id),
-  toggle: (id: string) => emit('pin', id),
+const pins = usePins()
+const pane = ref<HTMLElement>()
+function focusInput() {
+  const root = pane.value
+  if (!root || !props.active || document.activeElement !== root) return
+  const content = root.querySelector('.tool-view')
+  const target =
+    content?.querySelector<HTMLElement>('textarea:not([readonly], [disabled], [hidden])') ??
+    content?.querySelector<HTMLElement>(
+      'input:is([type=text], [type=number], [type=datetime-local], :not([type])):not([disabled], [readonly], [hidden])',
+    ) ??
+    content?.querySelector<HTMLElement>('button:not([disabled])')
+  target?.focus()
 }
+function focusIfActive() {
+  if (!props.active) return
+  pane.value?.focus({ preventScroll: true })
+  // 首次打开的异步视图由 mounted 接续。用户已移走焦点时不再抢回。
+  focusInput()
+}
+defineExpose({ focusIfActive })
 function select(id: string) {
   if (id === selected.value) return
-  run.value = null
-  selected.value = id
+  emit('select', id)
 }
 </script>
 <template>
-  <section class="tool-pane">
+  <section ref="pane" class="tool-pane" tabindex="-1" :aria-label="entry.name">
     <div v-if="views.length > 1 || run" class="pane-tools">
       <div v-if="views.length > 1" class="modes">
         <button
@@ -54,7 +81,9 @@ function select(id: string) {
       </button>
     </div>
     <div class="tool-view">
-      <KeepAlive><component :is="view.component" :key="view.id" /></KeepAlive>
+      <KeepAlive
+        ><component :is="view.component" :key="view.id" @vue:mounted="focusInput"
+      /></KeepAlive>
     </div>
   </section>
 </template>

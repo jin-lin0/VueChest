@@ -44,3 +44,14 @@ describe('格式转换', () => {
     expect(await convertFormat('<h1>内容</h1>', 'HTML', 'Markdown', config)).toContain('# 内容')
   })
 })
+
+it('CSV 处理 BOM、内嵌换行、双引号和动态表头，长编号保持精度', async () => {
+  const data = '\ufeffid,name\r\n9007199254740993,"one\r\ntwo"\r\n001,"a""b"'
+  expect(JSON.parse(await convertFormat(data, 'CSV', 'JSON', config))).toEqual([
+    { id: '9007199254740993', name: 'one\r\ntwo' },
+    { id: '001', name: 'a"b' },
+  ])
+  expect(
+    await convertFormat('[{"id":9007199254740993},{"name":"a,b"}]', 'JSON', 'CSV', config),
+  ).toBe('id,name\n9007199254740993,\n,"a,b"')
+})

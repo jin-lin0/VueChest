@@ -4,9 +4,10 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import { runtimeCompilerGuard } from './scripts/runtime-compiler-guard'
+import { toolboxSources } from './scripts/toolbox-sources'
 
 export default defineConfig({
-  plugins: [vue(), vueDevTools({ launchEditor: 'code' }), runtimeCompilerGuard()],
+  plugins: [vue(), vueDevTools({ launchEditor: 'code' }), runtimeCompilerGuard(), toolboxSources()],
   // 手写练习的 Worker 通过动态导入加载 QuickJS 和 WASM。
   worker: { format: 'es' },
   server: {

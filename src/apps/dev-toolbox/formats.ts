@@ -3,13 +3,13 @@ import type { PipelineStep } from './operations'
 export const formats = ['JSON', 'CSV', 'YAML', 'XML', 'TOML', 'INI', 'Markdown', 'HTML'] as const
 export type Format = (typeof formats)[number]
 export const formatOptions = formats.map((value) => ({ label: value, value }))
-export function targets(source: Format): Format[] {
+export const targets: (source: Format) => Format[] = function (source) {
   if (source === 'HTML') return ['Markdown']
   if (source === 'Markdown') return ['HTML']
   if (source === 'JSON') return ['YAML', 'CSV', 'XML', 'TOML', 'INI']
   return ['JSON']
 }
-export function detectFormat(text: string): Format | undefined {
+export const detectFormat: (text: string) => Format | undefined = function (text) {
   const raw = text.trim()
   if (!raw) return
   if (/^[{[]/.test(raw)) {
@@ -40,62 +40,96 @@ export interface FormatConfig {
   forceText: boolean
 }
 // 按本次收到的文本推断，串联操作和批量处理时每个节点、每个文件都独立解析。
-export function resolveFormat(text: string, step: Partial<PipelineStep>) {
+export const resolveFormat: (
+  text: string,
+  step: Partial<PipelineStep>,
+) => FormatConfig & {
+  from: Format
+  to: Format
+  detected?: Format
+} = function (text, step) {
   const detected = !step.from || step.from === 'auto' ? detectFormat(text) : undefined
   const from = step.from && step.from !== 'auto' ? step.from : (detected ?? 'JSON')
   const choices = targets(from)
   const to = step.to && choices.includes(step.to) ? step.to : choices[0]
-  const separator = step.separator || (from === 'CSV' && detectSeparator(text.trimStart())) || ','
+  const separator = step.separator || (from === 'CSV' ? '' : ',')
   const indent = step.indent === 4 ? 4 : step.indent === 0 && to !== 'YAML' ? 0 : 2
   return { from, to, detected, separator, indent, forceText: !!step.forceText }
 }
-export async function convertFormat(
-  text: string,
-  from: Format,
-  to: Format,
-  config: FormatConfig,
-): Promise<string> {
-  if (!targets(from).includes(to)) throw Error('不支持此转换')
-  if (!text.trim()) return ''
-  const { indent, separator, forceText } = config
-  if (from === 'Markdown') return (await import('@/lib/markdown')).renderMarkdown(text)
-  if (from === 'HTML') {
-    const Turndown = (await import('turndown')).default
-    return new Turndown({ headingStyle: 'atx', codeBlockStyle: 'fenced' }).turndown(text)
-  }
-  const data: unknown = from === 'JSON' ? JSON.parse(text) : null
-  const format = from === 'JSON' ? to : from
-  const asJson = (value: unknown) => JSON.stringify(value, null, indent) ?? ''
-  switch (format) {
-    case 'CSV':
-      return from === 'JSON'
-        ? jsonToCsv(data, separator)
-        : asJson(csvToJson(text, separator, forceText))
-    case 'YAML': {
+function jsonObject(input: string) {
+  const data = JSON.parse(input)
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('请输入 JSON 对象')
+  return data
+}
+
+// 运行和导出共用同一个方向的实现。自动识别时才需要整张表。
+const formatConverters: Record<string, (input: string, options: FormatConfig) => Promise<string>> =
+  {
+    async 'Markdown-HTML'(input) {
+      const { marked } = await import('marked')
+      const { default: DOMPurify } = await import('dompurify')
+      return DOMPurify.sanitize(await marked.parse(input), {
+        USE_PROFILES: { html: true },
+        ADD_ATTR: ['target'],
+      })
+    },
+    async 'HTML-Markdown'(input) {
+      const Turndown = (await import('turndown')).default
+      return new Turndown({ headingStyle: 'atx', codeBlockStyle: 'fenced' }).turndown(input)
+    },
+    'JSON-CSV'(input, options) {
+      return jsonToCsv(input, options.separator)
+    },
+    async 'CSV-JSON'(input, options) {
+      const separator = options.separator || detectSeparator(input.trimStart()) || ','
+      const rows = await csvToJson(input, separator, options.forceText)
+      return JSON.stringify(rows, null, options.indent)
+    },
+    async 'JSON-YAML'(input, options) {
       const yaml = await import('js-yaml')
-      return from === 'JSON' ? yaml.dump(data, { indent: indent || 2 }) : asJson(yaml.load(text))
-    }
-    case 'XML': {
-      const { XMLParser, XMLBuilder, XMLValidator } = await import('fast-xml-parser')
-      const options = { ignoreAttributes: false, attributeNamePrefix: '@_' }
-      if (from === 'JSON')
-        return new XMLBuilder({ ...options, format: !!indent, indentBy: ' '.repeat(indent) }).build(
-          data,
-        )
-      const check = XMLValidator.validate(text)
+      return yaml.dump(JSON.parse(input), { indent: options.indent || 2 })
+    },
+    async 'YAML-JSON'(input, options) {
+      const yaml = await import('js-yaml')
+      return JSON.stringify(yaml.load(input), null, options.indent) ?? ''
+    },
+    async 'JSON-XML'(input, options) {
+      const { XMLBuilder } = await import('fast-xml-parser')
+      return new XMLBuilder({
+        ignoreAttributes: false,
+        attributeNamePrefix: '@_',
+        format: !!options.indent,
+        indentBy: ' '.repeat(options.indent),
+      }).build(JSON.parse(input))
+    },
+    async 'XML-JSON'(input, options) {
+      const { XMLParser, XMLValidator } = await import('fast-xml-parser')
+      const check = XMLValidator.validate(input)
       if (check !== true) throw Error(check.err.msg)
-      return asJson(new XMLParser(options).parse(text))
-    }
-    case 'INI':
-    case 'TOML': {
-      if (from === 'JSON' && (!data || typeof data !== 'object' || Array.isArray(data)))
-        throw Error('请输入 JSON 对象')
-      const codec = format === 'INI' ? await import('ini') : await import('smol-toml')
-      return from === 'JSON'
-        ? codec.stringify(data as Record<string, unknown>)
-        : asJson(codec.parse(text))
-    }
-    default:
-      throw Error('不支持此转换')
+      const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' })
+      return JSON.stringify(parser.parse(input), null, options.indent)
+    },
+    async 'JSON-INI'(input) {
+      const ini = await import('ini')
+      return ini.stringify(jsonObject(input))
+    },
+    async 'INI-JSON'(input, options) {
+      const ini = await import('ini')
+      return JSON.stringify(ini.parse(input), null, options.indent)
+    },
+    async 'JSON-TOML'(input) {
+      const toml = await import('smol-toml')
+      return toml.stringify(jsonObject(input))
+    },
+    async 'TOML-JSON'(input, options) {
+      const toml = await import('smol-toml')
+      return JSON.stringify(toml.parse(input), null, options.indent)
+    },
   }
+
+export async function convertFormat(text: string, from: Format, to: Format, config: FormatConfig) {
+  const convert = formatConverters[from + '-' + to]
+  if (!convert) throw Error('不支持此转换')
+  if (!text.trim()) return ''
+  return convert(text, config)
 }

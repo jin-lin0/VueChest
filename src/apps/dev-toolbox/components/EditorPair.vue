@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { jsonCodec } from '../json'
 import { computed, ref, watch } from 'vue'
 import { ClipboardPaste, Eraser, Download, Braces, ArrowUpFromLine, Pencil } from '@lucide/vue'
 import CopyButton from '@/components/common/CopyButton.vue'
@@ -28,8 +29,8 @@ const props = withDefaults(
 const emit = defineEmits<{ run: []; reuse: [text: string]; 'update:output': [text: string] }>()
 const { addToast } = useToast()
 const previewing = ref(false)
-const pretty = ref(false)
-watch([() => props.output, () => props.editableOutput], () => (pretty.value = false))
+const pretty = ref<string>()
+watch([() => props.output, () => props.editableOutput], () => (pretty.value = undefined))
 watch(
   () => props.preview,
   (value) => {
@@ -49,26 +50,31 @@ async function paste() {
     addToast('warning', '无法读取剪贴板，请手动粘贴')
   }
 }
-function formatJson(target: '输入' | '结果') {
+async function formatJson(target: '输入' | '结果') {
   try {
     const text = target === '输入' ? input.value : props.output
-    const formatted = JSON.stringify(JSON.parse(text), null, 2)
+    const { parse, stringify } = await jsonCodec()
+    if (text !== (target === '输入' ? input.value : props.output)) return
+    const formatted = stringify(parse(text), null, 2) ?? ''
     if (target === '输入') input.value = formatted
     else emit('update:output', formatted)
   } catch {
     addToast('warning', target + '不是有效 JSON')
   }
 }
-const displayed = computed(() =>
-  pretty.value ? JSON.stringify(JSON.parse(props.output), null, 2) : props.output,
-)
+const displayed = computed(() => pretty.value ?? props.output)
 function download() {
   downloadFile(props.filename, displayed.value, 'text/plain;charset=utf-8')
 }
-function togglePretty() {
+async function togglePretty() {
+  if (pretty.value !== undefined) {
+    pretty.value = undefined
+    return
+  }
+  const text = props.output
   try {
-    JSON.parse(props.output)
-    pretty.value = !pretty.value
+    const { parse, stringify } = await jsonCodec()
+    if (text === props.output) pretty.value = stringify(parse(text), null, 2)
   } catch {
     addToast('warning', '结果不是有效 JSON')
   }
@@ -145,7 +151,7 @@ function togglePretty() {
           <button @click="emit('reuse', displayed)">
             <ArrowUpFromLine :size="15" />用结果替换输入
           </button>
-          <button v-if="!editableOutput" :aria-pressed="pretty" @click="togglePretty">
+          <button v-if="!editableOutput" :aria-pressed="pretty !== undefined" @click="togglePretty">
             <Braces :size="15" />{{ pretty ? '原始结果' : '格式化结果' }}
           </button>
           <button @click="download"><Download :size="15" />下载结果</button>

@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Check, Link, Pencil, Trash2, X } from '@lucide/vue'
+import PinButton from './PinButton.vue'
+import { usePins } from '../composables/usePins'
+import { presetId } from '../navigation'
 import Drawer from '@/components/common/Drawer.vue'
 import { strToU8, zipSync } from 'fflate'
 import { downloadFile } from '@/utils/common'
@@ -33,6 +37,7 @@ interface BatchResult {
   error?: string
 }
 
+const pins = usePins()
 const presetName = ref('')
 const batchResults = ref<BatchResult[]>([])
 const pendingFiles = ref<File[]>([])
@@ -52,28 +57,39 @@ const failedBatchCount = computed(
   () => batchResults.value.length - successfulBatchResults.value.length,
 )
 
-function persistPresets() {
-  localStorage.setItem(STORAGE.presets, JSON.stringify(presets.value))
+function persistPresets(next: Preset[]) {
+  try {
+    localStorage.setItem(STORAGE.presets, JSON.stringify(next))
+    presets.value = next
+    return true
+  } catch {
+    addToast('error', '预设保存失败')
+    return false
+  }
 }
 
-function savePreset() {
+function savePreset(pin = false) {
   const name = presetName.value.trim()
   if (!name || !steps.value.length) return
-  presets.value.unshift({
+  if (presets.value.some((p) => p.name === name)) {
+    addToast('warning', '预设名称已存在')
+    return
+  }
+  const preset = {
     id: crypto.randomUUID(),
     name,
     stepwise: props.stepwise,
     steps: steps.value.map((step) => ({ ...step })),
-  })
+  }
+  if (!persistPresets([preset, ...presets.value])) return
+  if (pin) pins.toggle(presetId(preset.id))
   presetName.value = ''
-  persistPresets()
-  addToast('success', `预设「${name}」已保存`)
+  addToast('success', pin ? '已保存并置顶' : '预设已保存')
 }
 
 function removePreset(id: string) {
   if (editingPresetId.value === id) cancelEditPreset()
-  presets.value = presets.value.filter((preset) => preset.id !== id)
-  persistPresets()
+  persistPresets(presets.value.filter((preset) => preset.id !== id))
 }
 
 function clearHistory() {
@@ -102,8 +118,14 @@ function commitPresetName(preset: Preset) {
     cancelEditPreset()
     return
   }
-  presets.value = presets.value.map((item) => (item.id === preset.id ? { ...item, name } : item))
-  persistPresets()
+  if (presets.value.some((p) => p.name === name && p.id !== preset.id)) {
+    addToast('warning', '预设名称已存在')
+    return
+  }
+  if (
+    !persistPresets(presets.value.map((item) => (item.id === preset.id ? { ...item, name } : item)))
+  )
+    return
   cancelEditPreset()
   addToast('success', `预设已改名为「${name}」`)
 }
@@ -120,7 +142,8 @@ function onPresetNameKeydown(event: KeyboardEvent, preset: Preset) {
 
 function buildPipelineShareUrl(plan: PipelinePlan) {
   const url = new URL(window.location.href)
-  url.searchParams.delete('preset')
+  url.search = ''
+  url.hash = ''
   url.searchParams.set('tool', 'text-transform')
   url.searchParams.set('p', encodePipeline(plan.steps))
   if (plan.stepwise) url.searchParams.set('mode', 'step')
@@ -274,10 +297,13 @@ function downloadBatch() {
             v-model="presetName"
             maxlength="40"
             aria-label="新预设名称"
-            placeholder="给当前步骤命名…"
-            @keydown.enter="savePreset"
-          /><button :disabled="!presetName.trim() || !steps.length" @click="savePreset">
+            placeholder="预设名称"
+            @keydown.enter="!$event.isComposing && savePreset()"
+          /><button :disabled="!presetName.trim() || !steps.length" @click="savePreset()">
             保存
+          </button>
+          <button :disabled="!presetName.trim() || !steps.length" @click="savePreset(true)">
+            保存并置顶
           </button>
         </div>
         <p v-if="!presets.length" class="empty-state">暂无预设</p>
@@ -299,7 +325,7 @@ function downloadBatch() {
               @mousedown.prevent
               @click="commitPresetName(preset)"
             >
-              ✓
+              <Check :size="15" />
             </button>
             <button
               class="icon-button"
@@ -308,7 +334,7 @@ function downloadBatch() {
               @mousedown.prevent
               @click="cancelEditPreset"
             >
-              ×
+              <X :size="15" />
             </button>
           </template>
           <template v-else>
@@ -321,13 +347,18 @@ function downloadBatch() {
               <small>{{ preset.stepwise ? '分步 · ' : '' }}{{ preset.steps.length }} 步</small>
             </button>
             <div class="row-actions">
+              <PinButton
+                class="icon-button"
+                :item-id="presetId(preset.id)"
+                :name="'预设 ' + preset.name"
+              />
               <button
                 class="icon-button"
                 title="重命名"
                 :aria-label="`重命名预设：${preset.name}`"
                 @click="beginEditPreset(preset)"
               >
-                ✎
+                <Pencil :size="15" />
               </button>
               <button
                 v-if="shareable(preset.steps)"
@@ -336,7 +367,7 @@ function downloadBatch() {
                 :aria-label="`分享预设：${preset.name}`"
                 @click.stop="sharePreset(preset)"
               >
-                ↗
+                <Link :size="15" />
               </button>
               <button
                 class="icon-button danger-action"
@@ -344,7 +375,7 @@ function downloadBatch() {
                 :aria-label="`删除预设：${preset.name}`"
                 @click="removePreset(preset.id)"
               >
-                ×
+                <Trash2 :size="15" />
               </button>
             </div>
           </template>
@@ -577,6 +608,8 @@ function downloadBatch() {
 
 .preset-create {
   display: flex;
+  font-size: var(--font-size-control);
+  white-space: nowrap;
   gap: 7px;
   margin-bottom: 10px;
 }
@@ -653,6 +686,19 @@ function downloadBatch() {
   flex: none;
   place-items: center;
   padding: 0;
+}
+
+.extra-card .icon-button[aria-pressed='true'] {
+  color: var(--accent-text);
+  background: var(--accent-bg);
+}
+@media (max-width: 440px) {
+  .preset-row:not(:has(.preset-name-input)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preset-row .row-actions {
+    justify-content: flex-end;
+  }
 }
 
 .extra-card .danger-action:hover:not(:disabled) {

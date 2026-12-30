@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import type { SelectOption } from '@/components/common/CustomSelect.vue'
+import { ref, computed, onActivated, onDeactivated, onUnmounted, inject } from 'vue'
+import { parseTimestamp, dateText, unitOptions } from '../time'
+import { CHANGE_VIEW, useSharedInput } from '../composables/useToolTab'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { useToast } from '@/composables/useToast'
@@ -12,27 +13,29 @@ const { addToast } = useToast()
 /* 当前时间（每秒刷新） */
 const now = ref(Date.now())
 let timer: number | undefined
-onMounted(() => {
+const changeView = inject(CHANGE_VIEW)
+const shared = useSharedInput()
+function viewZones(ms: number) {
+  shared.value = String(ms)
+  changeView?.('timezone')
+}
+onActivated(() => {
+  now.value = Date.now()
   timer = window.setInterval(() => (now.value = Date.now()), 1000)
 })
-onUnmounted(() => {
-  if (timer) clearInterval(timer)
-})
+const stop = () => window.clearInterval(timer)
+onDeactivated(stop)
+onUnmounted(stop)
 
 const nowSec = computed(() => Math.floor(now.value / 1000))
 const nowMs = computed(() => now.value)
-const nowLocal = computed(() => fmt(now.value, 'local'))
-const nowUtc = computed(() => fmt(now.value, 'utc'))
+const nowLocal = computed(() => dateText(new Date(now.value), 'local'))
+const nowUtc = computed(() => dateText(new Date(now.value), 'utc'))
 const nowIso = computed(() => new Date(now.value).toISOString())
 
 /* 时间戳 -> 日期 */
 const tsInput = ref('')
 const tsUnit = ref<string>('auto')
-const tsUnitOptions: SelectOption[] = [
-  { value: 'auto', label: '自动识别' },
-  { value: 's', label: '秒 (s)' },
-  { value: 'ms', label: '毫秒 (ms)' },
-]
 interface TimestampResult {
   local: string
   utc: string
@@ -46,26 +49,20 @@ const tsState = computed<{ result: TimestampResult | null; error: string }>(() =
   if (!v) {
     return { result: null, error: '' }
   }
-  if (!/^\d+$/.test(v)) {
-    return { result: null, error: '请输入纯数字时间戳' }
-  }
-  let ms: number
-  if (tsUnit.value === 's') ms = Number(v) * 1000
-  else if (tsUnit.value === 'ms') ms = Number(v)
-  else ms = v.length <= 10 ? Number(v) * 1000 : Number(v)
-  const d = new Date(ms)
-  if (isNaN(d.getTime())) {
-    return { result: null, error: '时间戳超出可表示范围' }
-  }
-  return {
-    result: {
-      local: fmt(d.getTime(), 'local'),
-      utc: fmt(d.getTime(), 'utc'),
-      iso: d.toISOString(),
-      sec: Math.floor(d.getTime() / 1000),
-      ms: d.getTime(),
-    },
-    error: '',
+  try {
+    const d = parseTimestamp(v, tsUnit.value)
+    return {
+      result: {
+        local: dateText(d, 'local'),
+        utc: dateText(d, 'utc'),
+        iso: d.toISOString(),
+        sec: d.getTime() / 1000,
+        ms: d.getTime(),
+      },
+      error: '',
+    }
+  } catch (err) {
+    return { result: null, error: err instanceof Error ? err.message : '时间戳无效' }
   }
 })
 const tsResult = computed(() => tsState.value.result)
@@ -83,33 +80,19 @@ const dateState = computed<{ result: { ms: number; sec: number } | null; error: 
     return { result: null, error: '无效的日期时间' }
   }
   return {
-    result: { ms: d.getTime(), sec: Math.floor(d.getTime() / 1000) },
+    result: { ms: d.getTime(), sec: d.getTime() / 1000 },
     error: '',
   }
 })
 const dateResult = computed(() => dateState.value.result)
 const dateError = computed(() => dateState.value.error)
 
-function fmt(ms: number, kind: 'local' | 'utc'): string {
-  const d = new Date(ms)
-  const p = (n: number) => String(n).padStart(2, '0')
-  const Y = kind === 'utc' ? d.getUTCFullYear() : d.getFullYear()
-  const M = (kind === 'utc' ? d.getUTCMonth() : d.getMonth()) + 1
-  const D = kind === 'utc' ? d.getUTCDate() : d.getDate()
-  const h = kind === 'utc' ? d.getUTCHours() : d.getHours()
-  const m = kind === 'utc' ? d.getUTCMinutes() : d.getMinutes()
-  const s = kind === 'utc' ? d.getUTCSeconds() : d.getSeconds()
-  return `${Y}-${p(M)}-${p(D)} ${p(h)}:${p(m)}:${p(s)}`
-}
-
 function useNowTs() {
   tsInput.value = String(Math.floor(Date.now() / 1000))
   tsUnit.value = 's'
 }
 function useNowDate() {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  dateInput.value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  dateInput.value = dateText(new Date(), 'local').replace(' ', 'T')
 }
 </script>
 
@@ -155,8 +138,14 @@ function useNowDate() {
           <button class="mini" @click="useNowTs">使用当前</button>
         </div>
         <div class="row">
-          <input v-model="tsInput" class="inp mono" placeholder="输入时间戳，如 1719475200" />
-          <CustomSelect v-model="tsUnit" :options="tsUnitOptions" size="sm" />
+          <input v-model="tsInput" class="inp mono" aria-label="时间戳" placeholder="时间戳" />
+          <CustomSelect
+            v-model="tsUnit"
+            :options="unitOptions"
+            width="118px"
+            aria-label="时间戳单位"
+            size="sm"
+          />
         </div>
         <p v-if="tsError" class="err">{{ tsError }}</p>
         <div v-if="tsResult" class="out">
@@ -173,11 +162,15 @@ function useNowDate() {
             <CopyButton :text="tsResult.iso" variant="mini" :toast="addToast" />
           </div>
           <div class="out-row">
-            <span class="k">秒 / 毫秒</span>
-            <span class="v mono">{{ tsResult.sec }} / {{ tsResult.ms }}</span>
+            <span class="k">秒级</span><span class="v mono">{{ tsResult.sec }}</span>
+            <CopyButton :text="String(tsResult.sec)" variant="mini" :toast="addToast" />
           </div>
+          <div class="out-row">
+            <span class="k">毫秒级</span><span class="v mono">{{ tsResult.ms }}</span>
+            <CopyButton :text="String(tsResult.ms)" variant="mini" :toast="addToast" />
+          </div>
+          <button class="mini" @click="viewZones(tsResult.ms)">查看各时区</button>
         </div>
-        <p v-else-if="!tsError" class="hint">输入时间戳后自动转换（长度 ≤10 位按秒处理）。</p>
       </section>
 
       <!-- 日期 -> 时间戳 -->
@@ -187,7 +180,13 @@ function useNowDate() {
           <button class="mini" @click="useNowDate">使用当前</button>
         </div>
         <div class="row">
-          <input v-model="dateInput" type="datetime-local" step="1" class="inp mono" />
+          <input
+            v-model="dateInput"
+            aria-label="本地日期时间"
+            type="datetime-local"
+            step="0.001"
+            class="inp mono"
+          />
         </div>
         <p v-if="dateError" class="err">{{ dateError }}</p>
         <div v-if="dateResult" class="out">
@@ -199,8 +198,8 @@ function useNowDate() {
             <span class="k">毫秒级</span><span class="v mono">{{ dateResult.ms }}</span>
             <CopyButton :text="String(dateResult.ms)" variant="mini" :toast="addToast" />
           </div>
+          <button class="mini" @click="viewZones(dateResult.ms)">查看各时区</button>
         </div>
-        <p v-else-if="!dateError" class="hint">选择日期时间后自动转换。</p>
       </section>
     </div>
   </div>
@@ -208,6 +207,7 @@ function useNowDate() {
 
 <style scoped>
 .ts-app {
+  container-type: inline-size;
   max-width: 1320px;
   margin: 0 auto;
   width: 100%;
@@ -244,7 +244,7 @@ function useNowDate() {
 
 .now-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.6rem;
   margin-top: 0.8rem;
 }
@@ -270,14 +270,12 @@ function useNowDate() {
   color: var(--text-body);
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cols {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
 }
 .row {
@@ -338,13 +336,7 @@ function useNowDate() {
   font-size: var(--font-size-control);
   margin: 0.3rem 0 0;
 }
-.hint {
-  color: var(--text-muted);
-  font-size: var(--font-size-control);
-  margin: 0.3rem 0 0;
-}
-
-@media (max-width: 880px) {
+@container (max-width: 740px) {
   .cols {
     grid-template-columns: 1fr;
   }

@@ -1,6 +1,7 @@
+import { jsonCodec } from './json'
 // 只看第一行中引号外的分隔符，避免带标点的表头误导自动识别。
-export function detectSeparator(text: string): string | undefined {
-  const counts = new Map<string, number>()
+export const detectSeparator: (text: string) => string | undefined = function (text) {
+  const counts = new Map()
   let quoted = false
   for (const ch of text) {
     if (ch === '"') quoted = !quoted
@@ -11,115 +12,70 @@ export function detectSeparator(text: string): string | undefined {
   return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0]
 }
 
-function csvEscape(v: string, separator: string): string {
-  if (v.includes(separator) || /["\n\r]/.test(v)) return '"' + v.replace(/"/g, '""') + '"'
-  return v
-}
-
-export function autoType(s: string): unknown {
+export const autoType: (s: string) => unknown = function (s) {
   const t = s.trim()
-  if (t === '') return ''
+  if (t === '') return s
   if (t === 'true') return true
   if (t === 'false') return false
   if (t === 'null') return null
   if (/^-?\d+(\.\d+)?$/.test(t)) {
     // 带前导零的数字字符串（如邮编 007、工号 01.50）保留原样，避免静默数据丢失
-    if (/^-?0\d/.test(t) || (!t.includes('.') && !Number.isSafeInteger(Number(t)))) return s
+    if (/^-?0\d/.test(t) || !Number.isSafeInteger(Math.trunc(Number(t)))) return s
     return Number(t)
   }
   return s
 }
 
-export function jsonToCsv(data: unknown, separator: string): string {
-  const escapeCell = (s: string) => csvEscape(s, separator)
-  if (!Array.isArray(data)) throw new Error('JSON 顶层必须是对象数组')
-  if (data.length === 0) return ''
-  const headers: string[] = []
+export const jsonToCsv: (input: string, separator: string) => Promise<string> = async function (
+  input,
+  separator,
+) {
+  const { default: Papa } = await import('papaparse')
+  const { parse, isRawJSON, stringify } = await jsonCodec()
+  const data = parse(input)
+  if (!Array.isArray(data)) throw Error('JSON 顶层必须是对象数组')
+  if (!data.length) return ''
+  const headers = new Set()
   for (const row of data) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) throw Error('CSV 需要对象数组')
-    for (const k of Object.keys(row)) if (!headers.includes(k)) headers.push(k)
+    if (!row || typeof row !== 'object' || Array.isArray(row) || isRawJSON(row))
+      throw Error('CSV 需要对象数组')
+    for (const key of Object.keys(row)) headers.add(key)
   }
-  if (headers.length === 0) throw new Error('对象中未找到可展开的字段')
-  const lines: string[] = [headers.map(escapeCell).join(separator)]
-  for (const row of data) {
-    const vals = headers.map((h) => {
-      const v = Object.prototype.hasOwnProperty.call(row, h) ? row[h] : undefined
-      if (v === null || v === undefined) return escapeCell('')
-      if (typeof v === 'object') return escapeCell(JSON.stringify(v))
-      return escapeCell(String(v))
-    })
-    lines.push(vals.join(separator))
-  }
-  return lines.join('\n')
+  if (!headers.size) throw Error('对象中未找到可展开的字段')
+  const keys = Array.from(headers, String)
+  const rows = data.map((row) =>
+    keys.map((key) => {
+      const value = Object.prototype.hasOwnProperty.call(row, key) ? row[key] : null
+      if (value == null) return ''
+      return typeof value === 'object' ? stringify(value) : String(value)
+    }),
+  )
+  return Papa.unparse([keys, ...rows], { delimiter: separator, newline: '\n' })
 }
 
-function parseCsv(text: string, separator: string): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let inQuotes = false
-  let i = 0
-  const n = text.length
-  while (i < n) {
-    const c = text[i]
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') {
-          field += '"'
-          i += 2
-          continue
-        }
-        inQuotes = false
-        i++
-        continue
-      }
-      field += c
-      i++
-      continue
-    } else {
-      if (c === '"') {
-        inQuotes = true
-        i++
-        continue
-      }
-      if (c === separator) {
-        row.push(field)
-        field = ''
-        i++
-        continue
-      }
-      if (c === '\n' || c === '\r') {
-        if (c === '\r' && text[i + 1] === '\n') i++
-        row.push(field)
-        rows.push(row)
-        row = []
-        field = ''
-        i++
-        continue
-      }
-      field += c
-      i++
-    }
+export const csvToJson: (
+  text: string,
+  separator: string,
+  forceText: boolean,
+) => Promise<unknown[]> = async function (text, separator, forceText) {
+  const { default: Papa } = await import('papaparse')
+  const { data, errors } = Papa.parse(text, { delimiter: separator, skipEmptyLines: true })
+  if (errors.length) {
+    const err = errors[0]
+    throw Error(err.type === 'Quotes' ? 'CSV 引号无效' : err.message)
   }
-  if (inQuotes) throw Error('CSV 引号未闭合')
-  row.push(field)
-  rows.push(row)
-  return rows.filter((r) => !(r.length === 1 && r[0].trim() === ''))
-}
-
-export function csvToJson(text: string, separator: string, forceText: boolean) {
-  const rows = parseCsv(text.replace(/^\uFEFF/, ''), separator)
-  if (rows.length === 0) return []
-  const headers = rows[0]
+  if (!data.length) return []
+  const [headers, ...rows] = data
+  if (!Array.isArray(headers)) throw Error('CSV 表头无效')
   if (new Set(headers).size !== headers.length) throw Error('CSV 表头不能重复')
-  const out: Record<string, unknown>[] = []
-  for (let i = 1; i < rows.length; i++) {
-    if (rows[i].length > headers.length) throw Error('CSV 第 ' + (i + 1) + ' 行列数超过表头')
-    const obj: Record<string, unknown> = Object.create(null)
-    headers.forEach((h, idx) => {
-      obj[h] = forceText ? (rows[i][idx] ?? '') : autoType(rows[i][idx] ?? '')
-    })
-    out.push(obj)
-  }
-  return out
+  return rows.map((row, i) => {
+    if (!Array.isArray(row) || row.length > headers.length)
+      throw Error('CSV 第 ' + (i + 2) + ' 行列数超过表头')
+    return Object.fromEntries(
+      headers.map((key, index) => {
+        const value = row[index] ?? ''
+        return [key, forceText ? value : autoType(value)]
+      }),
+    )
+  })
 }

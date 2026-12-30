@@ -1,8 +1,7 @@
 import { ref } from 'vue'
-import type { PipelineStep, CustomOperation } from './operations'
+import { isCustom, type PipelineStep, type CustomOperation } from './operations'
 import { STORAGE } from './storage'
 export { STORAGE } from './storage'
-import { readOperations, executeScript } from './customOperations'
 export interface PipelinePlan {
   steps: PipelineStep[]
   stepwise?: boolean
@@ -19,10 +18,10 @@ export interface HistoryItem extends PipelinePlan {
   output: string
 }
 
-function read<T>(key: string): T[] {
+function read<T>(key: string, valid: (entry: T) => boolean): T[] {
   try {
     const entries = JSON.parse(localStorage.getItem(key) || '[]')
-    return Array.isArray(entries) ? entries.filter((e) => e && Array.isArray(e.steps)) : []
+    return Array.isArray(entries) ? entries.filter((entry) => entry && valid(entry)) : []
   } catch {
     return []
   }
@@ -33,13 +32,22 @@ export const customOperations = ref<CustomOperation[]>([])
 export const privacy = ref(false)
 export function loadLibrary() {
   privacy.value = localStorage.getItem(STORAGE.privacy) === '1'
-  presets.value = read<Preset>(STORAGE.presets)
-  history.value = read<HistoryItem>(STORAGE.history)
-  customOperations.value = readOperations()
+  const hasSteps = (entry: PipelinePlan) => Array.isArray(entry.steps)
+  presets.value = read<Preset>(STORAGE.presets, hasSteps)
+  history.value = read<HistoryItem>(STORAGE.history, hasSteps)
+  customOperations.value = read<CustomOperation>(
+    STORAGE.operations,
+    (r) =>
+      typeof r.name === 'string' &&
+      typeof r.code === 'string' &&
+      typeof r.id === 'string' &&
+      isCustom(r.id),
+  )
 }
-export function runCustom(input: string, id: string) {
+export async function runCustom(input: string, id: string) {
   const operation = customOperations.value.find((r) => r.id === id)
   if (!operation) throw Error('自定义操作已删除，请替换此步骤')
+  const { executeScript } = await import('./customOperations')
   return executeScript(input, operation.code)
 }
 export function saveOperations(next: CustomOperation[]) {

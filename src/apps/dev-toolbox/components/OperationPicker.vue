@@ -18,10 +18,13 @@ import {
   Type,
   X,
 } from '@lucide/vue'
+import { operationId } from '../navigation'
+import PinButton from './PinButton.vue'
 import Popover from '@/components/common/Popover.vue'
 import {
   isCustom,
   type CustomOperation,
+  type FormatDirection,
   opById,
   searchOperations,
   type OperationChoice,
@@ -32,11 +35,10 @@ import {
 const props = defineProps<{
   current?: PipelineOperation
   custom: CustomOperation[]
-  searchRequest?: { query: string }
 }>()
 const emit = defineEmits<{
-  add: [operation: PipelineOperation, targetId?: string]
-  inspect: [operation?: PipelineOperation, targetId?: string]
+  add: [operation: PipelineOperation, targetId?: string, direction?: FormatDirection]
+  inspect: [operation?: PipelineOperation, targetId?: string, direction?: FormatDirection]
   remove: [custom: CustomOperation]
 }>()
 const categories: OperationGroup[] = [
@@ -111,17 +113,6 @@ watch(
   },
   { immediate: true },
 )
-watch(
-  () => props.searchRequest,
-  async (request) => {
-    if (!request) return
-    open.value = true
-    await nextTick()
-    query.value = request.query
-    focusSearch()
-  },
-  { immediate: true },
-)
 watch(options, () => {
   activeIndex.value = 0
 })
@@ -137,11 +128,11 @@ function close() {
 }
 function choose(item: OperationChoice) {
   close()
-  emit('add', item.value, targetId.value)
+  emit('add', item.value, targetId.value, item.direction)
 }
 function inspect(item?: OperationChoice) {
   close()
-  emit('inspect', item?.value, targetId.value)
+  emit('inspect', item?.value, targetId.value, item?.direction)
 }
 function remove(operation: CustomOperation) {
   close()
@@ -223,7 +214,7 @@ function onKey(event: KeyboardEvent) {
         >
           <div
             v-for="(op, index) in options"
-            :key="op.value"
+            :key="operationId(op.value, op.direction)"
             class="choice"
             @mouseenter="activeIndex = index"
           >
@@ -238,6 +229,11 @@ function onKey(event: KeyboardEvent) {
               <span>{{ op.label }}</span
               ><Plus :size="14" />
             </button>
+            <PinButton
+              class="icon"
+              :item-id="operationId(op.value, op.direction)"
+              :name="op.label"
+            />
             <button
               class="icon"
               :aria-label="(op.custom ? '编辑操作 ' : '查看代码 ') + op.label"
@@ -408,7 +404,14 @@ footer {
     gap: 6px;
   }
   .categories button {
-    font-size: var(--font-size-small);
+    font-size: var(--font-size-meta);
+  }
+  .choice [role='option'] svg {
+    display: none;
+  }
+  .choice .icon {
+    width: 28px;
+    padding: 0;
   }
 }
 @media (max-width: 360px) {

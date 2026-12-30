@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { useToast } from '@/composables/useToast'
 
@@ -12,13 +12,13 @@ const cryptoReady = typeof crypto !== 'undefined' && !!crypto.getRandomValues
 const uuidReady = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
 
 function clamp(n: number, min: number, max: number): number {
-  if (Number.isNaN(n)) return min
-  return Math.min(max, Math.max(min, n))
+  if (!Number.isFinite(n)) return min
+  return Math.min(max, Math.max(min, Math.floor(n)))
 }
 
 /* 无偏随机整数 [0, max) 采用拒绝采样避免取模偏差 */
 function randBelow(max: number): number {
-  if (max <= 0) return 0
+  if (!Number.isSafeInteger(max) || max < 1 || max > 0x100000000) throw Error('随机范围无效')
   if (max === 1) return 0
   // 2^32
   const limit = Math.floor(0x100000000 / max) * max
@@ -36,7 +36,7 @@ function genUuid() {
     addToast('error', '当前环境不支持 crypto.randomUUID（需 HTTPS 或 localhost）')
     return
   }
-  const n = clamp(uuidCount.value, 1, 100)
+  const n = (uuidCount.value = clamp(uuidCount.value, 1, 100))
   const arr: string[] = []
   for (let i = 0; i < n; i++) arr.push(crypto.randomUUID())
   uuids.value = arr
@@ -71,7 +71,7 @@ const poolSize = computed(() => buildPool().length)
 const strength = computed(() => {
   const size = poolSize.value
   if (!size) return { label: '—', cls: '' }
-  const entropy = pwLen.value * Math.log2(size)
+  const entropy = clamp(pwLen.value, 4, 64) * Math.log2(size)
   if (entropy < 40) return { label: '弱', cls: 'weak' }
   if (entropy < 60) return { label: '中', cls: 'medium' }
   if (entropy < 80) return { label: '强', cls: 'strong' }
@@ -88,7 +88,7 @@ function genPassword() {
     addToast('error', '当前环境不支持 crypto.getRandomValues')
     return
   }
-  const len = clamp(pwLen.value, 4, 64)
+  const len = (pwLen.value = clamp(pwLen.value, 4, 64))
   let pwd = ''
   for (let i = 0; i < len; i++) pwd += pool[randBelow(pool.length)]
   password.value = pwd
@@ -99,17 +99,33 @@ const rMin = ref(1)
 const rMax = ref(100)
 const rCount = ref(5)
 const randoms = ref<number[]>([])
+const rangeError = ref('')
+watch([rMin, rMax, rCount], () => {
+  rangeError.value = ''
+  randoms.value = []
+})
 
 function genRandoms() {
   if (!cryptoReady) {
     addToast('error', '当前环境不支持 crypto.getRandomValues')
     return
   }
-  const min = Math.floor(rMin.value)
-  let max = Math.floor(rMax.value)
-  const count = clamp(rCount.value, 1, 200)
-  if (max < min) max = min
+  const min = rMin.value
+  const max = rMax.value
+  const count = rCount.value
   const range = max - min + 1
+  if (![min, max].every(Number.isSafeInteger) || max < min) {
+    rangeError.value = '请输入有效的整数范围'
+    return
+  }
+  if (range > 0x100000000) {
+    rangeError.value = '范围最多包含 4,294,967,296 个整数'
+    return
+  }
+  if (!Number.isInteger(count) || count < 1 || count > 200) {
+    rangeError.value = '个数应为 1 到 200 的整数'
+    return
+  }
   const arr: number[] = []
   for (let i = 0; i < count; i++) arr.push(min + randBelow(range))
   randoms.value = arr
@@ -138,7 +154,6 @@ function draw() {
   }
   winner.value = list[randBelow(list.length)]
 }
-
 </script>
 
 <template>
@@ -148,9 +163,21 @@ function draw() {
       <div class="card-title">UUID 生成</div>
       <div class="row">
         <label class="k">数量</label>
-        <input class="inp num" type="number" min="1" max="100" v-model.number="uuidCount" />
+        <input
+          class="inp num"
+          type="number"
+          min="1"
+          max="100"
+          aria-label="UUID 数量"
+          v-model.number="uuidCount"
+        />
         <button class="btn primary" @click="genUuid">生成</button>
-        <CopyButton :text="uuids.join('\n')" variant="btn" success-text="已复制全部" :toast="addToast" />
+        <CopyButton
+          :text="uuids.join('\n')"
+          variant="btn"
+          success-text="已复制全部"
+          :toast="addToast"
+        />
       </div>
       <ul v-if="uuids.length" class="list">
         <li v-for="(u, i) in uuids" :key="i" class="list-item">
@@ -158,7 +185,6 @@ function draw() {
           <CopyButton :text="u" variant="mini" :toast="addToast" />
         </li>
       </ul>
-      <p v-else class="hint">点击「生成」创建随机 UUID（crypto.randomUUID）。</p>
     </section>
 
     <!-- 随机密码 -->
@@ -166,8 +192,22 @@ function draw() {
       <div class="card-title">随机密码</div>
       <div class="row">
         <label class="k">长度</label>
-        <input class="inp num" type="number" min="4" max="64" v-model.number="pwLen" />
-        <input class="slider" type="range" min="4" max="64" v-model.number="pwLen" />
+        <input
+          class="inp num"
+          type="number"
+          min="4"
+          max="64"
+          aria-label="密码长度"
+          v-model.number="pwLen"
+        />
+        <input
+          class="slider"
+          type="range"
+          min="4"
+          max="64"
+          aria-label="密码长度"
+          v-model.number="pwLen"
+        />
         <span class="v">{{ pwLen }}</span>
       </div>
       <div class="row opts">
@@ -182,7 +222,6 @@ function draw() {
         <code class="mono pw-value">{{ password }}</code>
         <span class="strength" :class="strength.cls">强度：{{ strength.label }}</span>
       </div>
-      <p v-else class="hint">选择字符集后生成无偏随机密码。</p>
     </section>
 
     <!-- 随机数 -->
@@ -190,21 +229,33 @@ function draw() {
       <div class="card-title">随机整数</div>
       <div class="row">
         <label class="k">范围</label>
-        <input class="inp num" type="number" v-model.number="rMin" />
+        <input class="inp num" type="number" aria-label="最小值" v-model.number="rMin" />
         <span class="k">~</span>
-        <input class="inp num" type="number" v-model.number="rMax" />
+        <input class="inp num" type="number" aria-label="最大值" v-model.number="rMax" />
         <label class="k">个数</label>
-        <input class="inp num" type="number" min="1" max="200" v-model.number="rCount" />
+        <input
+          class="inp num"
+          type="number"
+          min="1"
+          max="200"
+          aria-label="随机数个数"
+          v-model.number="rCount"
+        />
         <button class="btn primary" @click="genRandoms">生成</button>
-        <CopyButton :text="randoms.map(String).join('\n')" variant="btn" success-text="已复制全部" :toast="addToast" />
+        <CopyButton
+          :text="randoms.map(String).join('\n')"
+          variant="btn"
+          success-text="已复制全部"
+          :toast="addToast"
+        />
       </div>
+      <p v-if="rangeError" role="alert">{{ rangeError }}</p>
       <ul v-if="randoms.length" class="list inline">
         <li v-for="(n, i) in randoms" :key="i" class="list-item">
           <code class="mono">{{ n }}</code>
           <CopyButton :text="String(n)" variant="mini" :toast="addToast" />
         </li>
       </ul>
-      <p v-else class="hint">使用 crypto.getRandomValues + 拒绝采样，生成无偏随机整数。</p>
     </section>
 
     <!-- 抽奖 -->
@@ -214,7 +265,8 @@ function draw() {
         v-model="candidatesText"
         class="plain"
         rows="5"
-        placeholder="每行一个候选，例如：&#10;张三&#10;李四&#10;王五"
+        aria-label="候选名单"
+        placeholder="候选名单"
         spellcheck="false"
       ></textarea>
       <div class="row" style="margin-top: 0.6rem">
@@ -223,7 +275,6 @@ function draw() {
         <span class="k">共 {{ candidateList.length }} 个候选</span>
       </div>
       <div v-if="winner" class="winner">🎉 {{ winner }}</div>
-      <p v-else class="hint">输入候选后点击「抽一个」，随机抽取并高亮一个。</p>
     </section>
   </div>
 </template>
@@ -435,10 +486,9 @@ function draw() {
   border: 1px dashed var(--accent);
   border-radius: var(--radius-sm);
 }
-.hint {
-  color: var(--text-muted);
+[role='alert'] {
+  color: var(--danger-text);
   font-size: var(--font-size-control);
-  margin: 0.6rem 0 0;
-  line-height: 1.5;
+  margin: 8px 0 0;
 }
 </style>

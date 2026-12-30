@@ -1,257 +1,239 @@
 <script setup lang="ts">
-import { useFileDrop } from '../composables/useFileDrop'
-import { ref } from 'vue'
-import QRCode from 'qrcode'
-import { debounce } from '@/utils/common'
+import { computed, inject, onScopeDispose, ref, watch } from 'vue'
+import { Download, Eraser, ScanLine } from '@lucide/vue'
+import QRCode, { type QRCodeErrorCorrectionLevel } from 'qrcode'
+import { downloadFile } from '@/utils/common'
 import CopyButton from '@/components/common/CopyButton.vue'
+import CustomSelect from '@/components/common/CustomSelect.vue'
 import { useToast } from '@/composables/useToast'
 import { useRealtime } from '../composables/useRealtime'
+import { useFileDrop } from '../composables/useFileDrop'
+import { OPEN_TOOL, useToolInput } from '../composables/useToolTab'
+import { imageAccept } from '../images'
+import { scanQr } from '../qr'
+import SendResult from './SendResult.vue'
 
 defineOptions({ name: 'QrTool' })
 
-const input = ref('')
-const reading = ref(false)
-const { inputRef, onFile, openPicker, onDrop, dragging, onDragOver, onDragLeave } = useFileDrop({
-  accept: 'image/*',
-  onLoad: readImage,
-  onError: (msg) => addToast('warning', msg),
-})
-async function readImage(file: File) {
-  if (reading.value) return
-  reading.value = true
-  try {
-    const { default: decode } = await import('jsqr')
-    const bitmap = await createImageBitmap(file)
-    const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-    const ctx = canvas.getContext('2d', { alpha: false })
-    if (!ctx) {
-      bitmap.close()
-      throw Error()
-    }
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    bitmap.close()
-    const result = decode(
-      ctx.getImageData(0, 0, canvas.width, canvas.height).data,
-      canvas.width,
-      canvas.height,
-    )
-    if (!result) throw Error()
-    input.value = result.data
-    generate()
-    addToast('success', '已识别二维码')
-  } catch {
-    addToast('warning', '未识别到二维码')
-  } finally {
-    reading.value = false
-  }
-}
-let ticket = 0
+const { addToast } = useToast()
+const seed = useToolInput()
+const open = inject(OPEN_TOOL, null)
+const input = ref(seed.text)
+const bytes = computed(() => new TextEncoder().encode(input.value).length)
+const width = ref(512)
+const sizes = [256, 512, 1024, 2048].map((value) => ({ value, label: value + ' px' }))
+const level = ref<QRCodeErrorCorrectionLevel>('M')
+const levels = [
+  { value: 'L', label: 'L · 7%' },
+  { value: 'M', label: 'M · 15%' },
+  { value: 'Q', label: 'Q · 25%' },
+  { value: 'H', label: 'H · 30%' },
+]
 const dataUrl = ref('')
 const error = ref('')
+const reading = ref(false)
+const pending = ref(false)
+const { inputRef, onFile, openPicker, onDrop, dragging, onDragOver, onDragLeave } = useFileDrop({
+  accept: imageAccept,
+  onLoad: readImage,
+  onError: () => addToast('warning', '请选择图片'),
+})
 
-const { addToast } = useToast()
-
-function generate() {
-  const id = ++ticket
-  error.value = ''
-  const text = input.value
-  if (!text) {
-    dataUrl.value = ''
-    return
-  }
-  QRCode.toDataURL(text)
-    .then((url) => {
-      if (id === ticket) dataUrl.value = url
-    })
-    .catch(() => {
-      if (id !== ticket) return
-      dataUrl.value = ''
-      error.value = '二维码生成失败，内容可能过长或包含无法编码的字符'
-      addToast('error', error.value)
-    })
+let scanner: AbortController | undefined
+function stopReading() {
+  scanner?.abort()
+  scanner = undefined
+  reading.value = false
 }
+function clear() {
+  stopReading()
+  input.value = ''
+}
+async function readImage(source: File | string) {
+  stopReading()
+  const { signal } = (scanner = new AbortController())
+  reading.value = true
+  try {
+    const text = await scanQr(source, signal)
+    if (signal.aborted) return
+    input.value = text
+    addToast('success', '已识别二维码')
+  } catch {
+    if (!signal.aborted) addToast('warning', '未识别到二维码')
+  } finally {
+    if (!signal.aborted) stopReading()
+  }
+}
+watch(input, stopReading, { flush: 'sync' })
+if (seed.image) readImage(seed.image)
 
-const run = debounce(() => generate(), 200)
-useRealtime(run, { watch: input })
+let revision = 0
+let timer: ReturnType<typeof setTimeout>
+function reset() {
+  revision++
+  clearTimeout(timer)
+  pending.value = false
+  error.value = dataUrl.value = ''
+}
+const settings = computed(() => ({ width: width.value, errorCorrectionLevel: level.value }))
+function generate() {
+  reset()
+  if (!input.value) return
+  const current = revision
+  pending.value = true
+  timer = setTimeout(async () => {
+    try {
+      // 版本 40-L 最多容纳 7089 位数字，避免将巨量文本送入分段优化。
+      if (input.value.length > 7089) throw Error()
+      const url = await QRCode.toDataURL(input.value, settings.value)
+      if (revision === current) dataUrl.value = url
+    } catch {
+      if (revision === current) error.value = '生成失败，请缩短内容或降低纠错等级'
+    } finally {
+      if (revision === current) pending.value = false
+    }
+  }, 160)
+}
+watch([input, settings], reset)
+useRealtime(generate, { watch: [input, settings], immediate: true })
+onScopeDispose(() => {
+  stopReading()
+  reset()
+})
 
-generate()
+async function saveSvg() {
+  try {
+    const svg = await QRCode.toString(input.value, { ...settings.value, type: 'svg' })
+    downloadFile('qrcode.svg', svg, 'image/svg+xml')
+  } catch {
+    addToast('error', 'SVG 导出失败')
+  }
+}
+const canCopyImage = !!navigator.clipboard?.write && typeof ClipboardItem !== 'undefined'
+async function copyImage() {
+  try {
+    const bytes = Uint8Array.from(atob(dataUrl.value.split(',')[1]), (c) => c.charCodeAt(0))
+    const blob = new Blob([bytes], { type: 'image/png' })
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+    addToast('success', '已复制图片')
+  } catch {
+    addToast('error', '图片复制失败')
+  }
+}
 </script>
 
 <template>
-  <div class="qr-app">
-    <section
-      class="card"
-      :class="{ dragging }"
-      @dragover.prevent="onDragOver"
-      @dragleave.prevent="onDragLeave"
-      @drop.prevent="onDrop"
-    >
-      <div class="card-title">
-        文本 / URL
-        <button class="btn" :disabled="reading" @click="openPicker">
-          {{ reading ? '识别中…' : '识别图片' }}
-        </button>
-        <input hidden ref="inputRef" type="file" accept="image/*" @change="onFile" />
-      </div>
-      <textarea
-        v-model="input"
-        class="plain"
-        rows="3"
-        placeholder="输入要生成二维码的文本或链接…"
-        spellcheck="false"
-      ></textarea>
-      <p v-if="error" class="err">{{ error }}</p>
-      <CopyButton :icon="false" :text="input" label="复制文本" :toast="addToast" />
-    </section>
-
-    <section class="card qr-card">
-      <div class="card-title">二维码预览</div>
-      <div class="img-wrap">
-        <img v-if="dataUrl" :src="dataUrl" alt="QR Code" class="qr-img" />
-        <p v-else class="hint">暂无二维码</p>
-      </div>
-      <div class="row actions">
-        <CopyButton
-          :text="dataUrl"
-          variant="primary"
-          label="复制图片 (data URL)"
-          :icon="false"
-          success-text="已复制图片 data URL"
-          :toast="addToast"
-        />
-        <a v-if="dataUrl" class="btn" :href="dataUrl" download="qrcode.png">下载 PNG</a>
-      </div>
-    </section>
+  <div
+    class="analysis-tool media-tool qr-app"
+    @dragover.prevent="onDragOver"
+    @dragleave.prevent="onDragLeave"
+    @drop.prevent="onDrop"
+  >
+    <div class="media-grid">
+      <section class="panel" :class="{ dragging }">
+        <header>
+          <strong>文本 / URL</strong>
+          <span class="muted">{{ bytes }} B</span>
+          <button class="control push" :disabled="reading" @click="openPicker">
+            <ScanLine :size="15" />{{ reading ? '识别中…' : '识别图片' }}
+          </button>
+          <input hidden ref="inputRef" type="file" :accept="imageAccept" @change="onFile" />
+          <button
+            class="control icon"
+            aria-label="清空文本"
+            title="清空"
+            :disabled="!input && !reading"
+            @click="clear"
+          >
+            <Eraser :size="15" />
+          </button>
+        </header>
+        <textarea
+          v-model="input"
+          aria-label="二维码内容"
+          placeholder="文本或链接"
+          spellcheck="false"
+          autocapitalize="off"
+          @keydown.ctrl.enter.prevent="generate"
+          @keydown.meta.enter.prevent="generate"
+        ></textarea>
+        <div class="controls padded settings">
+          <label
+            >尺寸<CustomSelect
+              v-model="width"
+              size="sm"
+              width="110px"
+              aria-label="二维码尺寸"
+              :options="sizes"
+          /></label>
+          <label
+            >纠错等级<CustomSelect
+              v-model="level"
+              size="sm"
+              width="110px"
+              aria-label="纠错等级"
+              :options="levels"
+          /></label>
+        </div>
+        <div class="controls padded">
+          <CopyButton
+            :icon="false"
+            variant="mini"
+            :text="input"
+            label="复制文本"
+            :toast="addToast"
+          />
+          <SendResult :text="input" />
+        </div>
+      </section>
+      <section class="panel qr-card" :aria-busy="pending">
+        <header>
+          <strong>二维码预览</strong>
+          <button
+            v-if="dataUrl && open"
+            class="control push"
+            @click="open('image-base64', { text: dataUrl })"
+          >
+            图片 Base64
+          </button>
+        </header>
+        <div class="preview">
+          <img v-if="dataUrl" :src="dataUrl" alt="二维码" class="qr-img" />
+          <p v-else-if="error" class="status" role="alert">{{ error }}</p>
+          <span v-else class="muted" role="status">{{
+            pending ? '生成中…' : input ? '待生成' : '暂无二维码'
+          }}</span>
+        </div>
+        <div v-if="dataUrl" class="controls padded">
+          <button v-if="canCopyImage" class="control" @click="copyImage">复制图片</button>
+          <CopyButton
+            :text="dataUrl"
+            variant="mini"
+            label="复制 Data URL"
+            :icon="false"
+            :toast="addToast"
+          />
+          <a class="control" :href="dataUrl" download="qrcode.png"><Download :size="14" /> PNG</a>
+          <button class="control" @click="saveSvg"><Download :size="14" /> SVG</button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
+<style scoped src="./analysis.css"></style>
+<style scoped src="./media.css"></style>
 <style scoped>
-.card.dragging {
-  outline: 2px dashed var(--accent);
+.settings {
+  gap: 12px;
+  border-bottom: 1px solid var(--border-light);
 }
-.card-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.settings label {
   gap: 8px;
-}
-.card-title button {
-  cursor: pointer;
-  font: inherit;
-  font-size: var(--font-size-control);
-}
-
-.qr-app {
-  max-width: 1320px;
-  margin: 0 auto;
-  width: 100%;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  padding: 1.5rem 1rem;
-  color: var(--text-body);
-  gap: 1rem;
-}
-.card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: 1rem 1.1rem 1.15rem;
-}
-.card-title {
-  font-weight: 600;
-  color: var(--text-primary);
-  font-size: var(--font-size-title);
-  margin-bottom: 0.7rem;
-}
-.plain {
-  background: var(--bg-input);
-  color: var(--text-body);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  padding: 0.5rem 0.7rem;
-  font-size: var(--font-size-body);
-  outline: none;
-  width: 100%;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  resize: vertical;
-}
-.plain:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.15);
-}
-.hint {
-  color: var(--text-muted);
-  font-size: var(--font-size-control);
-  margin: 0.5rem 0 0;
-}
-.err {
-  color: var(--danger-text);
-  font-size: var(--font-size-control);
-  margin: 0.5rem 0 0;
-}
-.qr-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.img-wrap {
-  width: 240px;
-  height: 240px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #fff;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  padding: 0.5rem;
+  cursor: default;
 }
 .qr-img {
-  max-width: 100%;
-  max-height: 100%;
-  display: block;
-}
-.row {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.actions {
-  margin-top: 1rem;
-}
-.btn {
-  background: var(--bg-card);
-  color: var(--text-body);
-  border: 1px solid var(--border-light);
-  padding: 0.5rem 0.9rem;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: var(--font-size-body);
-  transition: var(--transition-fast);
-  white-space: nowrap;
-  text-decoration: none;
-}
-.btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-.btn.primary {
-  background: var(--gradient-primary);
-  color: var(--accent-contrast);
-  border: none;
-  font-weight: 600;
-}
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  width: min(100%, 280px);
+  image-rendering: pixelated;
 }
 </style>

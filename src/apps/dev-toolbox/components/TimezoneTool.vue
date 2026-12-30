@@ -1,244 +1,187 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import type { SelectOption } from '@/components/common/CustomSelect.vue'
+import { ref, computed, watch } from 'vue'
+import { DateTime } from 'luxon'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
+import SettingChoices from '@/components/common/SettingChoices.vue'
 import { useToast } from '@/composables/useToast'
-
-defineOptions({ name: 'TimezoneTool' })
+import { useSharedInput } from '../composables/useToolTab'
+import { parseTimestamp, unitOptions } from '../time'
+import { localZone, wallTimeChoices, zonedTime } from '../timezones'
 
 const { addToast } = useToast()
-
-type Mode = 'datetime' | 'timestamp'
-
-const mode = ref<Mode>('datetime')
-
-// 源时区：'local' 表示浏览器本地时区（datetime-local 输入按本地解释）
-const LOCAL = 'local'
-const srcTz = ref<string>(LOCAL)
-
+const shared = useSharedInput()
+const mode = ref<'datetime' | 'timestamp'>('datetime')
+const srcTz = ref(localZone)
 const dtInput = ref('')
 const tsInput = ref('')
-const tsUnit = ref<string>('auto')
-const tsUnitOptions: SelectOption[] = [
-  { value: 'auto', label: '自动识别' },
-  { value: 's', label: '秒 (s)' },
-  { value: 'ms', label: '毫秒 (ms)' },
+const tsUnit = ref('auto')
+const occurrence = ref(0)
+const otherZone = ref('')
+const targets = [
+  'UTC',
+  'Asia/Shanghai',
+  'Asia/Tokyo',
+  'Asia/Dubai',
+  'Europe/London',
+  'Europe/Paris',
+  'America/New_York',
+  'America/Los_Angeles',
 ]
+const supported =
+  (Intl as typeof Intl & { supportedValuesOf?: (key: 'timeZone') => string[] }).supportedValuesOf?.(
+    'timeZone',
+  ) ?? []
+const zones = Array.from(new Set([localZone, ...targets, ...supported])).map((value) => ({
+  value,
+  label: (value === localZone ? '本地 · ' : '') + value,
+}))
+const extraZones = zones.filter((z) => !targets.includes(z.value))
 
-// 常用目标时区
-const TARGETS = [
-  { tz: 'UTC', label: 'UTC' },
-  { tz: 'Asia/Shanghai', label: 'Asia/Shanghai' },
-  { tz: 'Asia/Tokyo', label: 'Asia/Tokyo' },
-  { tz: 'Asia/Dubai', label: 'Asia/Dubai' },
-  { tz: 'Europe/London', label: 'Europe/London' },
-  { tz: 'Europe/Paris', label: 'Europe/Paris' },
-  { tz: 'America/New_York', label: 'America/New_York' },
-  { tz: 'America/Los_Angeles', label: 'America/Los_Angeles' },
-]
+watch(
+  shared,
+  (value) => {
+    if (!value) return
+    tsInput.value = value
+    tsUnit.value = 'ms'
+    mode.value = 'timestamp'
+    shared.value = ''
+  },
+  { immediate: true },
+)
+watch([srcTz, dtInput], () => (occurrence.value = 0))
 
-const srcTzOptions: SelectOption[] = [
-  { value: LOCAL, label: '本地时区（浏览器）' },
-  ...TARGETS.map((t) => ({ value: t.tz, label: t.label })),
-]
-
-// 计算某时区在给定瞬间的 UTC 偏移（分钟），可处理夏令时
-function getOffsetMinutes(tz: string, date: Date): number {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
-  const parts = dtf.formatToParts(date)
-  const m: Record<string, string> = {}
-  for (const p of parts) if (p.type !== 'literal') m[p.type] = p.value
-  const asUtc = Date.UTC(+m.year, +m.month - 1, +m.day, +m.hour, +m.minute, +m.second)
-  return Math.round((asUtc - date.getTime()) / 60000)
-}
-
-// 将「某时区的墙钟时间」字符串转为绝对 UTC 毫秒（两次校正以处理 DST 边界）
-function tzWallToUtc(wall: string, tz: string): number {
-  const [datePart, timePart = '00:00:00'] = wall.split('T')
-  const [Y, M, D] = datePart.split('-').map(Number)
-  const [h, mi, s = 0] = timePart.split(':').map(Number)
-  let guess = Date.UTC(Y, M - 1, D, h, mi, s)
-  const off1 = getOffsetMinutes(tz, new Date(guess))
-  guess -= off1 * 60000
-  const off2 = getOffsetMinutes(tz, new Date(guess))
-  guess -= (off2 - off1) * 60000
-  return guess
-}
-
-const utcState = computed<{ value: number | null; error: string }>(() => {
-  if (mode.value === 'timestamp') {
-    const v = tsInput.value.trim()
-    if (!v) return { value: null, error: '' }
-    if (!/^\d+$/.test(v)) {
-      return { value: null, error: '时间戳需为纯数字' }
-    }
-    let ms: number
-    if (tsUnit.value === 's') ms = Number(v) * 1000
-    else if (tsUnit.value === 'ms') ms = Number(v)
-    else ms = v.length <= 10 ? Number(v) * 1000 : Number(v)
-    if (isNaN(ms)) {
-      return { value: null, error: '时间戳超出可表示范围' }
-    }
-    return { value: ms, error: '' }
-  }
-  // datetime 模式
-  const v = dtInput.value
-  if (!v) return { value: null, error: '' }
-  if (srcTz.value === LOCAL) {
-    const d = new Date(v)
-    if (isNaN(d.getTime())) {
-      return { value: null, error: '无效的日期时间' }
-    }
-    return { value: d.getTime(), error: '' }
-  }
+const state = computed(() => {
   try {
-    const ms = tzWallToUtc(v, srcTz.value)
-    if (isNaN(ms)) {
-      return { value: null, error: '无法解析该时区时间' }
+    if (mode.value === 'timestamp') {
+      return {
+        ms: tsInput.value.trim() ? parseTimestamp(tsInput.value, tsUnit.value).getTime() : null,
+      }
     }
-    return { value: ms, error: '' }
-  } catch {
-    return { value: null, error: '无法解析该时区时间' }
+    if (!dtInput.value) return { ms: null }
+    const choices = wallTimeChoices(dtInput.value, srcTz.value)
+    return {
+      ms: (choices[occurrence.value] ?? choices[0]).toMillis(),
+      offsets: choices.map((time, value) => ({ value, label: 'UTC' + time.toFormat('ZZ') })),
+    }
+  } catch (err) {
+    return { ms: null, error: err instanceof Error ? err.message : '无效的日期时间' }
   }
 })
-const utcMs = computed(() => utcState.value.value)
-const error = computed(() => utcState.value.error)
-
-function fmtInTz(ms: number, tz: string): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: tz,
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).format(new Date(ms))
-}
-
-function offsetAt(tz: string, ms: number): string {
-  const off = getOffsetMinutes(tz, new Date(ms))
-  const sign = off >= 0 ? '+' : '-'
-  const a = Math.abs(off)
-  const hh = String(Math.floor(a / 60)).padStart(2, '0')
-  const mm = String(a % 60).padStart(2, '0')
-  return `UTC${sign}${hh}:${mm}`
-}
-
-const results = computed(() => {
-  const ms = utcMs.value
+const readout = computed(() => {
+  const ms = state.value.ms
   if (ms == null) return []
-  return TARGETS.map((t) => ({
-    label: t.tz,
-    offset: t.tz === 'UTC' ? 'UTC+00:00' : offsetAt(t.tz, ms),
-    value: fmtInTz(ms, t.tz),
-  }))
+  return [
+    { label: 'ISO 8601', value: new Date(ms).toISOString() },
+    { label: '本地时间', value: zonedTime(ms, localZone).value },
+    { label: '毫秒时间戳', value: String(ms) },
+  ]
 })
-
-const utcReadout = computed(() => {
-  const ms = utcMs.value
-  if (ms == null) return null
-  const d = new Date(ms)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return {
-    iso: d.toISOString(),
-    utc: `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`,
-    local: fmtInTz(ms, Intl.DateTimeFormat().resolvedOptions().timeZone),
+const results = computed(() => {
+  const ms = state.value.ms
+  if (ms == null) return []
+  const list = otherZone.value ? [otherZone.value, ...targets] : targets
+  return list.map((zone) => zonedTime(ms, zone))
+})
+function useNow() {
+  if (mode.value === 'timestamp') {
+    tsInput.value = String(Date.now())
+    tsUnit.value = 'ms'
+  } else {
+    dtInput.value = DateTime.now().setZone(srcTz.value).toFormat("yyyy-MM-dd'T'HH:mm:ss")
   }
-})
-
-function setNow() {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  dtInput.value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-  srcTz.value = LOCAL
-}
-function setNowTs() {
-  mode.value = 'timestamp'
-  tsInput.value = String(Math.floor(Date.now() / 1000))
-  tsUnit.value = 's'
 }
 </script>
 
 <template>
   <div class="tz-app">
-    <!-- 输入 -->
     <section class="card">
       <div class="card-head">
-        <span class="card-title">时区转换</span>
-        <div class="row">
-          <label class="radio"><input type="radio" value="datetime" v-model="mode" /> 按时间</label>
-          <label class="radio"
-            ><input type="radio" value="timestamp" v-model="mode" /> 按时间戳</label
-          >
-        </div>
+        <strong class="card-title">时区转换</strong>
+        <SettingChoices
+          v-model="mode"
+          label="时间类型"
+          :options="[
+            { value: 'datetime', label: '日期时间' },
+            { value: 'timestamp', label: '时间戳' },
+          ]"
+        />
       </div>
-
-      <!-- 时间输入 -->
-      <div v-if="mode === 'datetime'" class="row">
-        <input v-model="dtInput" type="datetime-local" step="1" class="inp mono" />
-        <CustomSelect v-model="srcTz" :options="srcTzOptions" size="sm" />
-        <button class="mini" @click="setNow">使用当前</button>
+      <div class="row">
+        <template v-if="mode === 'datetime'">
+          <input
+            v-model="dtInput"
+            aria-label="源日期时间"
+            type="datetime-local"
+            step="0.001"
+            class="inp mono"
+          />
+          <CustomSelect
+            v-model="srcTz"
+            :options="zones"
+            size="sm"
+            searchable
+            width="230px"
+            aria-label="源时区"
+          />
+        </template>
+        <template v-else>
+          <input v-model="tsInput" aria-label="时间戳" class="inp mono" placeholder="时间戳" />
+          <CustomSelect
+            v-model="tsUnit"
+            :options="unitOptions"
+            width="118px"
+            size="sm"
+            aria-label="时间戳单位"
+          />
+        </template>
+        <button class="mini" @click="useNow">使用当前</button>
       </div>
-
-      <!-- 时间戳输入 -->
-      <div v-else class="row">
-        <input v-model="tsInput" class="inp mono" placeholder="输入时间戳，如 1719475200" />
-        <CustomSelect v-model="tsUnit" :options="tsUnitOptions" size="sm" />
-        <button class="mini" @click="setNowTs">使用当前</button>
-      </div>
-
-      <p v-if="error" class="err">{{ error }}</p>
-      <p v-else-if="!utcReadout" class="hint">输入时间或时间戳后，自动换算各时区对应时刻。</p>
-
-      <div v-if="utcReadout" class="out">
-        <div class="out-row">
-          <span class="k">UTC</span><span class="v mono">{{ utcReadout.utc }}</span>
-          <CopyButton :text="utcReadout.utc" variant="mini" :toast="addToast" />
-        </div>
-        <div class="out-row">
-          <span class="k">本地</span><span class="v mono">{{ utcReadout.local }}</span>
-          <CopyButton :text="utcReadout.local" variant="mini" :toast="addToast" />
-        </div>
-        <div class="out-row">
-          <span class="k">ISO 8601</span><span class="v mono">{{ utcReadout.iso }}</span>
-          <CopyButton :text="utcReadout.iso" variant="mini" :toast="addToast" />
+      <SettingChoices
+        v-if="state.offsets && state.offsets.length > 1"
+        v-model="occurrence"
+        label="UTC 偏移"
+        :options="state.offsets"
+      />
+      <p v-if="state.error" role="alert" class="err">{{ state.error }}</p>
+      <div v-if="readout.length" class="out">
+        <div v-for="item in readout" :key="item.label" class="out-row">
+          <span class="k">{{ item.label }}</span
+          ><span class="v mono">{{ item.value }}</span>
+          <CopyButton :text="item.value" variant="mini" :toast="addToast" :icon="false" />
         </div>
       </div>
     </section>
-
-    <!-- 目标时区列表 -->
-    <section class="card">
-      <div class="card-title">各时区对应时间</div>
-      <div v-if="results.length" class="tz-list">
+    <section v-if="results.length" class="card">
+      <div class="card-head">
+        <strong class="card-title">各时区时间</strong>
+        <CustomSelect
+          v-if="extraZones.length"
+          v-model="otherZone"
+          :options="extraZones"
+          width="230px"
+          placeholder="其他时区"
+          searchable
+          aria-label="其他时区"
+          size="sm"
+        />
+      </div>
+      <div class="tz-list">
         <div v-for="r in results" :key="r.label" class="tz-row">
           <div class="tz-meta">
-            <span class="tz-name mono">{{ r.label }}</span>
-            <span class="tz-off">{{ r.offset }}</span>
+            <span class="tz-name mono">{{ r.label }}</span
+            ><span class="tz-off">{{ r.offset }}</span>
           </div>
           <span class="tz-val mono">{{ r.value }}</span>
-          <CopyButton :text="r.value" variant="mini" :toast="addToast" />
+          <CopyButton :text="r.value" variant="mini" :toast="addToast" :icon="false" />
         </div>
       </div>
-      <p v-else class="hint">等待输入…</p>
     </section>
   </div>
 </template>
-
 <style scoped>
 .tz-app {
+  container-type: inline-size;
   max-width: 1320px;
   margin: 0 auto;
   width: 100%;
@@ -281,16 +224,8 @@ function setNowTs() {
   flex-wrap: wrap;
   margin-bottom: 0.6rem;
 }
-.radio {
-  font-size: var(--font-size-control);
-  color: var(--text-secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  cursor: pointer;
-}
 .inp {
-  flex: 1;
+  flex: 1 1 210px;
   min-width: 0;
   background: var(--bg-input);
   color: var(--text-body);
@@ -342,7 +277,7 @@ function setNowTs() {
   color: var(--text-muted);
   font-size: var(--font-size-control);
   flex-shrink: 0;
-  width: 4.5rem;
+  width: 5rem;
 }
 .v {
   font-size: var(--font-size-body);
@@ -387,9 +322,30 @@ function setNowTs() {
   font-size: var(--font-size-control);
   margin: 0.3rem 0 0;
 }
-.hint {
-  color: var(--text-muted);
-  font-size: var(--font-size-control);
-  margin: 0.3rem 0 0;
+.v,
+.tz-val,
+.tz-name {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 520px) {
+  .card {
+    padding: 12px;
+  }
+  .tz-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tz-meta {
+    min-width: 0;
+  }
+  .tz-val {
+    grid-area: 2 / 1;
+  }
+  .tz-row :deep(button) {
+    grid-area: 1 / 2 / 3;
+  }
+  .row :deep(.custom-select) {
+    max-width: 100%;
+  }
 }
 </style>

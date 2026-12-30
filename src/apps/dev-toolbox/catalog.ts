@@ -12,7 +12,6 @@ import {
   QrCode,
   type LucideIcon,
 } from '@lucide/vue'
-import { searchOperations } from './operations'
 export const GROUPS = ['文本与数据', '时间与计算', '图片与颜色']
 type View = { id: string; label: string; component: Component; keywords?: string }
 interface Tool {
@@ -156,7 +155,7 @@ export const tools = [
     2,
     '图片 Base64',
     Image,
-    '图片 DataURL',
+    '图片 DataURL 图片转Base64 Base64转图片 还原',
     view(
       'image-base64',
       '图片',
@@ -167,7 +166,7 @@ export const tools = [
     2,
     '二维码',
     QrCode,
-    '生成 识别 QR code',
+    '生成 识别 扫码 QR code PNG SVG',
     view(
       'qrcode',
       '二维码',
@@ -184,7 +183,7 @@ export interface Entry {
 export const mainEntries: Entry[] = tools.map((tool) => ({
   id: tool.id,
   name: tool.name,
-  keywords: tool.keywords,
+  keywords: [tool.keywords, tool.views[0].label, tool.views[0].keywords].join(' '),
   tool,
 }))
 export const entries: Entry[] = [
@@ -197,24 +196,14 @@ const lookup = new Map(entries.map((entry) => [entry.id, entry]))
 export function resolveEntry(id: unknown) {
   if (typeof id === 'string') return lookup.get(id)
 }
-export function restorePins(ids: unknown): string[] {
-  if (!Array.isArray(ids)) return []
-  return [...new Set(ids.filter((id) => lookup.has(id)))]
-}
-export function searchEntries(
-  raw: string,
-  hasOperation = !!searchOperations(raw, []).length,
-): Entry[] {
+export function searchEntries(raw: string): Entry[] {
   const terms = raw.toLowerCase().trim().split(/\s+/)
   const matches = (str: string) =>
     terms.every((t) => str.toLowerCase().replace(/\s+/g, '').includes(t))
   const starts = (e: Entry) => Number(e.name.toLowerCase().startsWith(terms[0]))
   const direct = entries.filter((e) => matches(e.name)).sort((a, b) => starts(b) - starts(a))
   const related = entries.filter(
-    (e) =>
-      !matches(e.name) &&
-      (matches([e.name, e.keywords, e.id].join(' ')) ||
-        (hasOperation && e.id === 'text-transform')),
+    (e) => !matches(e.name) && matches([e.name, e.keywords, e.id].join(' ')),
   )
   return [...direct, ...related]
 }

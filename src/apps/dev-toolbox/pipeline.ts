@@ -1,5 +1,4 @@
-import { builtinTransforms } from './builtinTransforms'
-import { operationTools } from './operationTools'
+import { analyze } from './analysis'
 import { isCustom, type PipelineOperation, type PipelineStep } from './operations'
 export type { PipelineOperation, PipelineStep } from './operations'
 export { PIPELINE_OPERATIONS } from './operations'
@@ -23,21 +22,32 @@ export async function runPipelineStep(
   operation: PipelineOperation,
   options: Partial<PipelineStep> = {},
   runCustom?: CustomRunner,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (isCustom(operation)) {
     if (!runCustom) throw Error('自定义 JS 操作需要手动运行')
     return runCustom(input, operation)
   }
-  return builtinTransforms[operation](input, options, operationTools)
+  if ((operation === 'matches' || operation === 'regex-replace') && typeof Worker !== 'undefined')
+    return analyze(operation, { text: input, options: { ...options } }, signal)
+  const { builtinTransforms } = await import('./builtinTransforms')
+  signal?.throwIfAborted()
+  return builtinTransforms[operation](input, options)
 }
 
-export async function runPipeline(input: string, steps: PipelineStep[], runCustom?: CustomRunner) {
+export async function runPipeline(
+  input: string,
+  steps: PipelineStep[],
+  runCustom?: CustomRunner,
+  signal?: AbortSignal,
+) {
   let output = input
   const stages: PipelineStage[] = []
   for (const step of steps) {
     if (step.disabled) continue
     try {
-      output = await runPipelineStep(output, step.operation, step, runCustom)
+      signal?.throwIfAborted()
+      output = await runPipelineStep(output, step.operation, step, runCustom, signal)
     } catch (reason) {
       throw new PipelineError(step, stages, reason)
     }

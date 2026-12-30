@@ -1,0 +1,122 @@
+.analysis-tool {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  overflow-y: auto;
+  padding: 14px;
+  gap: 12px;
+  color: var(--text-primary);
+  font-size: var(--font-size-control);
+}
+.analysis-tool > * {
+  flex: none;
+}
+.panel {
+  min-width: 0;
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+.controls,
+.panel header,
+.controls label,
+.control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.controls,
+.panel header {
+  flex-wrap: wrap;
+}
+.panel header {
+  padding: 8px 12px;
+  min-height: 46px;
+  border-bottom: 1px solid var(--border-light);
+}
+.controls label,
+.control,
+.muted {
+  color: var(--text-secondary);
+}
+.controls label {
+  cursor: pointer;
+  accent-color: var(--accent);
+  gap: 4px;
+}
+.push {
+  margin-left: auto;
+}
+.control {
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  padding: 5px 9px;
+  min-height: 30px;
+  font: inherit;
+  white-space: nowrap;
+  justify-content: center;
+  gap: 5px;
+}
+.control.icon {
+  width: 30px;
+  padding: 0;
+  border-color: transparent;
+}
+.control:enabled:hover,
+.control[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--accent-text);
+  border-color: transparent;
+}
+.control:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.panel .code-editor {
+  height: clamp(130px, 21dvh, 310px);
+  min-height: 0;
+  border-radius: 0;
+  border: 0;
+}
+.panel .code-editor:focus-within {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.results {
+  flex: 1 0 auto;
+}
+.status {
+  margin: 0;
+  padding: 14px;
+  color: var(--text-muted);
+}
+[role='alert'] {
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+.pager {
+  padding: 8px;
+  overflow-x: auto;
+}
+@media (max-width: 720px) {
+  .analysis-tool {
+    padding: 9px;
+    gap: 9px;
+  }
+  .controls,
+  .panel header {
+    gap: 6px;
+  }
+  .panel header {
+    padding: 6px 9px;
+    min-height: 40px;
+  }
+  .panel .code-editor {
+    height: clamp(88px, 15dvh, 155px);
+  }
+}

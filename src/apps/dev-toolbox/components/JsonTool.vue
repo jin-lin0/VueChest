@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { inject } from 'vue'
+import { jsonCodec } from '../json'
+import { inject, shallowRef } from 'vue'
 import JsonExplorer from '@/components/business/JsonExplorer.vue'
 import { OPEN_TOOL, useSharedInput } from '../composables/useToolTab'
 import EditorPair from './EditorPair.vue'
 
+const codec = shallowRef<Awaited<ReturnType<typeof jsonCodec>>>()
+jsonCodec().then((value) => {
+  codec.value = value
+})
 const input = useSharedInput()
 const open = inject(OPEN_TOOL, null)
 </script>
@@ -20,7 +25,8 @@ const open = inject(OPEN_TOOL, null)
   >
     <template #output>
       <JsonExplorer
-        v-if="input.trim()"
+        v-if="input.trim() && codec"
+        :codec="codec"
         :text="input"
         extractable
         @extract="(text) => open?.('json', { text })"

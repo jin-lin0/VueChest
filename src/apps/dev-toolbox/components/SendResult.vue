@@ -5,7 +5,11 @@ import { destinations, OPEN_TOOL, useToolInput } from '../composables/useToolTab
 import { resolveEntry } from '../catalog'
 defineProps<{ text: string }>()
 const current = resolveEntry(useToolInput().action)?.tool.id
-const options = destinations.filter((item) => item.value !== current)
+const options = [
+  ...destinations,
+  { value: 'qrcode', label: '二维码' },
+  { value: 'image-base64', label: 'Base64 转图片' },
+].filter((item) => item.value !== current)
 const open = inject(OPEN_TOOL, null)
 </script>
 <template>

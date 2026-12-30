@@ -1,16 +1,17 @@
-import { parse, type Expression } from 'acorn'
+import type { Expression, Pattern, PrivateIdentifier, SpreadElement } from 'acorn'
 import { parseCurlCommand } from '@/apps/api-manager/curl-importer'
 import { HTTP_METHODS } from '@/apps/api-manager/request-body'
 import { buildCurlCommand } from '@/apps/api-manager/request-utils'
-import { utf8ToBase64 } from '@/utils/devtoolbox'
 
-export function curlToFetch(text: string) {
+export const curlToFetch: (text: string) => Promise<string> = async function (text) {
   const command = text.trim()
   const parsed = parseCurlCommand(/^curl(?:\.exe)?\s/i.test(command) ? command : 'curl ' + command)
   const headers = Object.fromEntries(parsed.headers.map((h) => [h.name, h.value]))
   if (parsed.basicAuth) {
     const { username, password } = parsed.basicAuth
-    headers.Authorization = 'Basic ' + utf8ToBase64(username + ':' + password)
+    const bytes = new TextEncoder().encode(username + ':' + password)
+    headers.Authorization =
+      'Basic ' + btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))
   }
   const lines = [
     'fetch(' + JSON.stringify(parsed.url) + ', {',
@@ -33,45 +34,46 @@ export function curlToFetch(text: string) {
 }
 
 // 仅解析静态字面量，不执行粘贴进来的 Fetch 代码。
-function literal(node: Expression): unknown {
-  if (node.type === 'Literal') return node.value
-  if (node.type === 'TemplateLiteral' && !node.expressions.length)
-    return node.quasis[0].value.cooked
-  if (node.type === 'ObjectExpression') {
-    const values: Record<string, unknown> = Object.create(null)
-    for (const prop of node.properties) {
-      if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init' || prop.method)
-        throw Error('请使用静态属性')
-      const key =
-        prop.key.type === 'Identifier' ? prop.key.name : String(literal(prop.key as Expression))
-      values[key] = literal(prop.value as Expression)
+const literal: (node: Expression | SpreadElement | PrivateIdentifier | Pattern) => unknown =
+  function (node) {
+    if (node.type === 'Literal') return node.value
+    if (node.type === 'TemplateLiteral' && !node.expressions.length)
+      return node.quasis[0].value.cooked
+    if (node.type === 'ObjectExpression') {
+      const values = Object.create(null)
+      for (const prop of node.properties) {
+        if (prop.type !== 'Property' || prop.computed || prop.kind !== 'init' || prop.method)
+          throw Error('请使用静态属性')
+        const key = prop.key.type === 'Identifier' ? prop.key.name : String(literal(prop.key))
+        values[key] = literal(prop.value)
+      }
+      return values
     }
-    return values
+    if (node.type === 'ArrayExpression') {
+      return node.elements.map((item) => {
+        if (!item || item.type === 'SpreadElement') throw Error('请使用静态数组')
+        return literal(item)
+      })
+    }
+    if (node.type === 'UnaryExpression' && node.operator === '-')
+      return -Number(literal(node.argument))
+    if (
+      node.type === 'CallExpression' &&
+      node.callee.type === 'MemberExpression' &&
+      node.callee.object.type === 'Identifier' &&
+      node.callee.object.name === 'JSON' &&
+      node.callee.property.type === 'Identifier' &&
+      node.callee.property.name === 'stringify' &&
+      node.arguments.length === 1 &&
+      node.arguments[0].type !== 'SpreadElement'
+    ) {
+      return JSON.stringify(literal(node.arguments[0]))
+    }
+    throw Error('Fetch 参数须为静态值')
   }
-  if (node.type === 'ArrayExpression') {
-    return node.elements.map((item) => {
-      if (!item || item.type === 'SpreadElement') throw Error('请使用静态数组')
-      return literal(item)
-    })
-  }
-  if (node.type === 'UnaryExpression' && node.operator === '-')
-    return -Number(literal(node.argument))
-  if (
-    node.type === 'CallExpression' &&
-    node.callee.type === 'MemberExpression' &&
-    node.callee.object.type === 'Identifier' &&
-    node.callee.object.name === 'JSON' &&
-    node.callee.property.type === 'Identifier' &&
-    node.callee.property.name === 'stringify' &&
-    node.arguments.length === 1 &&
-    node.arguments[0].type !== 'SpreadElement'
-  ) {
-    return JSON.stringify(literal(node.arguments[0]))
-  }
-  throw Error('Fetch 参数须为静态值')
-}
 
-export function fetchToCurl(text: string) {
+export const fetchToCurl: (text: string) => Promise<string> = async function (text) {
+  const { parse } = await import('acorn')
   const program = parse(text, { ecmaVersion: 'latest', sourceType: 'module' })
   const statement = program.body[0]
   const expr = statement?.type === 'ExpressionStatement' ? statement.expression : undefined
@@ -85,10 +87,10 @@ export function fetchToCurl(text: string) {
     program.body.length !== 1
   )
     throw Error('请输入 fetch 调用')
-  const [url, config = {}] = call.arguments.map((arg) => literal(arg as Expression))
+  const [url, config = {}] = call.arguments.map((arg) => literal(arg))
   if (typeof url !== 'string' || !url) throw Error('未找到请求地址')
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('Fetch 参数无效')
-  const { method = 'GET', body = '', headers = {} } = config as Record<string, unknown>
+  const { method = 'GET', body = '', headers = {} } = Object.fromEntries(Object.entries(config))
   const verb = HTTP_METHODS.find((value) => value === String(method).toUpperCase())
   if (!verb || typeof body !== 'string' || !headers || typeof headers !== 'object')
     throw Error('请求方法、请求头或正文无效')

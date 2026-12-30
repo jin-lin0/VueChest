@@ -1,4 +1,5 @@
-import { ref } from 'vue'
+import { inject, onMounted, onScopeDispose, ref } from 'vue'
+import { TOOL_ACTIVE } from './useToolTab'
 
 export interface UseFileDropOptions {
   /** 逗号分隔的 accept，如 "image/*"；支持通配 image/*、扩展名 .png、精确 MIME text/csv */
@@ -68,6 +69,20 @@ export function useFileDrop(options: UseFileDropOptions) {
     dragging.value = false
     pick(e.dataTransfer?.files?.[0])
   }
+
+  // 刚打开图片工具时焦点可能仍在侧栏。只让当前标签里已挂载的视图接收图片。
+  const active = inject(TOOL_ACTIVE, ref(true))
+  function onPaste(e: ClipboardEvent) {
+    if (!active.value || !inputRef.value?.isConnected || e.defaultPrevented) return
+    if (document.querySelector('[aria-modal=true]')) return
+    if (e.target instanceof Element && e.target.closest('input,[contenteditable=true]')) return
+    const file = e.clipboardData?.files?.[0]
+    if (!file || !file.type.startsWith('image/')) return
+    e.preventDefault()
+    pick(file)
+  }
+  onMounted(() => document.addEventListener('paste', onPaste))
+  onScopeDispose(() => document.removeEventListener('paste', onPaste))
 
   function openPicker() {
     inputRef.value?.click()
