@@ -30,24 +30,23 @@ const collectionRequestCount = (id: string) =>
         <Plus :size="16" />
       </button>
     </div>
-    <form
-      v-if="showNewCollectionInput"
-      class="flow-new-collection"
-      @submit.prevent="emit('create')"
-    >
+    <div v-if="showNewCollectionInput" class="flow-new-collection">
       <input
         v-model="newCollectionName"
         type="text"
         aria-label="新集合名称"
         placeholder="集合名称"
         autofocus
+        @keydown.enter.prevent="!$event.isComposing && emit('create')"
         @keydown.esc="emit('cancel')"
       />
-      <button type="submit" aria-label="创建集合"><Check :size="15" /></button>
+      <button type="button" aria-label="创建集合" @click="emit('create')">
+        <Check :size="15" />
+      </button>
       <button class="cancel" type="button" aria-label="取消新建集合" @click="emit('cancel')">
         <X :size="15" />
       </button>
-    </form>
+    </div>
     <nav class="flow-collection-list" aria-label="请求集合">
       <button
         v-for="collection in collections"
@@ -63,8 +62,17 @@ const collectionRequestCount = (id: string) =>
       </button>
     </nav>
     <div class="flow-sidebar-footer">
-      <button type="button" @click="emit('export')"><Download :size="15" /> 导出</button>
-      <button type="button" @click="workspaceFileRef?.click()"><Upload :size="15" /> 导入</button>
+      <button type="button" @click="emit('export')" title="导出工作区" aria-label="导出工作区">
+        <Download :size="15" /><span>导出</span>
+      </button>
+      <button
+        type="button"
+        @click="workspaceFileRef?.click()"
+        title="导入工作区"
+        aria-label="导入工作区"
+      >
+        <Upload :size="15" /><span>导入</span>
+      </button>
       <input
         ref="workspaceFileRef"
         type="file"

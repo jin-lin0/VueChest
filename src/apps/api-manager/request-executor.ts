@@ -4,8 +4,15 @@ import {
   resolvedHeaders,
   type ExtractionResult,
 } from './collection-runner'
+import { addressError } from './request-address'
+import { parseResponseData } from './response-json'
 import type { ApiItem } from './defaults'
-import { buildRequestUrl, evaluateAssertions, formatBytes, resolveVariables } from './request-utils'
+import {
+  buildRequestUrl,
+  evaluateAssertions,
+  formatBytes,
+  missingRequiredParams,
+} from './request-utils'
 import type { SavedRequest, SavedRequestRun } from './types'
 import type { RuntimeVariableRecord } from './collection-workspace'
 import { prepareRequestBody, type RequestFiles } from './request-body'
@@ -15,6 +22,7 @@ export const REQUEST_TIMEOUT_MS = 20_000
 
 export interface ParsedResponseBody {
   data: unknown
+  text: string
   imageUrl?: string
   truncated: boolean
   size: number
@@ -44,6 +52,7 @@ export async function parseResponseBody(
     const blob = await response.blob()
     return {
       data: null,
+      text: '',
       imageUrl: URL.createObjectURL(blob),
       truncated: false,
       size: blob.size,
@@ -87,13 +96,7 @@ export async function parseResponseBody(
     }
   }
 
-  let data: unknown = text
-  try {
-    data = JSON.parse(text)
-  } catch {
-    // 非 JSON 响应按原始文本展示。
-  }
-  return { data, truncated, size: received }
+  return { data: parseResponseData(text), text, truncated, size: received }
 }
 
 function errorMessage(reason: unknown, timeoutMs: number): string {
@@ -141,7 +144,11 @@ export async function runSavedRequest(
   }
 
   try {
-    const rawUrl = resolveVariables(buildRequestUrl(api, saved.paramValues), variables)
+    const rawUrl = buildRequestUrl(api, saved.paramValues, variables)
+    const invalid = addressError(rawUrl)
+    if (invalid) throw new Error(invalid)
+    const missing = missingRequiredParams(api, saved.paramValues, variables)
+    if (missing.length) throw new Error('请先填写必填参数：' + missing.join('、'))
     const baseHeaders = resolvedHeaders(saved.headers, variables)
     const authenticated = applyAuth(rawUrl, baseHeaders, saved.auth || { type: 'none' }, variables)
     const prepared = prepareRequestBody({
@@ -202,12 +209,7 @@ export async function runSavedRequest(
       previewBody = truncated ? new TextDecoder().decode(encoded.slice(0, MAX_PREVIEW_BYTES)) : text
     }
 
-    let data: unknown = text
-    try {
-      data = JSON.parse(text)
-    } catch {
-      // 非 JSON 响应仍可执行文本断言。
-    }
+    const data = saved.extractions?.some((rule) => rule.enabled) ? parseResponseData(text) : null
     const elapsed = Math.round(executor.now() - startedAt)
     const assertions = evaluateAssertions(saved.assertions, {
       status: response.status,

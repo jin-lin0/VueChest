@@ -75,6 +75,24 @@ describe('parseResponseBody', () => {
 })
 
 describe('runSavedRequest', () => {
+  it('集合执行与调试页一样拦截未填写的必填参数', async () => {
+    const fetchMock = vi.fn()
+    const definition: ApiItem = {
+      ...api,
+      url: 'https://example.org/{item}',
+      params: [
+        { name: 'item', type: 'string', required: true, defaultValue: '1', description: '' },
+      ],
+    }
+    const result = await runSavedRequest(
+      createSavedRequest({ paramValues: { item: '' } }),
+      definition,
+      [],
+      { fetch: fetchMock },
+    )
+    expect(result.result.error).toContain('item')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
   it('解析变量、鉴权、断言和响应提取', async () => {
     const fetchMock = vi.fn(
       async () =>

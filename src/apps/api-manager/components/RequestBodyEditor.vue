@@ -1,10 +1,26 @@
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import CustomSelect from '@/components/common/CustomSelect.vue'
-import type { RequestBodyMode, RequestFiles, RequestFormField } from '../request-body'
+import {
+  formatJsonBody,
+  type RequestBodyMode,
+  type RequestFiles,
+  type RequestFormField,
+} from '../request-body'
 const mode = defineModel<RequestBodyMode>('mode', { required: true })
 const body = defineModel<string>('body', { required: true })
 const fields = defineModel<RequestFormField[]>('fields', { required: true })
 const files = defineModel<RequestFiles>('files', { required: true })
+const formatError = ref(false)
+watch(body, () => (formatError.value = false))
+function formatJson() {
+  try {
+    body.value = formatJsonBody(body.value)
+    formatError.value = false
+  } catch {
+    formatError.value = true
+  }
+}
 const modes = [
   { value: 'raw', label: 'Raw · JSON / 文本' },
   { value: 'form-data', label: 'multipart/form-data' },
@@ -35,16 +51,17 @@ function removeField(id: string) {
 
 <template>
   <div class="request-body-editor">
-    <CustomSelect v-model="mode" :options="modes" block />
+    <div class="body-options">
+      <CustomSelect v-model="mode" :options="modes" aria-label="请求体类型" size="sm" block />
+      <button v-if="mode === 'raw'" :disabled="!body.trim()" type="button" @click="formatJson">
+        格式化 JSON
+      </button>
+    </div>
     <template v-if="mode === 'raw'">
-      <small>未填写 Content-Type 时默认 application/json</small>
-      <textarea v-model="body" aria-label="请求 Body" spellcheck="false" />
+      <textarea v-model="body" aria-label="请求体" spellcheck="false" />
+      <small v-if="formatError" role="alert">JSON 格式有误</small>
     </template>
     <template v-else>
-      <p>
-        文本支持环境变量；文件内容仅在本次页面会话中保留，刷新或导入后需重新选择。Content-Type
-        由浏览器自动生成。
-      </p>
       <div v-for="(field, index) in fields" :key="field.id" class="form-field">
         <div class="field-heading">
           <input
@@ -104,10 +121,24 @@ function removeField(id: string) {
 .request-body-editor {
   display: grid;
   gap: 12px;
-  padding: 16px;
   min-width: 0;
 }
-p,
+.body-options {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.body-options button {
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  font-size: var(--font-size-control);
+}
+.body-options button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
 small {
   color: var(--text-secondary);
   font-size: var(--font-size-meta);

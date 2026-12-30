@@ -1,6 +1,7 @@
 import type { AuthConfig, ExtractionResult, ExtractionRule } from './collection-runner'
-import type { ApiItem } from './defaults'
+import type { ApiItem, ApiParam } from './defaults'
 import type { RequestBodyMode, RequestFormField } from './request-body'
+import type { ParsedResponseBody } from './request-executor'
 import type {
   AssertionResult,
   AssertionRule,
@@ -8,19 +9,19 @@ import type {
   RequestHeader,
 } from './request-utils'
 
-export interface ApiResponse {
+export type RequestTab = 'params' | 'headers' | 'auth' | 'body' | 'tests' | 'extract' | 'policy'
+
+export interface ApiResponse extends ParsedResponseBody {
   status: number
   statusText: string
-  data: unknown
   time: number
   contentType: string
   headers: Record<string, string>
-  imageUrl?: string
-  truncated: boolean
-  size: number
 }
 
 export interface RequestHistoryItem {
+  requestUrl?: string
+  params?: Pick<ApiParam, 'name' | 'type' | 'required'>[]
   snapshot?: SavedRequest
   environmentId?: string
   omitted?: boolean

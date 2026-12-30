@@ -3,10 +3,19 @@ import { computed, ref, watch } from 'vue'
 import { ChevronRight, Search, Copy } from '@lucide/vue'
 import { copyToClipboard } from '@/utils/clipboard'
 import { useToast } from '@/composables/useToast'
-const props = defineProps<{ text: string; extractable?: boolean; selectable?: boolean }>()
+const props = defineProps<{
+  text: string
+  extractable?: boolean
+  selectable?: boolean
+  codec?: {
+    parse: (text: string) => unknown
+    stringify: typeof JSON.stringify
+    isRawJSON: (value: unknown) => boolean
+  }
+}>()
 const emit = defineEmits<{ extract: [text: string]; select: [path: string] }>()
 const { addToast } = useToast()
-const filter = ref('')
+const filter = defineModel<string>('filter', { default: '' })
 const closed = ref(new Set<string>())
 const expanded = ref(new Set<string>())
 const limit = ref(150)
@@ -21,7 +30,7 @@ watch(
 watch(filter, () => (limit.value = 150))
 const root = computed(() => {
   try {
-    return JSON.parse(props.text)
+    return (props.codec ?? JSON).parse(props.text)
   } catch {
     return undefined
   }
@@ -51,12 +60,12 @@ const rows = computed(() => {
   }[] = []
   const term = filter.value.trim().toLowerCase()
   function walk(value: unknown, key: string, path: string, depth: number) {
-    const branch = value !== null && typeof value === 'object'
+    const branch = value !== null && typeof value === 'object' && !props.codec?.isRawJSON(value)
     const label = branch
       ? Array.isArray(value)
         ? '[' + value.length + ']'
         : '{' + Object.keys(value as object).length + '}'
-      : JSON.stringify(value)
+      : (props.codec ?? JSON).stringify(value)
     const open = !!term || (!closed.value.has(path) && (depth < 2 || expanded.value.has(path)))
     if (!term || (key + ' ' + label).toLowerCase().includes(term))
       results.push({ path, key, depth, value, label, branch, open })
@@ -107,7 +116,10 @@ const rows = computed(() => {
       <button title="复制路径" :aria-label="'复制路径 ' + row.path" @click="copy(row.path)">
         <Copy :size="13" />
       </button>
-      <button v-if="extractable" @click="emit('extract', JSON.stringify(row.value, null, 2))">
+      <button
+        v-if="extractable"
+        @click="emit('extract', (props.codec ?? JSON).stringify(row.value, null, 2))"
+      >
         提取
       </button>
       <button v-if="selectable" :aria-label="'选择 ' + row.path" @click="emit('select', row.path)">

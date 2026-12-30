@@ -1,13 +1,8 @@
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { STORAGE_KEYS } from '@/config/storage-keys'
-import { getStorage, setStorage } from '@/lib/storage'
+import { applyStoragePatch, getStorage, setStorage } from '@/lib/storage'
 import type { ApiItem } from './defaults'
-import type {
-  ApiCollection,
-  ApiEnvironment,
-  RequestHistoryItem,
-  SavedRequest,
-} from './types'
+import type { ApiCollection, ApiEnvironment, RequestHistoryItem, SavedRequest } from './types'
 
 const LEGACY_USER_APIS_KEY = 'userApis'
 const LEGACY_PINNED_IDS_KEY = 'pinnedSystemIds'
@@ -43,8 +38,7 @@ export function useApiManagerPersistence() {
     activeEnvironmentId.value =
       getStorage<string>(STORAGE_KEYS.API_MANAGER_ACTIVE_ENVIRONMENT, environments.value[0].id) ||
       environments.value[0].id
-    collections.value =
-      getStorage<ApiCollection[]>(STORAGE_KEYS.API_MANAGER_COLLECTIONS, []) ?? []
+    collections.value = getStorage<ApiCollection[]>(STORAGE_KEYS.API_MANAGER_COLLECTIONS, []) ?? []
     if (!collections.value.length) {
       collections.value = [{ id: crypto.randomUUID(), name: '默认集合', color: '#667eea' }]
     }
@@ -55,16 +49,38 @@ export function useApiManagerPersistence() {
       getStorage<SavedRequest[]>(STORAGE_KEYS.API_MANAGER_SAVED_REQUESTS, []) ?? []
   }
 
-  function persistWorkspace() {
-    setStorage(STORAGE_KEYS.API_MANAGER_COLLECTIONS, collections.value)
-    setStorage(STORAGE_KEYS.API_MANAGER_SAVED_REQUESTS, savedRequests.value)
+  let applyingPatch = false
+  async function persistWorkspace(next?: { apis: ApiItem[]; requests: SavedRequest[] }) {
+    // 定义与引用它的请求要同时写入成功，失败时保留编辑器和原集合。
+    await applyStoragePatch({
+      [STORAGE_KEYS.API_MANAGER_COLLECTIONS]: collections.value,
+      [STORAGE_KEYS.API_MANAGER_USER_APIS]: next?.apis ?? userApis.value,
+      [STORAGE_KEYS.API_MANAGER_SAVED_REQUESTS]: next?.requests ?? savedRequests.value,
+    })
+    if (!next) return
+    applyingPatch = true
+    try {
+      userApis.value = next.apis
+      savedRequests.value = next.requests
+      await nextTick()
+    } finally {
+      applyingPatch = false
+    }
   }
 
-  watch(userApis, (value) => setStorage(STORAGE_KEYS.API_MANAGER_USER_APIS, value), { deep: true })
+  watch(
+    userApis,
+    (value) => {
+      if (!applyingPatch) setStorage(STORAGE_KEYS.API_MANAGER_USER_APIS, value)
+    },
+    { deep: true },
+  )
   watch(pinnedSystemIds, (value) => setStorage(STORAGE_KEYS.API_MANAGER_PINNED_IDS, value), {
     deep: true,
   })
-  watch(recentIds, (value) => setStorage(STORAGE_KEYS.API_MANAGER_RECENT_IDS, value), { deep: true })
+  watch(recentIds, (value) => setStorage(STORAGE_KEYS.API_MANAGER_RECENT_IDS, value), {
+    deep: true,
+  })
   watch(requestHistory, (value) => setStorage(STORAGE_KEYS.API_MANAGER_HISTORY, value), {
     deep: true,
   })
@@ -80,9 +96,15 @@ export function useApiManagerPersistence() {
   watch(activeCollectionId, (value) =>
     setStorage(STORAGE_KEYS.API_MANAGER_ACTIVE_COLLECTION, value),
   )
-  watch(savedRequests, (value) => setStorage(STORAGE_KEYS.API_MANAGER_SAVED_REQUESTS, value), {
-    deep: true,
-  })
+  watch(
+    savedRequests,
+    (value) => {
+      if (!applyingPatch) setStorage(STORAGE_KEYS.API_MANAGER_SAVED_REQUESTS, value)
+    },
+    {
+      deep: true,
+    },
+  )
 
   return {
     userApis,

@@ -1,5 +1,6 @@
 import type { ApiItem } from './defaults'
 import type { RequestBodyMode, RequestFormField } from './request-body'
+import { encodeTemplateValue, hasParameter, splitAddress } from './request-address'
 
 export interface RequestHeader {
   id: string
@@ -77,42 +78,59 @@ export function evaluateAssertions(
     })
 }
 
-function getParamValue(param: ApiItem['params'][number], values: Record<string, string>): string {
-  const value = values[param.name]
-  return value !== undefined && value !== '' ? value : param.defaultValue
+export function missingRequiredParams(
+  api: ApiItem,
+  values: Record<string, string>,
+  variables: EnvironmentVariable[],
+) {
+  return api.params
+    .filter(
+      (param) =>
+        param.required &&
+        !resolveVariables(values[param.name] ?? param.defaultValue, variables).trim(),
+    )
+    .map((param) => param.name)
 }
 
-/** 构建最终请求地址：URL 占位符用于路径/已有查询项，其余参数自动追加到查询串。 */
-export function buildRequestUrl(api: ApiItem, values: Record<string, string>): string {
-  let url = api.url
-
+/** 先解析参数中的环境变量，再按路径或查询参数的规则编码。 */
+export function buildRequestUrl(
+  api: ApiItem,
+  values: Record<string, string>,
+  variables: EnvironmentVariable[] = [],
+): string {
+  let url = api.url.trim()
+  const extra: string[] = []
   for (const param of api.params) {
+    const value = resolveVariables(values[param.name] ?? param.defaultValue, variables)
     const placeholder = `{${param.name}}`
-    if (!url.includes(placeholder)) continue
-    const value = getParamValue(param, values)
-    url = url.split(placeholder).join(value === '' ? '' : encodeURIComponent(value))
+    if (!hasParameter(url, param.name)) {
+      if (value !== '')
+        extra.push(encodeURIComponent(param.name) + '=' + encodeTemplateValue(value))
+      continue
+    }
+    if (value === '') {
+      // 只移除空的模板项，手动输入的 ?flag= 仍是有效查询。
+      url = url
+        .replace(/([?&])[^=&?#]+=([^&#]*)/g, (entry, separator, raw) =>
+          raw === placeholder ? separator : entry,
+        )
+        .replace(/([?&])&/g, '$1')
+        .replace(/[?&](?=#|$)/, '')
+    }
+    url = url.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (match, name) =>
+      name === param.name ? encodeTemplateValue(value) : match,
+    )
   }
 
-  // 清理空的可选查询参数，同时保留 hash。
-  url = url
-    .replace(/[?&][^=&?#]+=(?=&|$|#)/g, (segment) => (segment.startsWith('?') ? '?' : ''))
-    .replace(/\?&/, '?')
-    .replace(/[?&](?=#|$)/, '')
-
-  const extraParams = api.params.filter((param) => !api.url.includes(`{${param.name}}`))
-  if (extraParams.length === 0) return url
-
-  const [baseWithQuery, hash = ''] = url.split('#', 2)
-  const query = new URLSearchParams()
-  for (const param of extraParams) {
-    const value = getParamValue(param, values)
-    if (value !== '') query.append(param.name, value)
-  }
-
-  const serialized = query.toString()
-  if (!serialized) return url
-  const separator = baseWithQuery.includes('?') ? '&' : '?'
-  return `${baseWithQuery}${separator}${serialized}${hash ? `#${hash}` : ''}`
+  // 地址中的查询变量只能填充当前字段，不能新增 &、# 或改变其他字段。
+  const { base, query, hash } = splitAddress(url)
+  const encoded = variables.map((item) => ({ ...item, value: encodeURIComponent(item.value) }))
+  const search = [resolveVariables(query, encoded), ...extra].filter(Boolean).join('&')
+  return (
+    resolveVariables(base, variables) +
+    (search ? '?' + search : '') +
+    resolveVariables(hash, variables)
+  )
 }
 
 export function getEnabledHeaders(headers: RequestHeader[]): Record<string, string> {

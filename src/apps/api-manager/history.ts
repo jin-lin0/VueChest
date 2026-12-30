@@ -1,15 +1,25 @@
+import { queryFields, withQueryFields } from './request-address'
 import type { SavedRequest } from './types'
 
 // 历史只存未解析的参数模板，认证、文件、非 JSON 正文留在当前编辑器中。
 const sensitive =
   /authorization|cookie|password|passphrase|passwd|token|secret|credential|api.?key|signature|^key$|session|(^|_)pwd$|private.?key/i
-export function historySnapshot(source: SavedRequest) {
+export function historySnapshot(source: SavedRequest, address?: string) {
   let omitted = !!source.auth && source.auth.type !== 'none'
   const scrub = (key: string, value: string) => {
     if (!sensitive.test(key) && !/^\s*(bearer |basic |-----BEGIN .*PRIVATE KEY)/i.test(value))
       return value
     omitted = true
     return ''
+  }
+  let requestUrl: string | undefined
+  if (address !== undefined) {
+    const url = address.trim().split('#', 1)[0]
+    const fields = queryFields(url).map((field) => {
+      const value = scrub(field.name, field.value)
+      return value === field.value ? field : { name: field.name, value }
+    })
+    requestUrl = withQueryFields(url, fields)
   }
   const paramValues = Object.fromEntries(
     Object.entries(source.paramValues).map(([k, v]) => [k, scrub(k, v)]),
@@ -46,6 +56,7 @@ export function historySnapshot(source: SavedRequest) {
     }
   }
   return {
+    requestUrl,
     snapshot: { ...source, auth: undefined, paramValues, headers, formFields, body },
     omitted,
   }

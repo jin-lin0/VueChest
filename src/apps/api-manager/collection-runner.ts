@@ -1,4 +1,5 @@
 import { resolveVariables, type EnvironmentVariable, type RequestHeader } from './request-utils'
+import { isRawNumber } from './response-json'
 
 export type AuthConfig =
   | { type: 'none' }
@@ -50,15 +51,23 @@ export function applyAuth(
 }
 
 export function getJsonPath(value: unknown, path: string): unknown {
-  const normalized = path.trim().replace(/^\$\.?/, '')
-  if (!normalized) return value
-  const parts = normalized
-    .replace(/\[(\d+)\]/g, '.$1')
-    .split('.')
-    .filter(Boolean)
+  const normalized = path.trim().replace(/^\$(?=\.|\[|$)/, '')
+  // 与 JsonExplorer 输出的 .name、[0]、["a.b"] 路径一致。
+  const segment = /(?:^|\.)([^.[\]]+)|\[(\d+|"(?:[^"\\]|\\.)*")\]/y
   let current = value
-  for (const part of parts) {
-    if (current === null || current === undefined || typeof current !== 'object') return undefined
+  while (segment.lastIndex < normalized.length) {
+    const match = segment.exec(normalized)
+    if (!match) return undefined
+    let part = match[1] ?? match[2]
+    if (part.startsWith('"') && match[2]) {
+      try {
+        part = JSON.parse(part)
+      } catch {
+        return undefined
+      }
+    }
+    if (current === null || typeof current !== 'object' || isRawNumber(current)) return undefined
+    if (!Object.prototype.hasOwnProperty.call(current, part)) return undefined
     current = (current as Record<string, unknown>)[part]
   }
   return current

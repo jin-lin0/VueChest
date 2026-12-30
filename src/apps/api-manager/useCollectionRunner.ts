@@ -10,7 +10,7 @@ interface Options {
   collectionId: Readonly<Ref<string>>
   requests: Readonly<Ref<SavedRequest[]>>
   variables: Readonly<Ref<EnvironmentVariable[]>>
-  files: Readonly<Ref<RequestFiles>>
+  files: Readonly<Ref<Record<string, RequestFiles>>>
   apiFor: (request: SavedRequest) => ApiItem | undefined
   select: (id: string, completed: boolean) => void
   notify: (type: 'info' | 'success' | 'warning', message: string) => void
@@ -68,7 +68,7 @@ export function useCollectionRunner(options: Options) {
           request,
           apis[index],
           runtime,
-          { files, signal: own.signal },
+          { files: files[request.id] ?? {}, signal: own.signal },
         )
         if (controller !== own) return
         collectionResults.value.push(execution.result)

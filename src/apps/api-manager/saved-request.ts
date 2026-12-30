@@ -1,3 +1,4 @@
+import type { ParsedCurlRequest } from './curl-importer'
 import type { ApiItem } from './defaults'
 import { REQUEST_TIMEOUT_MS } from './request-executor'
 import type { RequestHeader } from './request-utils'
@@ -26,6 +27,28 @@ export function createRequestHeader(
   return { id: createId(), name, value, enabled: true }
 }
 
+/** 只同步在集合中改过的字段，保留调试标签内尚未保存的规则。 */
+export function syncDraftRules<T extends { id: string }>(draft: T[], previous: T[], current: T[]) {
+  const before = new Map(previous.map((rule) => [rule.id, rule]))
+  const after = new Set(current.map((rule) => rule.id))
+  for (let index = draft.length - 1; index >= 0; index--) {
+    const { id } = draft[index]
+    if (before.has(id) && !after.has(id)) draft.splice(index, 1)
+  }
+  for (const rule of current) {
+    const original = before.get(rule.id)
+    if (!original) {
+      draft.push({ ...rule })
+      continue
+    }
+    const local = draft.find((item) => item.id === rule.id)
+    if (!local) continue
+    for (const key in rule) {
+      if (rule[key] !== original[key]) local[key] = rule[key]
+    }
+  }
+}
+
 export function createSavedRequestFromApi(
   api: ApiItem,
   collectionId: string,
@@ -51,6 +74,20 @@ export function createSavedRequestFromApi(
     timeoutMs: REQUEST_TIMEOUT_MS,
     createdAt: factory.now(),
   }
+}
+
+export function createSavedRequestFromCurl(
+  api: ApiItem,
+  collectionId: string,
+  parsed: ParsedCurlRequest,
+): SavedRequest {
+  const saved = createSavedRequestFromApi(api, collectionId)
+  saved.headers = parsed.headers.map((header) => createRequestHeader(header.name, header.value))
+  saved.body = parsed.body
+  saved.bodyMode = parsed.bodyMode
+  saved.formFields = parsed.formFields
+  if (parsed.basicAuth) saved.auth = { type: 'basic', ...parsed.basicAuth }
+  return saved
 }
 
 export function cloneSavedRequestToCollection(

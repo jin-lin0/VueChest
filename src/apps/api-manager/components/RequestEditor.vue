@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import CopyButton from '@/components/common/CopyButton.vue'
+import { computed, ref } from 'vue'
+import { ChevronDown } from '@lucide/vue'
+import Popover from '@/components/common/Popover.vue'
+import QueryEditor from './QueryEditor.vue'
+import { hasParameter, queryFields } from '../request-address'
 import CustomSelect from '@/components/common/CustomSelect.vue'
 import RequestBodyEditor from './RequestBodyEditor.vue'
 import type { ApiItem } from '../defaults'
-import type { AuthDraft } from '../types'
+import type { AuthDraft, RequestTab } from '../types'
 import type { RequestHeader, AssertionRule } from '../request-utils'
 import type { ExtractionRule } from '../collection-runner'
 import {
@@ -17,10 +20,22 @@ import { createRequestHeader as createHeader } from '../saved-request'
 import { assertionTypeOptions, requestAuthOptions, apiKeyLocationOptions } from '../editor-options'
 const props = defineProps<{
   selectedApi: ApiItem
-  curlCommand: string
   validationMessage: string | null
+  canExtract: boolean
 }>()
-const emit = defineEmits<{ removeAssertion: [id: string] }>()
+const emit = defineEmits<{
+  removeAssertion: [id: string]
+  updateAddress: [url: string]
+  extract: []
+}>()
+const paramCount = computed(
+  () =>
+    props.selectedApi.params.length +
+    queryFields(props.selectedApi.url).filter(
+      (row) =>
+        !props.selectedApi.params.some((param) => hasParameter(row.original ?? '', param.name)),
+    ).length,
+)
 const canHaveBody = computed(() => canSendBody(props.selectedApi.method))
 const paramValues = defineModel<Record<string, string>>('paramValues', { required: true })
 const requestHeaders = defineModel<RequestHeader[]>('requestHeaders', { required: true })
@@ -28,9 +43,20 @@ const requestBody = defineModel<string>('requestBody', { required: true })
 const requestBodyMode = defineModel<RequestBodyMode>('requestBodyMode', { required: true })
 const requestFormFields = defineModel<RequestFormField[]>('requestFormFields', { required: true })
 const requestFiles = defineModel<RequestFiles>('requestFiles', { required: true })
-const requestTab = defineModel<'params' | 'headers' | 'body' | 'tests' | 'extract'>('requestTab', {
-  required: true,
-})
+const requestTab = defineModel<RequestTab>('requestTab', { required: true })
+const advancedOpen = ref(false)
+const advancedTrigger = ref<HTMLButtonElement>()
+const advancedTabs = [
+  { value: 'tests', label: '断言' },
+  { value: 'extract', label: '提取' },
+  { value: 'policy', label: '超时与重试' },
+] as const
+const advancedTab = computed(() => advancedTabs.find((tab) => tab.value === requestTab.value))
+function selectAdvanced(value: RequestTab) {
+  requestTab.value = value
+  advancedOpen.value = false
+  advancedTrigger.value?.focus({ preventScroll: true })
+}
 const assertions = defineModel<AssertionRule[]>('assertions', { required: true })
 const authDraft = defineModel<AuthDraft>('authDraft', { required: true })
 const extractionRules = defineModel<ExtractionRule[]>('extractionRules', { required: true })
@@ -62,8 +88,8 @@ function removeAssertion(id: string) {
 function addExtractionRule() {
   extractionRules.value.push({
     id: crypto.randomUUID(),
-    path: '$.data.token',
-    variable: 'token',
+    path: '',
+    variable: '',
     enabled: true,
   })
 }
@@ -74,17 +100,7 @@ function removeExtractionRule(id: string) {
 </script>
 
 <template>
-  <section class="runner-card request-card">
-    <div class="runner-card-heading">
-      <div>
-        <span class="step-number">01</span>
-        <div>
-          <h2>构建请求</h2>
-        </div>
-      </div>
-      <CopyButton :text="curlCommand" label="复制 cURL" :icon="false" variant="mini" />
-    </div>
-
+  <section class="runner-card request-card" aria-label="请求配置">
     <div class="runner-tabs" role="group" aria-label="请求配置">
       <button
         :class="{ active: requestTab === 'params' }"
@@ -92,7 +108,7 @@ function removeExtractionRule(id: string) {
         type="button"
         @click="requestTab = 'params'"
       >
-        Params <span>{{ selectedApi.params.length }}</span>
+        参数 <span v-if="paramCount">{{ paramCount }}</span>
       </button>
       <button
         :class="{ active: requestTab === 'headers' }"
@@ -100,7 +116,7 @@ function removeExtractionRule(id: string) {
         type="button"
         @click="requestTab = 'headers'"
       >
-        Headers <span>{{ requestHeaders.length }}</span>
+        请求头 <span v-if="requestHeaders.length">{{ requestHeaders.length }}</span>
       </button>
       <button
         v-if="canHaveBody"
@@ -109,83 +125,121 @@ function removeExtractionRule(id: string) {
         type="button"
         @click="requestTab = 'body'"
       >
-        Body
+        请求体
       </button>
       <button
-        :class="{ active: requestTab === 'tests' }"
-        :aria-pressed="requestTab === 'tests'"
+        :class="{ active: requestTab === 'auth' }"
+        :aria-pressed="requestTab === 'auth'"
         type="button"
-        @click="requestTab = 'tests'"
+        @click="requestTab = 'auth'"
       >
-        Tests <span>{{ assertions.length }}</span>
+        鉴权
       </button>
-      <button
-        :class="{ active: requestTab === 'extract' }"
-        :aria-pressed="requestTab === 'extract'"
-        type="button"
-        @click="requestTab = 'extract'"
-      >
-        提取 <span>{{ extractionRules.length }}</span>
-      </button>
+      <Popover v-model:open="advancedOpen" class="advanced-config">
+        <template #trigger="{ toggle }">
+          <button
+            ref="advancedTrigger"
+            type="button"
+            class="advanced-trigger"
+            :class="{ active: advancedTab }"
+            :aria-expanded="advancedOpen"
+            aria-label="更多请求配置"
+            title="断言、提取、超时与重试"
+            @click="toggle"
+          >
+            {{ advancedTab?.label ?? '更多' }}
+            <ChevronDown :size="14" />
+          </button>
+        </template>
+        <div
+          class="advanced-list"
+          role="group"
+          aria-label="更多请求配置"
+          @keydown.esc.prevent.stop="selectAdvanced(requestTab)"
+        >
+          <button
+            v-for="tab in advancedTabs"
+            :key="tab.value"
+            type="button"
+            :data-tab="tab.value"
+            :aria-pressed="requestTab === tab.value"
+            @click="selectAdvanced(tab.value)"
+          >
+            {{ tab.label }}
+            <span v-if="tab.value === 'extract' && extractionRules.length">{{
+              extractionRules.length
+            }}</span>
+          </button>
+        </div>
+      </Popover>
     </div>
 
+    <p v-if="validationMessage" class="form-banner error" role="alert">{{ validationMessage }}</p>
     <div class="request-config vc-scrollbar vc-scrollbar--thin">
       <div v-if="requestTab === 'params'" class="runtime-params">
-        <div v-if="selectedApi.params.length" class="param-table-head">
-          <span>参数</span><span>值</span>
-        </div>
         <label v-for="param in selectedApi.params" :key="param.name" class="runtime-param"
           ><span class="runtime-param-info"
             ><strong>{{ param.name }} <b v-if="param.required">*</b></strong
             ><small>{{ param.description || `${param.type} 参数` }}</small></span
           ><input
             v-model="paramValues[param.name]"
-            :type="param.type === 'number' ? 'number' : 'text'"
-            :placeholder="param.defaultValue || '输入参数值'"
+            type="text"
+            :inputmode="param.type === 'number' ? 'decimal' : 'text'"
+            :aria-label="param.name"
+            :placeholder="param.required ? '必填' : '可选'"
         /></label>
-        <div v-if="!selectedApi.params.length" class="config-empty">
-          <span>✓</span><strong>这个接口没有动态参数</strong>
-        </div>
+        <QueryEditor :api="selectedApi" @update-address="emit('updateAddress', $event)" />
       </div>
 
       <div v-else-if="requestTab === 'headers'" class="headers-editor">
         <div class="header-table-head">
-          <span>启用</span><span>Header</span><span>Value</span><span></span>
+          <span>启用</span><span>名称</span><span>值</span><span></span>
         </div>
         <div v-for="header in requestHeaders" :key="header.id" class="header-row">
           <label class="row-check"
-            ><input v-model="header.enabled" type="checkbox" /><span></span></label
-          ><input v-model="header.name" type="text" placeholder="Authorization" /><input
+            ><input
+              v-model="header.enabled"
+              type="checkbox"
+              aria-label="启用请求头" /><span></span></label
+          ><input
+            v-model="header.name"
+            type="text"
+            aria-label="请求头名称"
+            placeholder="名称"
+          /><input
             v-model="header.value"
             type="text"
-            placeholder="Bearer …"
+            aria-label="请求头值"
+            placeholder="值"
           /><button type="button" aria-label="删除请求头" @click="removeRequestHeader(header.id)">
             ×
           </button>
         </div>
-        <button class="add-table-row" type="button" @click="addRequestHeader">
-          ＋ 添加 Header
-        </button>
-        <div class="auth-editor">
-          <strong>鉴权</strong>
-          <CustomSelect v-model="authDraft.type" :options="requestAuthOptions" size="sm" block />
-          <input
-            v-if="authDraft.type === 'bearer'"
-            v-model="authDraft.token"
-            type="password"
-            placeholder="Token 或 {{token}}"
-          />
-          <template v-else-if="authDraft.type === 'api-key'">
-            <CustomSelect v-model="authDraft.location" :options="apiKeyLocationOptions" size="sm" />
-            <input v-model="authDraft.name" type="text" placeholder="X-API-Key" />
-            <input v-model="authDraft.value" type="password" placeholder="值或 {{apiKey}}" />
-          </template>
-          <template v-else-if="authDraft.type === 'basic'">
-            <input v-model="authDraft.username" type="text" placeholder="用户名" />
-            <input v-model="authDraft.password" type="password" placeholder="密码" />
-          </template>
-        </div>
-        <p class="security-note">敏感 Header 只用于本次页面会话，不会写入请求历史。</p>
+        <button class="add-table-row" type="button" @click="addRequestHeader">＋ 添加请求头</button>
+      </div>
+      <div v-else-if="requestTab === 'auth'" class="auth-editor">
+        <CustomSelect
+          v-model="authDraft.type"
+          aria-label="鉴权方式"
+          :options="requestAuthOptions"
+          size="sm"
+          block
+        />
+        <input
+          v-if="authDraft.type === 'bearer'"
+          v-model="authDraft.token"
+          type="password"
+          placeholder="Token 或 {{token}}"
+        />
+        <template v-else-if="authDraft.type === 'api-key'">
+          <CustomSelect v-model="authDraft.location" :options="apiKeyLocationOptions" size="sm" />
+          <input v-model="authDraft.name" type="text" placeholder="X-API-Key" />
+          <input v-model="authDraft.value" type="password" placeholder="值或 {{apiKey}}" />
+        </template>
+        <template v-else-if="authDraft.type === 'basic'">
+          <input v-model="authDraft.username" type="text" placeholder="用户名" />
+          <input v-model="authDraft.password" type="password" placeholder="密码" />
+        </template>
       </div>
 
       <RequestBodyEditor
@@ -200,12 +254,19 @@ function removeExtractionRule(id: string) {
           <span>启用</span><span>断言</span><span>期望值</span><span></span>
         </div>
         <div v-for="rule in assertions" :key="rule.id" class="assertion-row">
-          <label class="row-check"
-            ><input v-model="rule.enabled" type="checkbox" /><span></span
-          ></label>
-          <CustomSelect v-model="rule.type" :options="assertionTypeOptions" size="sm" block />
+          <label class="row-check">
+            <input v-model="rule.enabled" type="checkbox" aria-label="启用断言" /><span></span>
+          </label>
+          <CustomSelect
+            v-model="rule.type"
+            :options="assertionTypeOptions"
+            aria-label="断言类型"
+            size="sm"
+            block
+          />
           <input
             v-model="rule.expected"
+            aria-label="断言期望值"
             type="text"
             :placeholder="
               rule.type === 'status' ? '200' : rule.type === 'time' ? '2000' : 'success'
@@ -214,23 +275,34 @@ function removeExtractionRule(id: string) {
           <button type="button" aria-label="删除断言" @click="removeAssertion(rule.id)">×</button>
         </div>
         <button class="add-table-row" type="button" @click="addAssertion">＋ 添加断言</button>
-        <p class="security-note">每次请求完成后自动验证状态、性能和响应内容。</p>
+      </div>
+      <div v-else-if="requestTab === 'policy'" class="request-policy">
+        <label
+          >超时 (ms)<input
+            aria-label="超时毫秒数"
+            v-model.number="requestTimeoutMs"
+            type="number"
+            min="1000"
+            max="120000"
+            step="1000"
+        /></label>
+        <label
+          >失败重试<input
+            aria-label="失败重试次数"
+            v-model.number="retryCount"
+            type="number"
+            min="0"
+            max="3"
+        /></label>
       </div>
       <div v-else class="extraction-editor standalone">
-        <div class="extraction-intro">
-          <strong>把响应字段传给下一个请求</strong>
-          <p>
-            例如提取 <code>$.data.token</code> 为 <code>token</code>，后续请求中使用
-            <code v-pre>{{ token }}</code
-            >。
-          </p>
-        </div>
+        <strong v-if="extractionRules.length">提取到环境变量</strong>
         <div v-for="rule in extractionRules" :key="rule.id" class="extraction-row">
           <label class="row-check" title="启用提取规则">
-            <input v-model="rule.enabled" type="checkbox" /><span></span>
+            <input v-model="rule.enabled" type="checkbox" aria-label="启用提取规则" /><span></span>
           </label>
-          <input v-model="rule.path" type="text" aria-label="JSONPath" placeholder="$.data.token" />
-          <input v-model="rule.variable" type="text" aria-label="变量名" placeholder="token" />
+          <input v-model="rule.path" type="text" aria-label="JSONPath" placeholder="JSONPath" />
+          <input v-model="rule.variable" type="text" aria-label="变量名" placeholder="变量名" />
           <button type="button" aria-label="删除提取规则" @click="removeExtractionRule(rule.id)">
             ×
           </button>
@@ -238,25 +310,15 @@ function removeExtractionRule(id: string) {
         <button class="add-table-row" type="button" @click="addExtractionRule">
           ＋ 添加提取规则
         </button>
-        <p v-if="!extractionRules.length" class="config-empty compact">
-          仅在需要把一个请求的响应传给后续请求时配置。
-        </p>
+        <button
+          v-if="canExtract && extractionRules.some((rule) => rule.enabled)"
+          class="example-run extract-now"
+          type="button"
+          @click="emit('extract')"
+        >
+          从当前响应提取
+        </button>
       </div>
-    </div>
-
-    <p v-if="validationMessage" class="form-banner error">{{ validationMessage }}</p>
-    <div class="request-policy">
-      <label>失败重试 <input v-model.number="retryCount" type="number" min="0" max="3" /></label>
-      <label>
-        超时(ms)
-        <input
-          v-model.number="requestTimeoutMs"
-          type="number"
-          min="1000"
-          max="120000"
-          step="1000"
-        />
-      </label>
     </div>
   </section>
 </template>

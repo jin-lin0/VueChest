@@ -1,11 +1,12 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
 import type { SelectOption } from '@/components/common/CustomSelect.vue'
-import { isRequestUrlTemplate, toggleSelection } from './collection-workspace'
+import { toggleSelection } from './collection-workspace'
+import { addressError } from './request-address'
 import { parseCurlCommand, type ParsedCurlRequest } from './curl-importer'
 import type { ApiItem } from './defaults'
 import {
   cloneSavedRequestToCollection,
-  createRequestHeader,
+  createSavedRequestFromCurl,
   createSavedRequestFromApi,
 } from './saved-request'
 import type { ApiCollection, SavedRequest } from './types'
@@ -188,10 +189,8 @@ export function useWorkspaceRequestPicker(options: WorkspaceRequestPickerOptions
     const name = draft.name.trim()
     const url = draft.url.trim()
     if (!name) errors.name = '请输入请求名称'
-    if (!url) errors.url = '请输入请求地址'
-    else if (!isRequestUrlTemplate(url)) {
-      errors.url = '使用 http(s):// 或 {{baseUrl}} 开头'
-    }
+    const invalid = addressError(url, true)
+    if (invalid) errors.url = invalid
     workspaceCustomErrors.value = errors
     if (Object.keys(errors).length) return
 
@@ -218,6 +217,8 @@ export function useWorkspaceRequestPicker(options: WorkspaceRequestPickerOptions
     let parsed: ParsedCurlRequest
     try {
       parsed = parseCurlCommand(workspaceCurlCommand.value)
+      const invalid = addressError(parsed.url, true)
+      if (invalid) throw new Error(invalid)
     } catch (reason) {
       workspaceCurlError.value = reason instanceof Error ? reason.message : '无法解析 cURL 命令'
       return
@@ -239,12 +240,7 @@ export function useWorkspaceRequestPicker(options: WorkspaceRequestPickerOptions
       createdAt: new Date().toISOString(),
       pinned: false,
     }
-    const saved = createSavedRequestFromApi(api, options.activeCollectionId.value)
-    saved.headers = parsed.headers.map((header) => createRequestHeader(header.name, header.value))
-    saved.body = parsed.body
-    saved.bodyMode = parsed.bodyMode
-    saved.formFields = parsed.formFields
-    if (parsed.basicAuth) saved.auth = { type: 'basic', ...parsed.basicAuth }
+    const saved = createSavedRequestFromCurl(api, options.activeCollectionId.value, parsed)
     options.addCreatedRequest(api, saved)
   }
 
