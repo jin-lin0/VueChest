@@ -400,15 +400,9 @@ it('切到后台不消耗帧，回到前台不自动开船或计入暂停时长'
   expect(renderer.render.mock.lastCall![4]).toBe(0)
 })
 
-it.each(['Enter', 'Escape'])('暂停时空格和长按都不继续，%s 可以恢复', async resume => {
-  await launch()
-  tick(100)
-  tick(200)
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))
-  await nextTick()
-  expect(root.querySelector('.paused')).toBeTruthy()
-  const resumeButton = root.querySelector<HTMLButtonElement>('.launch')!
-  for (const target of [document.body, resumeButton]) {
+async function expectSpaceBlocked(phase: '.paused' | '.won' | '.lost') {
+  const button = root.querySelector<HTMLButtonElement>('.launch')!
+  for (const target of [document.body, button]) {
     target.focus()
     for (const repeat of [false, true]) {
       const event = new KeyboardEvent('keydown', { key: ' ', code: 'Space', repeat, bubbles: true, cancelable: true })
@@ -417,10 +411,20 @@ it.each(['Enter', 'Escape'])('暂停时空格和长按都不继续，%s 可以�
     }
     target.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true }))
     await nextTick()
-    expect(root.querySelector('.paused')).toBeTruthy()
+    expect(root.querySelector(phase)).toBeTruthy()
     expect(frames.size).toBe(0)
   }
-  resumeButton.blur()
+  button.blur()
+}
+
+it.each(['Enter', 'Escape'])('暂停时空格和长按都不继续，%s 可以恢复', async resume => {
+  await launch()
+  tick(100)
+  tick(200)
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))
+  await nextTick()
+  expect(root.querySelector('.paused')).toBeTruthy()
+  await expectSpaceBlocked('.paused')
   window.dispatchEvent(new KeyboardEvent('keydown', { key: resume }))
   await nextTick()
   expect(root.querySelector('.running')).toBeTruthy()
@@ -474,6 +478,28 @@ async function click(selector: string) {
   root.querySelector<HTMLButtonElement>(selector)!.click()
   await nextTick()
 }
+
+it.each(['失手', '通关'])('连闯%s后空格不跳过分数，回车仍可继续', async outcome => {
+  const win = outcome === '通关'
+  const phase = win ? '.won' : '.lost'
+  await nextTick()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space' }))
+  window.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space' }))
+  await nextTick()
+  expect(root.querySelector('.running')).toBeTruthy()
+  sendRecording(0, win ? replays[0] : [])
+  await nextTick()
+  expect(root.querySelector(phase)).toBeTruthy()
+  const score = () => root.querySelector('dl div:last-child dd')?.textContent
+  const points = String(finish.mock.lastCall![0].score)
+  expect(score()).toBe(points)
+  await expectSpaceBlocked(phase)
+  expect(score()).toBe(points)
+  expect(finish).toHaveBeenCalledOnce()
+  key('keydown', 'Enter')
+  await nextTick()
+  expect(root.querySelector(win ? '.ready' : '.running')).toBeTruthy()
+})
 
 it('同一画布连续完成八项，切换时保留静音，完成后回到起点', async () => {
   const canvas = root.querySelector('canvas')
@@ -965,6 +991,10 @@ it('冲浪试练能连续甩尾、穿筒，试练成绩独立', async () => {
   sendRecording(3,airReplay)
   expect(renderer.render.mock.lastCall![0]).toMatchObject({phase:'won',feats:9,risks:4,links:4,passed:8})
   expect(finish).not.toHaveBeenCalled()
+  await nextTick()
+  await expectSpaceBlocked('.won')
+  expect(practiceFinish).toHaveBeenCalledOnce()
+  await launch()
 })
 
 it('冲浪满六组时标记达标，继续计数到八组，实时分数跟随比赛', async () => {
@@ -1365,6 +1395,7 @@ it('技巧失手与暂停都可原地重试，返回时保留征程存档', asyn
   for (let n=1;n<=40;n++) tick(n*100)
   await nextTick()
   expect(root.querySelector('.lost h1')?.textContent).toBe('错过浪脊')
+  await expectSpaceBlocked('.lost')
   await launch()
   tick(4100)
   expect(renderer.render.mock.lastCall![0].meters).toBe(0)

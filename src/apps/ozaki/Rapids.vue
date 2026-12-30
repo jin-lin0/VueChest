@@ -321,8 +321,8 @@ function keyDown(event: KeyboardEvent) {
     return
   }
   const code = event.key === ' ' ? 'Space' : event.key
-  // 也要拦住长按和按钮原生的空格点击，避免暂停后误恢复。
-  if (paused.value && code === 'Space') {
+  // 暂停和结算时先拦住空格，避免连按或按钮的原生点击直接继续。
+  if (code === 'Space' && !ready.value && !playing.value) {
     event.preventDefault()
     return
   }
