@@ -435,15 +435,7 @@ describe('每日任务', () => {
     expect(api.get).toHaveBeenCalledTimes(1)
   })
 
-  it('定时执行前优先展示待手动签到的任务，筛选后保持同组顺序', async () => {
-    const bytejump: TaskItem = {
-      ...base,
-      id: 'newapi-bytejump',
-      name: 'ByteJump',
-      site: { href: 'https://ai.ajaxws.xyz/wallet', manualCheckin: true },
-      todayCompleted: false,
-      ranToday: false,
-    }
+  it('优先展示今日待手动签到的任务，筛选后保持同组顺序', async () => {
     const lastRun = {
       id: 1,
       status: 'manual',
@@ -451,34 +443,39 @@ describe('每日任务', () => {
       durationMs: 10,
       createdAt: '2026-12-25T01:17:00Z',
     }
+    const manualTask: TaskItem = {
+      ...base,
+      id: 'newapi-zfb',
+      name: '聚合 API',
+      site: { href: 'https://ai.zfb.la/wallet' },
+      todayCompleted: false,
+      ranToday: true,
+      lastRun,
+    }
     const rows = await mount(true, [
-      { ...bytejump, id: 'paused', name: '暂停', enabled: false },
-      { ...bytejump, id: 'missing', name: '未配置', configured: false },
-      { ...bytejump, id: 'finished', name: '已签', todayCompleted: true },
-      { ...bytejump, id: 'rest', name: '休息', scheduledToday: false },
+      { ...manualTask, id: 'paused', name: '暂停', enabled: false },
+      { ...manualTask, id: 'missing', name: '未配置', configured: false },
+      { ...manualTask, id: 'finished', name: '已签', todayCompleted: true },
+      { ...manualTask, id: 'rest', name: '休息', scheduledToday: false },
       {
-        ...bytejump,
+        ...manualTask,
         id: 'closed',
         name: '已关闭',
-        ranToday: true,
         lastRun: { ...lastRun, status: 'inactive' },
       },
-      bytejump,
+      manualTask,
       { ...base, id: 'auto', name: '自动签到', todayCompleted: false },
       {
-        ...base,
+        ...manualTask,
         id: 'newapi-rplay',
         name: 'RPlay',
         site: { href: 'https://rplay.cc/wallet' },
-        todayCompleted: false,
-        ranToday: true,
-        lastRun,
       },
     ])
     const names = () =>
       Array.from(root.querySelectorAll('.task-row'), (row) => row.getAttribute('aria-label'))
     expect(names()).toEqual([
-      'ByteJump',
+      '聚合 API',
       'RPlay',
       base.name,
       'WorkBuddy 派猫旅行',
@@ -492,21 +489,21 @@ describe('每日任务', () => {
     ])
     expect(root.querySelectorAll('.verify-link')).toHaveLength(2)
     expect(rows[0]!.querySelector<HTMLAnchorElement>('.verify-link')?.href).toBe(
-      bytejump.site!.href,
+      manualTask.site!.href,
     )
     expect(button(rows[0]!, '核对状态').disabled).toBe(false)
     root.querySelector<HTMLButtonElement>('.summary-item.open')!.click()
     await flush()
-    expect(names()).toEqual(['ByteJump', 'RPlay', 'WorkBuddy 派猫旅行', '已关闭', '自动签到'])
+    expect(names()).toEqual(['聚合 API', 'RPlay', 'WorkBuddy 派猫旅行', '已关闭', '自动签到'])
     expect(api.post).not.toHaveBeenCalled()
   })
 
   it('New API 需要验证时跳转官网，核对状态后按接口结果标记完成并取消置顶', async () => {
     const task: TaskItem = {
       ...base,
-      id: 'newapi-bytejump',
-      name: 'ByteJump',
-      site: { href: 'https://ai.ajaxws.xyz/wallet' },
+      id: 'newapi-rplay',
+      name: 'RPlay',
+      site: { href: 'https://rplay.cc/wallet' },
       todayCompleted: false,
       ranToday: true,
       lastRun: {
@@ -522,7 +519,7 @@ describe('每日任务', () => {
     const row = rows[0]!
     expect(row.getAttribute('aria-label')).toBe(task.name)
     const link = row.querySelector<HTMLAnchorElement>('a.verify-link')!
-    expect(link.href).toBe('https://ai.ajaxws.xyz/wallet')
+    expect(link.href).toBe('https://rplay.cc/wallet')
     expect(link.relList.contains('noreferrer')).toBe(true)
     expect(link.textContent).toContain('去签到')
     expect(row.textContent).not.toContain('已完成')
@@ -544,12 +541,12 @@ describe('每日任务', () => {
     })
     button(row, '核对状态').click()
     await flush()
-    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/newapi-bytejump/run', {
+    expect(api.post).toHaveBeenCalledWith('/api/daily/admin/tasks/newapi-rplay/run', {
       force: false,
     })
     expect(root.querySelector('.verify-link')).toBeNull()
     expect(root.querySelector('.task-row')?.getAttribute('aria-label')).toBe(base.name)
-    expect(root.querySelector('[aria-label="ByteJump"]')?.textContent).toContain('已完成')
+    expect(root.querySelector('[aria-label="RPlay"]')?.textContent).toContain('已完成')
   })
 
   it('新站点配置后可立即执行，隔天不延用旧的待验证状态', async () => {

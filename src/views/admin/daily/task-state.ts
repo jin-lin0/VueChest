@@ -13,10 +13,7 @@ export function hasFailed(task: TaskItem) {
 }
 
 export function needsManualCheckin(task: TaskItem) {
-  if (!isUnfinished(task)) return false
-  const todayStatus = task.ranToday ? task.lastRun?.status : undefined
-  if (todayStatus === 'inactive') return false
-  return task.site?.manualCheckin === true || todayStatus === 'manual'
+  return isUnfinished(task) && task.ranToday === true && task.lastRun?.status === 'manual'
 }
 
 export function managesCredentials(task: TaskItem) {
