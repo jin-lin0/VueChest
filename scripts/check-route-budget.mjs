@@ -127,6 +127,13 @@ const routeBudgets = [
     resolveKey: () => 'src/apps/racing/App.vue',
   },
   {
+    name: '烬月',
+    budget: 290 * 1024,
+    resolveKey: () => 'src/apps/ashen-moon/Route.vue',
+    // 路由挂载时立即加载游戏，连同 Three.js 和首帧样式一起计入。
+    eagerDynamic: [{ source: 'src/apps/ashen-moon/App.vue' }],
+  },
+  {
     name: '题目编辑器（Markdown）',
     // 按保存的偏好加载其中一个编辑器，两种首屏分别核算。
     budget: 400 * 1024,

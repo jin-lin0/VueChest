@@ -121,6 +121,8 @@ async function bootstrap() {
   const marketStore = useMarketStore()
   marketStore.initInstalledApps()
 
+  const { registerGames } = await import('./router/games')
+  registerGames(router)
   app.use(router)
 
   // 系统 app（Vue 组件）可 inject('appTheme') 自愿消费主题

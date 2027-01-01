@@ -9,7 +9,6 @@ import { useConfirmController } from '@/composables/useConfirm'
 import { registerToastHost } from '@/composables/useToast'
 import { useAuthStore } from '@/stores/auth'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { gameForPath } from '@/apps/game-center/routes'
 
 const router = useRouter()
 const { state: confirmState } = useConfirmController()
@@ -108,10 +107,6 @@ router.afterEach((to) => {
   if (builtin) workspaceStore.recordRecent(`builtin:${builtin.id}`)
   else if (to.name === 'market-installed' && Number(to.params.id)) {
     workspaceStore.recordRecent(`market:${Number(to.params.id)}`)
-  }
-  const game = gameForPath(to.path)
-  if (game) {
-    void import('@/apps/game-center/profile').then(({ recordGameLaunch }) => recordGameLaunch(game))
   }
 })
 </script>

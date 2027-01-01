@@ -445,7 +445,7 @@ button:focus-visible { outline: 3px solid var(--mint); outline-offset: 4px; }
 .stats svg { color: #c0cedd; }
 .career-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 178px), 1fr)); gap: 10px; }
 .career-grid article { align-items: flex-start; }
-.game-cards { grid-template-columns: repeat(5,minmax(0,1fr)); gap: clamp(12px,1.3vw,20px); }
+.game-cards { grid-template-columns: repeat(6,minmax(0,1fr)); gap: clamp(12px,1.3vw,20px); }
 .game-card {
   position: relative;
   display: block;
@@ -510,6 +510,9 @@ article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; 
   .game-card:hover img { transform: scale(1.045); }
   .game-card:hover .play { color: #0b1520; background: var(--tone); }
 }
+@media (max-width: 1150px) {
+  .game-cards { grid-template-columns: repeat(3, minmax(0,1fr)); }
+}
 @media (max-width: 1050px) {
   .game-center { --gutter: 22px; }
   .game-info { padding: 12px; }
@@ -530,7 +533,6 @@ article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; 
   .header-tools button { padding: 0; width: 38px; }
   .header-tools span { display: none; }
   .panel, .feature { border-radius: 17px; }
-  .game-cards { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .highlights { display: contents; }
   .daily { order: -2; }
   .library { order: -1; }
@@ -565,9 +567,6 @@ article { gap: 12px; border-radius: 14px; padding: 16px; background: #101e2caa; 
   .career-grid article { padding: 12px 9px; gap: 6px; }
   .library h2 { flex-shrink: 0; }
   .play { display: flex; width: 27px; height: 27px; }
-  .game-card:first-child { grid-column: 1/-1; display: flex; justify-content: flex-start; gap: 0; }
-  .game-card:first-child img { width: calc(50% - 5px); }
-  .game-card:first-child .game-info { flex: 1; }
   .history-grid { grid-template-columns: 1fr; }
   .achievement-grid article { flex-direction: column; padding: 14px 9px; text-align: center; gap: 6px; position: relative; }
   .unlocked > svg { position: absolute; right: 12px; }

@@ -59,7 +59,7 @@ export const DEFAULT_GAME_PROFILE: GameCenterProfile = {
   rhythmMaster: false,
   ozakiBestSeconds: null,
   ozaki: { completed: 0, score: 0, seconds: 0 },
-  launches: { racing: 0, rhythm: 0, snake: 0, 'neon-survivor': 0, ozaki: 0 },
+  launches: { racing: 0, rhythm: 0, snake: 0, 'neon-survivor': 0, ozaki: 0, 'ashen-moon': 0 },
   recent: [],
   results: [],
   highScores: [],
@@ -298,6 +298,7 @@ export function dailyChallenge(date: Date): DailyChallenge {
       detail: '完成一局幸存者远征',
       route: '/neon-survivor',
     },
+    { gameId: 'ashen-moon', title: '月下问剑', detail: '完成一场刀剑对决', route: '/ashen-moon' },
   ]
   return challenges[dayKey % challenges.length]
 }

@@ -194,8 +194,8 @@ it('从音游独立成绩补回等级和最高分，局数只取可证实的下�
   expect(parsed.data[STORAGE_KEYS.GAME_CENTER_PROFILE]).toEqual(recovered)
 })
 
-it('每日挑战五天轮完全部游戏', () => {
-  const ids = Array.from({ length: 5 }, (_, i) => dailyChallenge(new Date(2026, 11, 30 + i)).gameId)
+it('每日挑战每轮覆盖全部游戏', () => {
+  const ids = Array.from({ length: gameIds.length }, (_, i) => dailyChallenge(new Date(2026, 11, 30 + i)).gameId)
   expect(new Set(ids)).toEqual(new Set(gameIds))
 })
 
