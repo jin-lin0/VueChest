@@ -16,11 +16,12 @@ export function seeded(seed: number) {
 export class Carving {
   private positions: number[] = []
   private colors: number[] = []
+  private coarse: number[] = []
   private solid: number[] = []
   private fine: number[] = []
   private indices = this.solid
 
-  private vertex(p: Point, color: number) {
+  vertex(p: Point, color: number) {
     this.colors.push((color>>16)&255,(color>>8)&255,color&255,color>>>24)
     return this.positions.push(...p)/3-1
   }
@@ -56,17 +57,59 @@ export class Carving {
   }
 
   // Smooth across dye changes without splitting the normal at every fold.
-  bands(rings: { points: Point[], color: number }[], closed = true) {
-    let previous: number[] = []
-    for (const {points,color} of rings) {
-      const next = points.map(p => this.vertex(p,color))
-      const spans = closed ? previous.length : previous.length-1
-      for (let i=0;i<spans;i++) {
-        const j = (i+1)%previous.length
-        this.indices.push(previous[i],previous[j],next[j],previous[i],next[j],next[i])
+  bands(rings: { points: (Point|number|null)[], color: number }[], closed = true,
+    detail: 'fixed'|'adaptive' = 'fixed', mirrorX?: number) {
+    // A null sample leaves an opening on both grids. A vertex index
+    // pins successive rows to the same point at the end of a crease.
+    const rows = rings.map(({points,color}) => points.map(p =>
+      typeof p==='number' ? p : p ? this.vertex(p,color) : -1))
+    const join = (indices: number[], step: number) => {
+      for (let r=0;r<rows.length-1;r+=step) {
+        const previous=rows[r], next=rows[Math.min(r+step,rows.length-1)]
+        const spans=closed ? previous.length : previous.length-1
+        for (let i=0;i<spans;i+=step) {
+          const j=Math.min(i+step,spans)%previous.length
+          const a=previous[i], b=previous[j], c=next[j], d=next[i]
+          if (a<0 || b<0 || c<0 || d<0) continue
+          // Mirror the diagonal so both halves of a narrow crease lean
+          // towards the same landmark.
+          if (mirrorX!==undefined && this.positions[a*3]+this.positions[b*3]>2*mirrorX) {
+            if (a!==d) indices.push(a,b,d)
+            if (b!==c) indices.push(b,c,d)
+          } else {
+            if (b!==c) indices.push(a,b,c)
+            if (a!==d) indices.push(a,c,d)
+          }
+        }
       }
-      previous = next
     }
+    if (detail!=='fixed') join(this.coarse,2)
+    join(detail==='fixed' ? this.indices : this.fine,1)
+    return rows
+  }
+
+  // Join a fixed edge to an adaptive one using the shorter diagonal.
+  // Both lists run in the same direction, with the insert on the right.
+  stitch(inner: number[], outer: number[]) {
+    const distanceSq=(a:number,b:number)=>{
+      const p=this.positions, i=3*a, j=3*b
+      return (p[i]-p[j])**2+(p[i+1]-p[j+1])**2+(p[i+2]-p[j+2])**2
+    }
+    const join=(indices:number[],step:number)=>{
+      let i=0,j=0
+      while(i<inner.length-1 || j<outer.length-1){
+        const k=Math.min(j+step,outer.length-1)
+        if(j===k || (i<inner.length-1 && distanceSq(inner[i+1],outer[j])<distanceSq(inner[i],outer[k]))){
+          indices.push(inner[i],inner[i+1],outer[j])
+          i++
+        }else{
+          indices.push(inner[i],outer[k],outer[j])
+          j=k
+        }
+      }
+    }
+    join(this.fine,1)
+    join(this.coarse,2)
   }
 
   sweep(rings: Point[][], color: number) {
@@ -139,6 +182,12 @@ export class Carving {
     geometry.setAttribute('color',new THREE.Uint8BufferAttribute(this.colors,4,true))
     geometry.setIndex(this.solid.concat(this.fine))
     geometry.computeVertexNormals()
+    // A reduced grid shares the full mesh's vertices and normals. Place
+    // common triangles in the middle so either pass uses one draw range.
+    if (this.coarse.length) {
+      geometry.setIndex(this.coarse.concat(this.solid,this.fine))
+      geometry.setDrawRange(this.coarse.length,this.solid.length+this.fine.length)
+    }
     return geometry
   }
 
@@ -152,11 +201,11 @@ export class Carving {
       geometry.setAttribute('normal',new THREE.BufferAttribute(packed,3,true))
     }
     const mesh = new THREE.Mesh(geometry,material)
-    const base = this.solid.length, total = base + this.fine.length
+    const coarse = this.coarse.length, base = this.solid.length, total = base + this.fine.length
     if (total!==base) {
       mesh.onBeforeRender = renderer => {
         const full = material.uniforms.fineDetail.value && !renderer.getRenderTarget()
-        mesh.geometry.setDrawRange(0,full ? total : base)
+        mesh.geometry.setDrawRange(full ? coarse : 0,full ? total : coarse+base)
       }
     }
     return mesh
@@ -265,17 +314,23 @@ export function lightRig(noise: THREE.Texture) {
           #else
             ao = visibility(pos + n * .013, .74);
             #ifdef FABRIC
-              vec2 weave = panel;
+              vec2 uv = panel * vec2(3., 19.);
             #else
               vec2 weave = vec2(local.x + local.z*.67, local.y - local.z*.34);
+              vec2 uv = surfaceId == SKIN_ID
+                ? mat2(.016,.012,-.012,.016) * skinUV(local*1000.)
+                : weave * vec2(3., 19.);
             #endif
-            rough = texture2D(noiseMap, weave * vec2(3., 19.)).r;
+            rough = texture2D(noiseMap,uv).r;
+            float bump = rough-.5;
             #ifdef FABRIC
               albedo = embroider(pigment,rough);
             #else
-              finishSurface(albedo,polish,specular,emission,rough);
+              // Keep the brushed finish off the skin and the exposed eye.
+              if (surfaceId == SKIN_ID || (surfaceId == EYE_ID && rival < .5)) bump = 0.;
+              else finishSurface(albedo,polish,specular,emission,rough);
             #endif
-            n = normalize(n + (rough-.5) * vec3(.08, .21, .05));
+            n = normalize(n + bump * vec3(.08, .21, .05));
           #endif
           float edge = pow(1.-clamp(dot(n,eye),0.,1.),3.);
           float key = max(0.,dot(moon,n)) * ao;
@@ -295,15 +350,19 @@ export function lightRig(noise: THREE.Texture) {
           base += specular * (gloss*.85*polish + edge*(.105+.28*polish)*(.4+key));
           base += warm * pow(max(0.,dot(n,normalize(vec3(-1.,.1,-.28)))),4.)*.21;
           #ifdef ARMOR
-            // Blue sky above the horizon, a narrow warm band reflected from
-            // the lanterns below it. Keep dark leather and cord matte.
-            vec3 refl = reflect(-eye,n);
-            float horizon = 1.-smoothstep(.016,.24,abs(refl.y-.14));
-            float rim = smoothstep(.03,.93,dot(refl,moon));
-            vec3 band = mix(warm*.46,specular,smoothstep(-.25,.28,refl.y));
-            base *= .76 + .18*ao;
-            base += (band*horizon*.32 + specular*rim*rim*.34) * polish * (.37+.63*ao);
-            base += pow(max(0.,1.-abs(dot(eye,n))),2.) * frost * (.086+key*.18);
+            if (portrait()) {
+              base = complexion(pigment,n,eye,ao,rough);
+            } else {
+              // Blue sky above the horizon, a narrow warm band reflected from
+              // the lanterns below it. Keep dark leather and cord matte.
+              vec3 refl = reflect(-eye,n);
+              float horizon = 1.-smoothstep(.016,.24,abs(refl.y-.14));
+              float rim = smoothstep(.03,.93,dot(refl,moon));
+              vec3 band = mix(warm*.46,specular,smoothstep(-.25,.28,refl.y));
+              base *= .76 + .18*ao;
+              base += (band*horizon*.32 + specular*rim*rim*.34) * polish * (.37+.63*ao);
+              base += pow(max(0.,1.-abs(dot(eye,n))),2.) * frost * (.086+key*.18);
+            }
           #endif
           base += (red*warm + blue*frost) * (.21+edge*.8+albedo*.27);
           #ifndef SCENERY

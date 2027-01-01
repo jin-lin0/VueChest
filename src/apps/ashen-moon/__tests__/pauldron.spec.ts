@@ -92,7 +92,7 @@ it.each([false,true])('敌方 %s · 抬臂、格挡与倒地时双肩避开胸�
           p.applyMatrix4(toHead)
           const radius=Math.hypot(p.x,p.z)
           clearance=Math.min(clearance,Math.max(radius-.14,-.12-p.y,p.y-.19))
-          if (!enemy) clearance=Math.min(clearance,Math.max(radius-.394,.097-p.y,p.y+.6*radius-.355))
+          if (!enemy) clearance=Math.min(clearance,Math.max(radius-.235,.061-p.y,p.y+.56*radius-.22))
           clearance=Math.min(clearance,p.applyMatrix4(actor.head.matrixWorld).y)
         }
       }

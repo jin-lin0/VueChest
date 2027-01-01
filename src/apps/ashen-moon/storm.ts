@@ -91,16 +91,33 @@ export function swordFlight(index: number) {
     pinned = pin
     const s=Math.sin(yaw), c=Math.cos(yaw)
     const open = fanSpread(p.time)
-    const wing = side * (outer ? 1.06 : .62)*open
-    const height = 1.54 + open*(final ? 1.14 : outer ? .14 : .83)
-    start.set(p.x+wing*c-.32*open*s, height, p.z-wing*s-.32*open*c)
-    direction.set(.75*s-.53*side*c,final ? -.91 : -.39,.75*c+.53*side*s).normalize()
+    // Spread behind the shoulders before turning the tips inward. Keep the
+    // central tip above the crown even at the apex of the spinning jump.
+    const wing = side * (outer ? 1.06 : .8)*open
+    const height = 1.54+open*(final ? 1.23 : outer ? .24 : .83)
+    const back = .81-.49*open*open
+    const inward = .53*side*open*open
+    start.set(p.x+wing*c-back*s, height, p.z-wing*s-back*c)
+    direction.set(.75*s-inward*c,final ? -.6 : -.39,.75*c+inward*s).normalize()
     control.copy(start).addScaledVector(direction,-.49)
     control.y+=.26
+    const near = 1-phase((target.x-p.x)*s+(target.z-p.z)*c,.74,2.1)
     mark.set(target.x,target.y,target.z)
+    if (final) {
+      // Route the close finisher through the shoulder-side gap instead of
+      // placing its guard on top of the held blade. The small diagonal keeps
+      // the impact inside the existing contact radius.
+      const offset = .08*near
+      mark.x += offset*(s-c)
+      mark.z += offset*(c+s)
+    }
+    // A close guard can put the mark less than a metre ahead of the caster.
+    // Sweep in from the side so the hilt clears the brim. Use the same
+    // tangent on exit to keep the strike and its trail continuous.
+    const forward = .72-(final ? .28 : .96)*near
     const cross = side*(outer ? -.84 : -.5)
     const drop = final ? -.83 : outer ? -.18 : -.43
-    through.set(.72*s+cross*c,drop,.72*c-cross*s).normalize().multiplyScalar(final ? 1.04 : 1.58)
+    through.set(forward*s+cross*c,drop,forward*c-cross*s).normalize().multiplyScalar(final ? 1.04 : 1.58-.24*near)
   }
   function sample(t: number, out: THREE.Vector3) {
     const u = saturate(1+(t-beat)/duration)
@@ -121,7 +138,8 @@ export function swordFlight(index: number) {
     sample(t+.001,ahead).sub(blade.position).normalize()
     ahead.lerp(direction,1-phase(age,-duration,-duration*.58)).normalize()
     blade.quaternion.setFromUnitVectors(axis,ahead)
-    blade.rotateY(index*.9 + .58*t)
+    // Roll the outer quillons past the sword arm.
+    blade.rotateY(index*.9 + .58*t + (outer ? Math.PI/2 : 0))
     blade.scale.setScalar(scale)
     blade.updateMatrix()
     return size

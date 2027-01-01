@@ -101,8 +101,14 @@ export function fighterView(enemy: boolean, rig: Rig) {
   const root=new THREE.Group()
   const armor=rig.surface(.82,0,'armor',enemy)
   const trunk=cuirass(enemy).mesh(armor)
-  const head=helmet(enemy).mesh(armor)
-  head.position.set(0,.655,.005)
+  const {shape,lids}=helmet(enemy)
+  const head=shape.mesh(armor)
+  const blink=lids?.(head.geometry)
+  // Fit the portrait and hat to the broad shoulder span as one unit.
+  // Keep the jaw at the scarf instead of scaling down into the collar.
+  const headScale=enemy ? 1 : 1.16
+  head.scale.setScalar(headScale)
+  head.position.set(0,.655+.095*(headScale-1),.005)
   trunk.add(head)
   const fabric=[0,1,2].map(i=>streamer(rig,enemy,i))
   for (const item of fabric) trunk.add(item.mesh)
@@ -341,6 +347,7 @@ export function fighterView(enemy: boolean, rig: Rig) {
     trunk.position.set(0,1.02+.013*breathe-(.053+.034*sprint*sprint)*stride-lift,0)
     trunk.rotation.set(bend,twist,.025*breathe,'YXZ')
     const glance=menu&&!enemy
+    blink?.(menu?clock:0)
     head.rotation.set(-bend*.38+.035*breathe+.22*landed+.15*rest+(glance?.115:0),
       menu?(enemy?.26:.43+.047*Math.sin(clock*.62)):-twist*.57,menu?-.078:landed*.13,'YXZ')
     hand.lerp(vec(x,y,z),rate)

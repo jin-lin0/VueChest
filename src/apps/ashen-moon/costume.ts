@@ -1,6 +1,7 @@
 import { breastplate, chestCrest } from './breastplate'
 import { collar } from './collar'
 import { faceGuard } from './faceGuard'
+import { sculptFace } from './faceSculpt'
 import { paint } from './finish'
 import { gauntlet } from './gauntlet'
 import { Carving, TAU, type Point, type Ring } from './geometry'
@@ -13,7 +14,8 @@ const steel = 0x344257, obsidian = paint(0x121828,'leather'), bone = paint(0xd1c
 export function cuirass(enemy: boolean) {
   const b = new Carving()
   const armor = enemy ? 0x423038 : steel
-  b.loft([[-.13,.18,.13],[.05,.18,.129],[.31,.272,.156],[.445,.268,.132],[.51,.12,.1],[.65,.085,.09]],obsidian,24)
+  const neck: Ring[] = enemy ? [[.65,.085,.09]] : [[.557,.063,.066,0,-.009],[.633,.051,.052,0,-.012]]
+  b.loft([[-.13,.18,.13],[.05,.18,.129],[.31,.272,.156],[.445,.268,.132],[.51,.12,.1],...neck],obsidian,24)
   breastplate(b,enemy)
   chestCrest(b,enemy)
   for(const s of [-1,1]){
@@ -52,53 +54,92 @@ export function cuirass(enemy: boolean) {
   return b
 }
 
+// Radial sections shared by the woven shell, its lining and the bindings.
+// Round off the crown and let the slope ease out towards the brim.
+type HatSection = [radius: number, height: number]
+const canopy: HatSection[] = [
+  [.228,.070], [.198,.077], [.158,.094], [.118,.116],
+  [.078,.138], [.051,.150], [.028,.155],
+]
+const liningDepth=.008
+
+function hatHeight(r: number) {
+  const i=canopy.findIndex(([radius])=>radius<=r)
+  if(i===0)return canopy[0][1]
+  if(i<0)return canopy[canopy.length-1][1]
+  const [outer,y]=canopy[i-1], [inner,top]=canopy[i]
+  return y+(top-y)*(outer-r)/(outer-inner)
+}
+
+function travellingHat(b: Carving) {
+  const cane=paint(0x302b36,'cane')
+  const ring=(y:number,r:number):Ring=>[y,r,r]
+  const anchor=(x:number,z:number):Point=>[x,hatHeight(Math.hypot(x,z))-liningDepth/2,z]
+  // The oval band reaches higher at the temples than at the forehead.
+  // Bury the upper edge between the lining and the reeds all the way round.
+  const band=(w:number,d:number,y?:number)=>({
+    color:obsidian,
+    points:Array.from({length:32},(_,i):Point=>{
+      const a=i*TAU/32, x=w*Math.sin(a), z=d*Math.cos(a)
+      return y===undefined ? anchor(x,z) : [x,y,z]
+    }),
+  })
+  b.bands([band(.074,.102,.069),band(.084,.111,.064),band(.087,.114,.071),
+    band(.086,.112,.102),band(.082,.106)])
+  b.loft([[.073,.0875,.1145],[.078,.088,.115]],brass,32)
+
+  // Use matching vertices on both seams of the rolled edge, even when
+  // skipping every other sector in the reflection and low detail pass.
+  const weave=(rows:HatSection[],color:number,detail:'adaptive'|'fixed'='adaptive')=>b.bands(rows.map(([r,y])=>({
+    color,
+    points:Array.from({length:64},(_,i):Point=>{
+      const a=i*TAU/64
+      return [r*Math.sin(a),y,r*Math.cos(a)]
+    }),
+  })),true,detail)
+  const lining=canopy.slice(0,5).map(([r,y]):HatSection=>[r,y-liningDepth])
+  weave(canopy,cane)
+  weave(lining,paint(0x16121b,'cane'))
+  weave([lining[0],[.232,.063],[.234,.066],[.232,.069],canopy[0]],brass)
+  b.loft([ring(.149,.035),ring(.156,.034),ring(.159,.016),
+    ring(.166,.011),ring(.170,0)],brass,24)
+  b.ornament(()=>{
+    for(let i=0;i<32;i++){
+      const t=TAU*i/32, x=Math.sin(t), z=Math.cos(t)
+      const color=i%4?paint(0x64616a,'cane'):brass
+      // A raised strip with buried edges follows the curve without the
+      // separate end caps of a chain of short rods.
+      b.bands(canopy.map(([r,y],j)=>{
+        const w=.001+(i%4?.002:.006)*r
+        const at=(s:number,lift:number):Point=>[r*x+s*z,y+lift,r*z-s*x]
+        return {color,points:[at(-w,-.0004),at(0,j ? .0018 : 0),at(w,-.0004)]}
+      }),false)
+    }
+    // Only the bindings stand proud of the reeds. The finer courses are
+    // filtered in the material as the brim turns edge-on.
+    const binding=(r:number,color:number,under=false)=>{
+      const at=(x:number,lift:number):HatSection=>[x,hatHeight(x)+(under ? -liningDepth-lift : lift)]
+      weave([at(r+.002,-.0004),at(r,.002),at(r-.002,-.0004)],color,'fixed')
+    }
+    binding(.203,brass)
+    binding(.126,paint(0xb47b42,'gold'))
+    binding(.201,0x8e3627,true)
+  })
+  for(const s of [-1,1]){
+    // The ties leave the lining beside the temples and tuck into the scarf.
+    b.rod(anchor(s*.104,.022),[s*.052,-.18,.071],.003,cord)
+    b.rod(anchor(s*.107,.024),[s*.055,-.18,.073],.0012,brass)
+  }
+}
+
 export function helmet(enemy: boolean) {
   const b=new Carving()
-  b.loft([[-.129,.056,.078,0,.04],[-.06,.117,.125],[.09,.134,.14],[.165,.1,.116],[.19,0,0]],0x10131d,20)
-  faceGuard(b,enemy)
+  const lids=enemy?undefined:sculptFace(b)
   if(!enemy) {
-    // A shallower crown seats on the headband, with clearance for the eyes.
-    const height = (y:number) => .108+.77*y
-    const band = (rows: Ring[], color: number, sides=64, flute=0) => {
-      b.loft(rows.map(([y,w,d])=>[height(y),w,d]),color,sides,0,TAU,flute)
-    }
-    b.loft([[.069,.14,.15],[.098,.143,.153],[.151,.124,.123],[.17,.105,.111]],obsidian,24)
-    b.loft([[.086,.145,.154],[.095,.145,.154]],brass,24)
-    // Lacquered travelling hat. Brass spokes, woven concentric rims and knotted cords.
-    const shape:Ring[]=[[-.014,.378,.378],[.012,.391,.391],[.132,.23,.23],[.237,.064,.064],[.24,0,0]]
-    band(shape,paint(0x302b36,'cane'),64,.012)
-    band([[-.014,.378,.378],[.075,.11,.11]],paint(0x16121b,'cane'),64)
-    band([[-.014,.382,.382],[-.003,.394,.394],[.007,.394,.394]],brass,64)
-    b.ornament(()=>{
-      for(let i=0;i<32;i++){
-        const t=TAU*i/32
-        const at=(r:number,y:number):Point=>[r*Math.sin(t),height(y),r*Math.cos(t)]
-        b.rod(at(.39,.011),at(.23,.135),i%4?.0021:.0036,i%4?paint(0x64616a,'cane'):brass,.002,4)
-        b.rod(at(.23,.135),at(.055,.244),.0024,i%4?paint(0x64616a,'cane'):brass,.002,4)
-      }
-      for(let i=0;i<4;i++){
-        const r=.39-.012*i, y=.012+i*.009
-        band([[y,r+.004,r+.004],[y+.003,r,r]],i===3?brass:0x797572,64)
-      }
-      // Narrow bands of braided cane between the ribs. The binding on the
-      // underside is visible over the shoulder when the fighter looks up.
-      for (let i=0;i<9;i++) {
-        const y=.057+i*.018
-        const r=y<.132 ? .391-(y-.012)*1.342 : .23-(y-.132)*1.58
-        band([[y,r+.002,r+.002],[y+.003,r-.002,r-.002]],i===4 ? 0xb47b42 : paint(0x484453,'cane'),64)
-      }
-    })
-    band([[.002,.339,.339],[.008,.329,.329]],0x8e3627,48)
-    band([[.228,.078,.078],[.25,.07,.07],[.26,.025,.025],[.28,.017,.017],[.292,0,0]],brass,24)
-    for(const s of [-1,1]){
-      b.rod([s*.227,.145,.025],[s*.081,-.21,.084],.007,cord)
-      b.rod([s*.234,.145,.023],[s*.085,-.21,.088],.004,brass)
-      for(let i=0;i<6;i++){
-        const x=s*(.074+i*.013)
-        b.rod([x,.04,-.068],[x+s*.026,-.2-i*.019,-.135-i*.009],.026,obsidian,.003)
-      }
-    }
+    travellingHat(b)
   } else {
+    b.loft([[-.129,.056,.078,0,.04],[-.06,.117,.125],[.09,.134,.14],[.165,.1,.116],[.19,0,0]],0x10131d,20)
+    faceGuard(b)
     b.loft([[.068,.164,.174],[.12,.157,.153],[.215,.097,.105],[.235,.008,.008]],steel,24,0,TAU,.08)
     b.loft([[.063,.173,.18],[.08,.168,.182]],brass,20)
     for(let i=0;i<4;i++){
@@ -124,7 +165,7 @@ export function helmet(enemy: boolean) {
     }
     b.rod([0,.119,.185],[0,.365,.11],.049,trim,0,4)
   }
-  return b
+  return {shape:b,lids}
 }
 
 export function limb(part: 'thigh'|'boot'|'sleeve'|'glove', enemy: boolean, side: number) {

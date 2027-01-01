@@ -32,7 +32,7 @@ describe('剑士动作与特效', () => {
             point.fromBufferAttribute(position,j).applyMatrix4(toHead)
             // Conservative envelope around the conical crown and its brass lip.
             const r=Math.hypot(point.x,point.z)
-            clearance=Math.min(clearance,Math.max(r-.394,.097-point.y,point.y+.6*r-.355))
+            clearance=Math.min(clearance,Math.max(r-.235,.061-point.y,point.y+.56*r-.22))
           }
         }
       }

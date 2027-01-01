@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { Group, InstancedMesh, Matrix4, Object3D, PerspectiveCamera, Texture, Vector3 } from 'three'
+import { Group, InstancedMesh, Matrix4, Mesh, Object3D, PerspectiveCamera, Texture, Triangle, Vector3 } from 'three'
 import { attacks, Duel, STEP, stormMark } from '../duel'
+import { fighterView } from '../fighterView'
 import { battleCamera } from '../framing'
+import { lightRig } from '../geometry'
 import { spiritSwords, stormVeil, swordFlight } from '../storm'
 import { techniques } from '../techniques'
 
@@ -13,6 +15,18 @@ function summon(gap: number) {
   d.energy = 100
   d.command('storm')
   return d
+}
+
+function worldVertices(object: Object3D) {
+  const points: Vector3[] = []
+  object.traverse(child => {
+    if (!(child instanceof Mesh)) return
+    const position = child.geometry.getAttribute('position')
+    for (let i=0;i<position.count;i++) {
+      points.push(new Vector3().fromBufferAttribute(position,i).applyMatrix4(child.matrixWorld))
+    }
+  })
+  return points
 }
 
 describe('千刃归月', () => {
@@ -53,6 +67,91 @@ describe('千刃归月', () => {
     expect(group.children.filter(obj => obj.visible)).toHaveLength(1)
     fx.update(player,rival,1/60,true)
     expect(group.children.some(obj => obj.visible)).toBe(false)
+  })
+
+  it.each([
+    { gap: 1.22, guard: true }, { gap: 1.22, guard: false }, { gap: 4.35, guard: false },
+  ])('间距 $gap · 格挡 $guard · 展翼、悬停和落剑时整把飞剑避开头部与斗笠', ({ gap, guard }) => {
+    const d = summon(gap)
+    if (guard) d.rival.enter('guard')
+    const rig = lightRig(new Texture())
+    const actor = fighterView(false,rig)
+    const fx = techniques(new Group(),new Texture())
+    const { blades } = fx
+    // Both detail levels share these positions. Test whole triangles against
+    // the moving head bounds so a long edge can't slip between sampled points.
+    actor.head.geometry.computeBoundingBox()
+    const bounds = actor.head.geometry.boundingBox!.clone().expandByScalar(.01)
+    const { index, attributes: { position } } = blades.geometry
+    const vertices = Array.from({ length: position.count }, () => new Vector3())
+    const inverse = new Matrix4(), matrix = new Matrix4(), triangle = new Triangle()
+    const collisions = new Map<string,number>()
+    let clock = 0, peak = 0
+    actor.animate(d.player,clock,0,false,0)
+    for (let tick=0;tick<2/STEP;tick++) {
+      d.tick()
+      if (d.player.move!=='storm') break
+      const dt = STEP*(d.freeze>0 ? .08 : 1)
+      clock+=dt
+      actor.animate(d.player,clock,dt,false,0)
+      actor.head.updateWorldMatrix(true,false)
+      inverse.copy(actor.head.matrixWorld).invert()
+      for (const e of d.events.splice(0)) fx.play(e)
+      fx.update(d.player,d.rival,dt,false)
+      peak = Math.max(peak,blades.count)
+      for (let i=0;i<blades.count;i++) {
+        blades.getMatrixAt(i,matrix)
+        matrix.premultiply(inverse)
+        for (let j=0;j<position.count;j++) vertices[j].fromBufferAttribute(position,j).applyMatrix4(matrix)
+        for (let j=0;j<index!.count;j+=3) {
+          triangle.setFromPointsAndIndices(vertices,index!.getX(j),index!.getX(j+1),index!.getX(j+2))
+          if (!bounds.intersectsTriangle(triangle)) continue
+          const sword = blades.material.uniforms.firstSword.value+i
+          const phase = d.player.time<.185 ? '展翼' : d.player.time<attacks.storm.beats[sword]-.25 ? '悬停' : '落剑'
+          const key = phase+' · 第'+(sword+1)+'剑'
+          if (!collisions.has(key)) collisions.set(key,d.player.time)
+          break
+        }
+      }
+    }
+    rig.light.dispose()
+    expect(peak).toBe(5)
+    expect(collisions).toEqual(new Map())
+  })
+
+  it('贴身格挡时末剑与手持刀保持间距', () => {
+    const d = summon(1.22)
+    d.rival.enter('guard')
+    const rig = lightRig(new Texture())
+    const actor = fighterView(false,rig)
+    const fx = techniques(new Group(),new Texture())
+    const { blades } = fx
+    const position = blades.geometry.attributes.position
+    const matrix = new Matrix4()
+    const point = new Vector3()
+    let clock = 0
+    let nearest = Infinity
+    actor.animate(d.player,clock,0,false,0)
+    for (let tick=0;tick<2/STEP;tick++) {
+      d.tick()
+      if (d.player.move!=='storm') break
+      const dt=STEP*(d.freeze>0?.08:1)
+      clock+=dt
+      actor.animate(d.player,clock,dt,false,0)
+      actor.root.updateWorldMatrix(true,true)
+      for (const event of d.events.splice(0)) fx.play(event)
+      fx.update(d.player,d.rival,dt,false)
+      if (!blades.count || blades.material.uniforms.firstSword.value!==4) continue
+      blades.updateWorldMatrix(true,false)
+      blades.getMatrixAt(0,matrix)
+      const held=worldVertices(actor.weapon)
+      for (let i=0;i<position.count;i++) {
+        point.fromBufferAttribute(position,i).applyMatrix4(matrix).applyMatrix4(blades.matrixWorld)
+        for (const vertex of held) nearest=Math.min(nearest,point.distanceTo(vertex))
+      }
+    }
+    rig.light.dispose()
+    expect(nearest).toBeGreaterThan(.055)
   })
 
   it.each(['hit', 'block', 'evade', 'miss'])('飞剑独立锁定第一个交点 · %s', mode => {
